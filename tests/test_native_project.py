@@ -702,14 +702,16 @@ def test_independent_cytoplasmic_execution_measurements_and_resume(project, tmp_
 
     cyto = state.create_session("MAP2 objects", scientific_role="cytoplasmic", channel_index=1)
     state.select_session(cyto.session_id)
-    assert not panel.model_name.text()
+    assert panel.model_name.text() == "cpsam_v2"
     assert prep.normalization_channel_combo.currentData() == 1
     prep.normalization_mode_combo.setCurrentIndex(prep.normalization_mode_combo.findData("disabled"))
     assert window.normalization.calculate(prep.normalization_options())
     _wait(app, lambda: not window.normalization.busy)
     assert window.normalization.apply()
     assert nuclear.segmentation_is_current and not nuclear.normalization_is_current
-    panel.model_name.setText("/models/MAP2")
+    local_model = tmp_path / "MAP2"
+    local_model.touch()
+    panel.model_name.setText(str(local_model))
     panel.cellprob.setValue(-1.25)
     panel.mode.setCurrentIndex(panel.mode.findData(False))
     panel.stitch.setValue(0.35)
@@ -720,7 +722,7 @@ def test_independent_cytoplasmic_execution_measurements_and_resume(project, tmp_
     assert cyto.segmentation_is_current and nuclear.segmentation_result is original
     assert completed["cellpose_normalize"] is False
     assert original["normalization_provenance"]["channel_index"] == 0
-    assert completed["scientific_config"]["MODEL_NAME"] == "/models/MAP2"
+    assert completed["scientific_config"]["MODEL_NAME"] == str(local_model)
     assert completed["scientific_config"]["CELLPROB_THRESHOLD"] == -1.25
     assert completed["scientific_config"]["CELLPOSE_DO_3D"] is False
     assert (completed["source_channel_index"], completed["segmentation_channel"]) == (1, "MAP2")

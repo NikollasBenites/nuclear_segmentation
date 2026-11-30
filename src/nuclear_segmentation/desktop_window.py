@@ -1141,8 +1141,6 @@ class DesktopWindow(QMainWindow):
             segmentation_panel = self.context_panel.segmentation_page
             with QSignalBlocker(segmentation_panel):
                 settings = session.segmentation_settings or self._default_session_settings
-                if session.scientific_role == "cytoplasmic" and session.segmentation_settings is None:
-                    settings = dict(settings, MODEL_NAME="")
                 segmentation_panel.restore_settings(settings)
             segmentation_panel.execution_log.clear()
             state.perinuclear_markers_changed.emit(tuple(state.perinuclear_markers))
@@ -1442,6 +1440,7 @@ class DesktopWindow(QMainWindow):
         seg.set_initial_sampling({k: self._default_session_settings["INITIAL_" + k.upper()]
                                   for k in seg.initial_sampling()})
         self.project_state.set_dataset(dataset)
+        seg.model_selector.set_identifier(self._default_session_settings["MODEL_NAME"])
         self._connect_channel_layers(added)
         self._pending_import_path = None
         self._pending_lif_series = None

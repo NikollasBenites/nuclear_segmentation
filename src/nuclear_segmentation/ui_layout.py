@@ -41,7 +41,7 @@ class _ComboTextFit(QObject):
             elif widget is self.view.viewport():
                 index = self.view.indexAt(event.pos())
                 if index.isValid():
-                    QToolTip.showText(event.globalPos(), index.data(), widget)
+                    QToolTip.showText(event.globalPos(), index.data(Qt.ItemDataRole.ToolTipRole) or index.data(), widget)
                     return True
         return False
 

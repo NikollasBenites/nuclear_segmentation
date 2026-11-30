@@ -72,7 +72,9 @@ class _PopupRows(QStyledItemDelegate):
             painter.restore()
         else:
             style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, self.view)
-        if index.row() == self.combo.currentIndex():
+        selected = (index.data() == self.combo.currentText() if self.combo.isEditable()
+                    else index.row() == self.combo.currentIndex())
+        if selected:
             mark = QStyleOptionMenuItem()
             mark.initFrom(self.view)
             mark.state = opt.state | QStyle.StateFlag.State_On
@@ -82,15 +84,18 @@ class _PopupRows(QStyledItemDelegate):
 
 
 class _PopupSizer(QObject):
-    def __init__(self, combo):
+    def __init__(self, combo, completion=None):
         super().__init__(combo)
         self.combo = combo
+        self.completion = completion
+        self._sizing = False
         # Keep Qt's editable combo, model, keyboard navigation and platform style.
         # A Qt-managed popup exposes geometry on Cocoa as well as other platforms.
-        combo.setStyleSheet(combo.styleSheet() + "\nQComboBox { combobox-popup: 0; }")
-        self.view = combo.view()
+        if completion is None:
+            combo.setStyleSheet(combo.styleSheet() + "\nQComboBox { combobox-popup: 0; }")
+        self.view = combo.view() if completion is None else completion.popup()
         delegate = self.view.itemDelegate()
-        if delegate.metaObject().className() in ("QComboMenuDelegate", "QComboBoxDelegate", "QStyledItemDelegate"):
+        if completion is not None or delegate.metaObject().className() in ("QComboMenuDelegate", "QComboBoxDelegate", "QStyledItemDelegate"):
             self.view.setItemDelegate(_PopupRows(combo, self.view))
         self.view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -98,9 +103,24 @@ class _PopupSizer(QObject):
         self.view.installEventFilter(self)
 
     def eventFilter(self, view, event):
-        if event.type() != QEvent.Type.Show:
-            return False
+        # QCompleter also resets popup geometry as the user types each character.
+        update = event.type() == QEvent.Type.Show or (self.completion is not None and view.isVisible()
+                 and event.type() in (QEvent.Type.Resize, QEvent.Type.Move))
+        if update and not self._sizing:
+            self._sizing = True
+            try:
+                self._fit(view)
+            finally:
+                self._sizing = False
+        return False
+
+    def _fit(self, view):
         combo = self.combo
+        limit = combo.maxVisibleItems()
+        if self.completion is not None:
+            view.setFont(combo.view().font())
+            view.setPalette(combo.view().palette())
+            limit = self.completion.maxVisibleItems()
         popup = view.window()
         bounds = combo.screen().availableGeometry()
         style = view.style()
@@ -113,14 +133,16 @@ class _PopupSizer(QObject):
         if isinstance(delegate, _PopupRows):
             delegate.row_width = 0
         width = 0
-        for row in range(combo.count()):
-            index = combo.model().index(row, combo.modelColumn(), combo.rootModelIndex())
+        model, root = view.model(), view.rootIndex()
+        count = model.rowCount(root)
+        for row in range(count):
+            index = model.index(row, combo.modelColumn(), root)
             width = max(width, delegate.sizeHint(option, index).width())
         frame = popup.frameWidth() + view.frameWidth()
         margins = popup.contentsMargins()
         chrome = max(2 * frame, margins.left() + margins.right(), popup.width() - view.width())
         scrollbar = style.pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, view)
-        if (combo.count() > combo.maxVisibleItems() or view.verticalScrollBar().maximum() > 0
+        if (count > limit or view.verticalScrollBar().maximum() > 0
                 or width + chrome > bounds.width()):
             chrome += scrollbar
         target = min(bounds.width(), max(combo.width(), width + chrome))
@@ -130,12 +152,15 @@ class _PopupSizer(QObject):
         view.doItemsLayout()
         # Wrapped items can be taller than the initial single-line size hint.
         if width + chrome > bounds.width() and isinstance(view, QListView):
-            rows = min(combo.count(), combo.maxVisibleItems())
+            rows = min(count, limit)
             height = sum(view.sizeHintForRow(i) for i in range(rows)) + 2 * frame
             popup.resize(target, min(bounds.height(), height))
         popup.move(max(bounds.left(), min(popup.x(), bounds.right() - popup.width() + 1)),
                    max(bounds.top(), min(popup.y(), bounds.bottom() - popup.height() + 1)))
-        return False
+
+
+def configure_completion_popup(combo):
+    combo._nucytoseg_completion = _PopupSizer(combo, combo.completer())
 
 
 def configure_combo_popup(combo):

@@ -6,13 +6,14 @@ import math
 
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QLabel,
+    QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
     QWidget,
 )
 
 from .collapsible_section import CollapsibleSection
 from .config import defaults, validate_config
+from .model_selector import ModelSelector
 
 
 class SegmentationPanel(QWidget):
@@ -63,16 +64,20 @@ class SegmentationPanel(QWidget):
         section = CollapsibleSection("cellpose_model", "Cellpose Model")
         self.model_section = section
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.setContentsMargins(10, 8, 10, 10)
-        self.model_name = QLineEdit(str(self._defaults["MODEL_NAME"]))
-        self.model_name.setPlaceholderText("Model name or local model path")
+        self.model_selector = ModelSelector(self._defaults["MODEL_NAME"])
+        self.model_name = self.model_selector.combo.lineEdit()
         self.device = QComboBox()
         self.device.addItem("Automatic (CUDA → Apple MPS → CPU)", "auto")
         self.device.addItem("CPU", "cpu")
         self.mode = QComboBox()
         self.mode.addItem("3D segmentation", True)
         self.mode.addItem("2D + stitching", False)
-        form.addRow("Model name or path", self.model_name)
+        model_label = QLabel("Model for next run")
+        model_label.setBuddy(self.model_selector.combo)
+        form.addRow(model_label)
+        form.addRow(self.model_selector)
         form.addRow("Processing device", self.device)
         form.addRow("Segmentation mode", self.mode)
         section.set_content_layout(form)
@@ -82,6 +87,7 @@ class SegmentationPanel(QWidget):
         self.parameters_section = section
         form = QFormLayout()
         form.setContentsMargins(10, 8, 10, 10)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.cellprob = self._double(-1000, 1000, self._defaults["CELLPROB_THRESHOLD"])
         self.min_size = QSpinBox()
         self.min_size.setRange(0, 2_147_483_647)
@@ -97,11 +103,12 @@ class SegmentationPanel(QWidget):
         self.advanced_section = section
         form = QFormLayout()
         form.setContentsMargins(10, 8, 10, 10)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.batch_size = QSpinBox()
         self.batch_size.setRange(1, 2_147_483_647)
         self.batch_size.setValue(int(self._defaults["BATCH_SIZE"]))
         flow_widget = QWidget()
-        flow_layout = QHBoxLayout(flow_widget)
+        flow_layout = QVBoxLayout(flow_widget)
         flow_layout.setContentsMargins(0, 0, 0, 0)
         self.flow_smooth = []
         for axis, value in zip("ZYX", self._defaults["FLOW3D_SMOOTH"]):
@@ -193,7 +200,7 @@ class SegmentationPanel(QWidget):
         self.rescale_enabled.toggled.connect(self.rescale.setEnabled)
         self.diameter_enabled.toggled.connect(self.diameter.setEnabled)
         for signal in (
-            self.model_name.textChanged, self.device.currentIndexChanged,
+            self.model_selector.model_changed, self.device.currentIndexChanged,
             self.mode.currentIndexChanged, self.cellprob.valueChanged,
             self.min_size.valueChanged, self.stitch.valueChanged,
             self.batch_size.valueChanged, self.resample.toggled,
@@ -219,6 +226,7 @@ class SegmentationPanel(QWidget):
         self.go_review_button.clicked.connect(self.mask_review_requested)
         self._busy = False
         self._external_busy = False
+        self.model_selector.availability_changed.connect(self.refresh)
         self._mode_changed()
 
     @property
@@ -349,7 +357,7 @@ class SegmentationPanel(QWidget):
         config = deepcopy(self._defaults)
         config.update(
             RUN_MODE="segment",
-            MODEL_NAME=self.model_name.text().strip(),
+            MODEL_NAME=self.model_name.text(),
             PROCESSING_DEVICE=str(self.device.currentData()),
             CELLPROB_THRESHOLD=float(self.cellprob.value()),
             CELLPOSE_MIN_SIZE_VOXELS=int(self.min_size.value()),
@@ -374,7 +382,7 @@ class SegmentationPanel(QWidget):
 
     def scientific_config(self):
         config = self.pending_config()
-        if not config["MODEL_NAME"]:
+        if not config["MODEL_NAME"].strip():
             raise ValueError("A Cellpose model name or local model path is required.")
         if not math.isfinite(config["CELLPROB_THRESHOLD"]):
             raise ValueError("Cell probability threshold must be finite.")
@@ -385,7 +393,7 @@ class SegmentationPanel(QWidget):
         base = defaults()
         for key in INITIAL:
             self._defaults[key] = config.get(key, base[key])
-        self.model_name.setText(config["MODEL_NAME"])
+        self.model_selector.set_identifier(config.get("MODEL_NAME"))
         self.device.setCurrentIndex(self.device.findData(config["PROCESSING_DEVICE"]))
         self.mode.setCurrentIndex(self.mode.findData(config["CELLPOSE_DO_3D"]))
         for field, key in (
@@ -450,6 +458,8 @@ class SegmentationPanel(QWidget):
             self._set_input_text("normalization", text)
 
         missing = []
+        if self.model_selector.unavailable:
+            missing.append(self.model_selector.unavailable)
         if dataset is None:
             missing.append("load a dataset")
         spacing = state.voxel_spacing_zyx_um
@@ -490,7 +500,7 @@ class SegmentationPanel(QWidget):
     def set_execution_running(self, running: bool) -> None:
         self._busy = bool(running)
         for widget in (
-            self.model_name, self.device, self.mode, self.cellprob, self.min_size,
+            self.model_selector, self.device, self.mode, self.cellprob, self.min_size,
             self.stitch, self.batch_size, self.resample, self.rescale_enabled,
             self.rescale, self.diameter_enabled, self.diameter, *self.flow_smooth,
         ):
@@ -526,6 +536,7 @@ class SegmentationPanel(QWidget):
         self.refresh()
 
     def dispose(self):
+        self.model_selector.dispose()
         state = self.project_state
         state.changed.disconnect(self.refresh)
         state.channels_changed.disconnect(self.refresh)

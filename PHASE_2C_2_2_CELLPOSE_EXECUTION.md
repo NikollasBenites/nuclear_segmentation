@@ -22,7 +22,7 @@ The implementation reuses unchanged:
 The worker:
 
 1. prepares the existing `ScientificInput` in its background thread;
-2. lazily imports PyTorch and Cellpose only when Run Segmentation is used;
+2. imports the backend for the requested execution (the model selector can discover it earlier in a background thread),
 3. injects those dependencies into the scientific namespace;
 4. executes the unchanged `segment.py` stage;
 5. returns its validated masks, effective parameters, device, timings, and provenance.
@@ -82,10 +82,31 @@ Import, model-loading, backend, memory, execution, and result-validation failure
 7. Select CPU and click **Run Segmentation**.
 8. Confirm the UI remains responsive, preprocessing/project controls are locked, elapsed time advances, and log messages identify backend/model/evaluation stages.
 9. On completion, confirm `Raw Cellpose masks` appears as a read-only Labels layer and its ZYX dimensions equal the working image.
-10. Change one Cellpose parameter and confirm the previous mask layer is marked outdated.
-11. Rerun with a deliberately invalid model path; confirm the previous result is retained and the complete error appears in the execution log.
+10. Change the pending model. Confirm the previous masks remain visible and View Parameters still identifies their executed model.
+11. Enter a missing local model path. Check the unavailable status, disabled Run button and retained previous result. Relink through Browse Local Model and verify the new pending path.
 12. Start a valid run and confirm Close Project/Open Image are blocked until it finishes.
 13. Close the project after completion and confirm the mask layer and result summary are cleared.
 14. Repeat with Automatic device selection. Confirm the log reports Apple MPS when available, or CPU fallback otherwise.
 
 Native verification must be reported by the user; it is not claimed by headless Cloud testing.
+
+## Selecting the model for the next run
+
+The editable selector in **Segmentation → Cellpose Model** is shared by Basic and Advanced. Both nuclear and cytoplasmic sessions use the default from `defaults.json`, currently `cpsam_v2`. An empty or omitted pending model in an older checkpoint takes the same default. Each explicit selection is stored under the existing `MODEL_NAME` field. Project checkpoints and processing presets retain the identifier or local path. Existing masks keep their executed configuration, model name and resolved model path.
+
+Open the list or type part of an identifier to see matches. The default row is bold. Hover over a row for its full identifier and availability. At the minimum 1024 × 680 window size the parameter form wraps to the panel width, including when Advanced Parameters is expanded. **Browse Local Model…** accepts extensionless Cellpose files, and the circular-arrow **Refresh Available Models** button rereads the registry and cache. When a file has moved, its saved value stays visible. Browse to the replacement to change the next run. Model controls are locked during inference.
+
+| Selector status | Meaning |
+| --- | --- |
+| Default | The starting model for a new session. Its separate availability status describes the installed backend. |
+| Built-in, cached or download required | The installed Cellpose API advertises the identifier. On this installation Cellpose can download missing built-in weights when the user runs segmentation. |
+| Registered user model | The user registry contains the identifier and its file is present. |
+| Local Cellpose 4 checkpoint | The model directory contains an additional file with recognizable Cellpose 4 checkpoint metadata. The selector passes its full path to the executor. |
+| Local file | A path was entered or browsed explicitly. Cellpose validates the weights during execution. |
+| Unavailable | The file, supported model name, compatible backend or required backbone dependency is missing. The saved selection remains available for relinking. |
+
+The first display of the selector and each explicit refresh use a Qt background worker. Discovery reads `models.MODEL_NAMES`, `models.get_user_models()` where available, and `models.MODEL_DIR`. For unregistered cache files it inspects a bounded PyTorch metadata record without deserializing Python objects or reading tensor payloads. Model construction, weight loading, device selection and built-in downloads stay in the execution path. The executor checks availability again before invoking the existing segmentation stage.
+
+The regression suite covers checkpoint migration, independent session and preset choices, missing and relinked files, read-only discovery, exact executed provenance and locked controls. Embedded Qt tests open the full list and the substring-completion popup in a minimum-size window. Linux validation used Cellpose 4.2.1.1. An offline smoke check disabled weight loading, model construction and downloads and verified the installed model catalog. Real pretrained inference and native macOS/Windows rendering were outside that check.
+
+The focused Linux runs passed 133 distinct tests spanning the selector, execution, session state, native checkpoints, presets, scientific inputs, filtering, quantification, legacy import and export. A separate 150% pass exercised 24 selector, GUI and execution cases. The model-specific regressions are in [test_cellpose_model_selector.py](tests/test_cellpose_model_selector.py).

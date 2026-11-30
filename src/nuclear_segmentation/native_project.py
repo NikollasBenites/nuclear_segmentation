@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from qtpy.QtCore import QObject, QLockFile, Signal, Slot
 
+from .config import defaults
 from .core import density_z_planes
 from .image_import import SourceFingerprintMismatch, load_tiff_dataset, load_verified_image, source_digest
 from .lif_import import load_lif_dataset
@@ -523,6 +524,9 @@ def _validated_state(dataset, payload, version):
         if session.normalization_settings is not None:
             _validate_normalization_controls(session.normalization_settings, indexes)
         if session.segmentation_settings is not None:
+            pending = session.segmentation_settings.get("MODEL_NAME")
+            if pending is None or (isinstance(pending, str) and not pending.strip()):
+                session.segmentation_settings = dict(session.segmentation_settings, MODEL_NAME=defaults()["MODEL_NAME"])
             _validate_segmentation_controls(session.segmentation_settings)
         _validate_normalization(state, payload, check_preview=session_id == active_id)
         was_current = session.segmentation_is_current, session.filtering_is_current

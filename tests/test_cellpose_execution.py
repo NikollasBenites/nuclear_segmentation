@@ -250,6 +250,8 @@ def test_controller_runs_off_main_thread_retains_result_and_locks_conflicts(
     event_loop_responsive = []
     QTimer.singleShot(0, lambda: event_loop_responsive.append(True))
     assert controller.run()
+    selector = panel.model_selector
+    assert all(not field.isEnabled() for field in (selector.combo, selector.browse, selector.refresh_button))
     assert controller.busy
     assert not conflict.isEnabled()
     assert not panel.execute_button.isEnabled()

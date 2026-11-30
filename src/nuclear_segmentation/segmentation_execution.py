@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timezone
-from pathlib import Path
 from time import perf_counter
 import traceback
 
 import numpy as np
 from qtpy.QtCore import QObject, QThread, QTimer, Signal, Slot
 
+from .cellpose_models import read_model_catalog
 from .geometry_edit import effective_masks, previous_reviewed_ids, retained_geometry
 from .runtime import execute_stage
 from .scientific_input import capture_scientific_input, prepare_captured_scientific_input
@@ -19,6 +19,7 @@ def execute_cellpose_stage(scientific_input, progress=print):
     """Inject lazy dependencies and execute the unchanged legacy segment stage."""
     progress("Initializing PyTorch and Cellpose backend…")
     try:
+        import cellpose
         import torch
         from cellpose import io, models
     except ImportError as error:
@@ -28,9 +29,10 @@ def execute_cellpose_stage(scientific_input, progress=print):
 
     namespace = dict(scientific_input.namespace)
     model_name = namespace["MODEL_NAME"]
-    if (not Path(model_name).is_file() and model_name not in models.MODEL_NAMES
-            and model_name not in models.get_user_models()):
-        raise ValueError(f"Unknown Cellpose model or missing local model file: {model_name}")
+    catalog = read_model_catalog(models, getattr(cellpose, "version", None), selected=model_name)
+    availability = catalog.lookup(model_name)
+    if not availability.available:
+        raise ValueError(f"{availability.description}: {model_name}")
     namespace.update(
         torch=torch,
         io=io,
@@ -160,6 +162,8 @@ class SegmentationController(QObject):
             self._status("Wait for the active project operation before segmentation.")
             return False
         try:
+            if self.panel.model_selector.unavailable:
+                raise ValueError(self.panel.model_selector.unavailable)
             config = self.panel.scientific_config()
             job = capture_scientific_input(self.project_state, config)
         except (TypeError, ValueError) as error:

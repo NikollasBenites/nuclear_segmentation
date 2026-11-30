@@ -69,8 +69,8 @@ def validate(window, data):
     for field, value in zip(seg.flow_smooth, cfg["FLOW3D_SMOOTH"], strict=True):
         _check_number(field, "FLOW3D_SMOOTH", value)
     model = cfg["MODEL_NAME"]
-    if not model or model != model.strip() or len(model.encode("utf-16-le")) // 2 > seg.model_name.maxLength():
-        raise ValueError("Enter a model name that fits the control without trimming.")
+    if not model.strip() or len(model.encode("utf-16-le")) // 2 > seg.model_name.maxLength():
+        raise ValueError("Enter a model name that fits the model selector.")
     validate_config(cfg)
     for key in ("INITIAL_MIN_VOLUME_UM3", "INITIAL_MIN_SPHERICITY", "INITIAL_Z_GUARD_UM",
                 "NOMINAL_SECTION_THICKNESS_UM"):
