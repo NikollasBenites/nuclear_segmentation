@@ -577,6 +577,7 @@ class DesktopWindow(QMainWindow):
     def _create_menus(self) -> None:
         file_menu = self.menuBar().addMenu("File")
         file_menu.addActions(self.project_actions)
+        file_menu.addAction("Save Portable Project Copy…", lambda: self.save_project(save_as=True, portable=True))
         file_menu.addAction(self.import_legacy_action)
         file_menu.addAction(self.open_image_action)
         file_menu.addAction(self.close_project_action)
@@ -773,7 +774,7 @@ class DesktopWindow(QMainWindow):
             self.save_project(after=after or partial(self.close_project, confirm=False))
         return choice == "discard"
 
-    def save_project(self, directory=None, *, save_as=False, after=None):
+    def save_project(self, directory=None, *, save_as=False, after=None, portable=False):
         if not self._project_idle() or not self.project_state.dataset_ready:
             return False
         state = self.project_state
@@ -781,7 +782,7 @@ class DesktopWindow(QMainWindow):
         if state.filtering_result is not None and review._filter_timer.isActive():
             self.statusBar().showMessage("Wait for the filter settings to settle before saving.", 5000)
             return False
-        active = self._project_revision if not save_as and self._project_version == VERSION and (
+        active = self._project_revision if not (save_as or portable) and self._project_version == VERSION and (
             directory is None or Path(directory).expanduser().absolute() == self.project_directory
         ) else None
         directory = directory or (self.project_directory if active else None)
@@ -809,7 +810,8 @@ class DesktopWindow(QMainWindow):
             normalization_pixels=(self.normalization.preview_layer.data
                                   if self.normalization.preview_layer is not None else None),
         )
-        return self._start_project_job("save", folder, partial(save_project, folder, snapshot, active), after)
+        kind = "package" if portable else "save"
+        return self._start_project_job(kind, folder, partial(save_project, folder, snapshot, active, portable=portable), after)
 
     def open_project(self, directory=None, *, replacement=None, confirm=True):
         if not self._project_idle():
@@ -863,7 +865,7 @@ class DesktopWindow(QMainWindow):
         worker.failed.connect(self._project_io_failed)
         worker.missing_source.connect(self._project_source_missing)
         progress = QProgressDialog({
-            "save": "Saving project…", "open": "Opening project…", "legacy": "Verifying legacy analysis…",
+            "package": "Copying acquisition and checkpoint…", "save": "Saving project…", "open": "Opening project…", "legacy": "Verifying legacy analysis…",
         }[kind], "", 0, 0, self)
         progress.setCancelButton(None)
         progress.setWindowTitle("NuCytoSeg Project")
@@ -903,6 +905,9 @@ class DesktopWindow(QMainWindow):
             return
         result = job.get("result")
         if result is None:
+            return
+        if job["kind"] == "package":
+            self.statusBar().showMessage(f"Portable project saved · {folder}", 6000)
             return
         if job["kind"] == "legacy":
             dataset, restored, payload, summary = result

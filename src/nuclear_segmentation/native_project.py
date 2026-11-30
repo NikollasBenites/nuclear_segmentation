@@ -4,7 +4,8 @@ from functools import partial
 import json
 import logging
 import os
-from pathlib import Path
+import shutil
+from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 from zipfile import ZipFile
@@ -159,9 +160,11 @@ def _manifest(folder):
     return record
 
 
-def save_project(folder, snapshot, active=None):
+def save_project(folder, snapshot, active=None, *, portable=False):
     """Publish one closed archive atomically, leaving the old file on any failure."""
     folder = Path(folder)
+    if portable and active is not None:
+        raise ValueError("A portable copy requires a new folder.")
     for session in snapshot["sessions"].values():
         legacy = session["legacy_import"]
         if legacy and folder.resolve().is_relative_to(Path(legacy["folder"]).resolve()):
@@ -170,7 +173,17 @@ def save_project(folder, snapshot, active=None):
     digest = source_digest(Path(source["path"]))
     if source["sha256"] is not None and source["sha256"] != digest:
         raise ValueError("The original image changed after import. Reopen the original image before saving.")
-    snapshot = dict(snapshot, source=dict(source, sha256=digest))
+    source_file = Path(source["path"]).resolve()
+    try:
+        relative = Path(os.path.relpath(source_file, folder.resolve())).as_posix()
+    except ValueError:  # Different Windows drive letters
+        relative = None
+    asset = None
+    if portable:
+        suffix = ".lif" if source["source_format"] == "Leica LIF" else ".tif"
+        relative = "assets/acquisition" + suffix
+        asset = folder / relative
+    snapshot = dict(snapshot, source=dict(source, sha256=digest, relative_path=relative))
     snapshot["association_state"] = association_checkpoint.prepare(
         snapshot.get("association_state"), snapshot["sessions"], source["path"], digest)
     created = active is None
@@ -184,6 +197,14 @@ def save_project(folder, snapshot, active=None):
         locked = lock.tryLock()
         if not locked:
             raise ValueError("Another application is saving this project.")
+        if asset is not None:
+            asset.parent.mkdir()
+            with source_file.open("rb") as src, asset.open("xb") as dst:
+                shutil.copyfileobj(src, dst, length=1024 * 1024)
+                dst.flush()
+                os.fsync(dst.fileno())
+            if source_digest(asset) != digest:
+                raise ValueError("The acquisition changed while making the portable copy.")
         if created:
             project_id = uuid4().hex
             with (folder / MANIFEST).open("x", encoding="utf-8") as stream:
@@ -217,6 +238,10 @@ def save_project(folder, snapshot, active=None):
         if temporary is not None:
             temporary.unlink(missing_ok=True)
         abandoned = locked and created and not (folder / CHECKPOINT).exists()
+        if abandoned and asset is not None:
+            asset.unlink(missing_ok=True)
+            if asset.parent.is_dir():
+                asset.parent.rmdir()
         if abandoned:
             (folder / MANIFEST).unlink(missing_ok=True)
         if locked:
@@ -249,6 +274,13 @@ def open_project(folder, replacement=None, bioimage_factory=None):
             raise ValueError("Checkpoint identity does not match its project folder.")
         revision = archive.read("revision.txt").decode("ascii")
         source = _unpack(archive, json.loads(archive.read("source.json")))
+        relative = source.get("relative_path")
+        if replacement is None and relative:
+            if not isinstance(relative, str) or PureWindowsPath(relative).anchor or "\\" in relative:
+                raise ValueError("Invalid project-relative source path.")
+            candidate = (folder / relative).resolve()
+            if candidate.is_file():
+                replacement = candidate
         dataset = _open_source(source, replacement, bioimage_factory)
         payload = _unpack(archive, json.loads(archive.read("state.json")))
     _rebase_source(payload, source["path"], str(dataset.source_path))
