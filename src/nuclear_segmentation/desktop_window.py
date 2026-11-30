@@ -30,6 +30,7 @@ from .collapsible_section import CollapsibleSection
 from .context_panel import ContextPanel
 from .design_system import THEMES, apply_theme
 from .crop_workspace import CropWorkspaceController
+from .combo_popup import DesktopComboPopups
 from .interface_profiles import InterfaceProfiles
 from .image_import import TiffImportWorker, inspect_tiff
 from .image_display_panel import ImageDisplayPanel
@@ -59,6 +60,7 @@ from .geometry_panel import GeometryPanel
 from .results_workspace import GraphWindow, ResultsPreviewButton, ResultsWorkspace
 from .workflow_progress import statuses
 from .workflow_navigation import WorkflowNavigation
+from .ui_layout import ElidedLabel
 from .ui_icons import icon
 from .workspace_settings import (
     DEFAULT_RESULTS_HEIGHT,
@@ -388,6 +390,7 @@ class DesktopWindow(QMainWindow):
                        self.normalization.status_changed, self.z_correction.status_changed,
                        self.crop_workspace.status_changed):
             signal.connect(self._refresh_progress)
+        self.combo_popups = DesktopComboPopups(self)
         self.set_workflow("project")
         self.statusBar().showMessage("NuCytoSeg ready — open an image to begin")
         self.set_theme(self.workspace_settings.settings.value("appearance/theme", "Dark"))
@@ -503,7 +506,7 @@ class DesktopWindow(QMainWindow):
         brand.setSpacing(0)
         name = QLabel("NuCytoSeg")
         name.setObjectName("applicationName")
-        subtitle = self.header_project = QLabel("No project open")
+        subtitle = self.header_project = ElidedLabel("No project open")
         subtitle.setTextFormat(Qt.TextFormat.PlainText)
         subtitle.setMaximumWidth(200)
         subtitle.setObjectName("applicationSubtitle")
@@ -764,7 +767,7 @@ class DesktopWindow(QMainWindow):
         label.setToolTip(str(path or ""))
         if hasattr(self, "header_project"):
             project = path.name if path else (self.project_state.dataset.source_filename if self.project_state.dataset_ready else "No project open")
-            self.header_project.setText(self.header_project.fontMetrics().elidedText(project, Qt.TextElideMode.ElideMiddle, 195))
+            self.header_project.setText(project)
             self.header_project.setToolTip(project)
 
     def _project_idle(self):
@@ -1806,7 +1809,9 @@ class DesktopWindow(QMainWindow):
             self.results_height = self.results.height()
         self.results.setVisible(visible)
         if visible:
-            height = min(self.results_height, max(80, self.vertical_splitter.height() - 180))
+            available = self.vertical_splitter.height()
+            desired = self.results_height or self.results.initial_height(available)
+            height = max(80, min(desired, available - 180))
             self.vertical_splitter.setSizes([self.vertical_splitter.height() - self.vertical_splitter.handleWidth() - height, height])
         self._sync_edge_buttons()
 
@@ -1896,7 +1901,7 @@ class DesktopWindow(QMainWindow):
 
     def _restore_results(self, snapshot):
         self.toggle_results_action.setChecked(snapshot.results_visible)
-        self.results_height = max(80, snapshot.results_height)
+        self.results_height = snapshot.results_height
         if snapshot.results_visible:
             self._toggle_results(True)
         self.results.set_stage(self.navigation.current_workflow, snapshot.results_tab)
@@ -2025,6 +2030,7 @@ class DesktopWindow(QMainWindow):
             self.embedding.viewer.dims.events.current_step.disconnect(self._update_z_status)
             self.association_panel.active = False
             self.association_panel.refresh()
+            self.combo_popups.dispose()
             self.geometry_panel.dispose()
             self.mask_context_menu.dispose()
             self.matching_display.dispose()

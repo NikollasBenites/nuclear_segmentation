@@ -1,6 +1,6 @@
 """Persistent views of controller-owned results in the horizontal inspection area."""
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, Qt
-from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLayout, QListView,
+from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QListView, QStackedWidget,
                             QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyleOptionToolButton,
                             QStylePainter, QTableView, QTabWidget, QToolButton,
                             QVBoxLayout, QWidget)
@@ -52,6 +52,32 @@ class MeasurementModel(QAbstractTableModel):
         self.endResetModel()
 
 
+class ResultRows(QStackedWidget):
+    """Keep the real view and its selection model alive when the result has no rows."""
+    def __init__(self, view, message):
+        super().__init__()
+        self.view = view
+        self.message = message
+        self.empty = QLabel()
+        self.empty.setWordWrap(True)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setTextFormat(Qt.TextFormat.PlainText)
+        self.empty.setMargin(self.fontMetrics().height())
+        self.addWidget(view)
+        self.addWidget(self.empty)
+        model = view.model()
+        for signal in (model.modelReset, model.rowsInserted, model.rowsRemoved):
+            signal.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self, *_):
+        if self.view.model().rowCount():
+            self.setCurrentWidget(self.view)
+        else:
+            self.empty.setText(self.message())
+            self.setCurrentWidget(self.empty)
+
+
 class ResultsPreviewButton(QToolButton):
     """Keep the panel toggle legible when both sidebars narrow the viewer."""
 
@@ -101,13 +127,24 @@ class ResultsWorkspace(QTabWidget):
         measurement.setSortingEnabled(True)
         measurement.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         measurement.verticalHeader().hide()
-        page("measurements", "Measurements", measurement, "mask_review segmentation quantification proofreading")
+        measurements = ResultRows(measurement, self._measurement_message)
+        window.filtering.status_changed.connect(measurements.refresh)
+        page("measurements", "Measurements", measurements, "mask_review segmentation quantification proofreading")
         matching = context.matching_page
-        page("associations", "Automatic associations", matching.table, "matching")
+        associations = ResultRows(matching.table, self._matching_message)
+        window.matching_display.results_presented.connect(associations.refresh)
+        page("associations", "Automatic associations", associations, "matching")
         self.objects, self.candidates = QTabWidget(), QTabWidget()
         for ui, title in ((matching.explorer, "Cytoplasmic"), (matching.candidate_explorer, "Nuclear")):
-            self.objects.addTab(ui.objects, title)
-            self.candidates.addTab(ui.candidates, title)
+            objects = ResultRows(ui.objects, lambda: self._matching_message("No objects in the current display filter."))
+            candidates = ResultRows(ui.candidates, lambda ui=ui: self._matching_message(
+                "No candidates for the selected object in the current display filter."
+                if ui.objects.currentIndex().isValid() else "Select a retained object to inspect its candidates."))
+            ui.objects.selectionModel().currentChanged.connect(candidates.refresh)
+            window.matching_display.results_presented.connect(objects.refresh)
+            window.matching_display.results_presented.connect(candidates.refresh)
+            self.objects.addTab(objects, title)
+            self.candidates.addTab(candidates, title)
         for tabs in (self.objects, self.candidates):
             tabs.tabBar().hide()
             matching.explorer_mode.currentIndexChanged.connect(tabs.setCurrentIndex)
@@ -137,7 +174,7 @@ class ResultsWorkspace(QTabWidget):
         page("graphs", "QC graphs", self.graph_page, "quality_control matching")
         history = QListView()
         history.setModel(window.geometry_panel.history.model())
-        page("history", "Edit history", history, "proofreading mask_review")
+        page("history", "Edit history", ResultRows(history, lambda: "No geometry edits recorded for this session."), "proofreading mask_review")
         self.sampling = QPlainTextEdit()
         self.sampling.setReadOnly(True)
         page("sampling", "Sampling summary", self.sampling, "quantification mask_review")
@@ -149,6 +186,9 @@ class ResultsWorkspace(QTabWidget):
             view = QPlainTextEdit()
             view.setReadOnly(True)
             view.setDocument(editor.document())
+            view.setPlaceholderText({"execution": "Segmentation execution messages appear here.",
+                                     "export": "Scientific export messages appear here.",
+                                     "images": "Image export messages appear here."}[key])
             page(key, title, view, stages)
 
         z_panel = context.preprocessing_page.z_correction_panel
@@ -184,7 +224,7 @@ class ResultsWorkspace(QTabWidget):
         self.redock_sections.clicked.connect(self.section_window.close)
         dock.addWidget(self.redock_sections)
         self.redock_sections.hide()
-        page("orthogonal", "Orthogonal Views", self.orthogonal_page, "preprocessing mask_review")
+        page("orthogonal", "Orthogonal Views", self.orthogonal_page, "preprocessing segmentation mask_review proofreading matching")
         self.currentChanged.connect(self._remember)
         for signal in (state.changed, state.active_session_changed, state.filtering_result_changed,
                        state.quantification_result_changed, state.scientific_roi_changed):
@@ -198,10 +238,35 @@ class ResultsWorkspace(QTabWidget):
                 signal.connect(plot.update_sampling_annotations)
         self.refresh()
 
+    def _measurement_message(self):
+        if self.measurement_model.frame is not None:
+            return "Measurements are current. The table contains zero objects."
+        return "No current measurements available. " + self.window.filtering.working_status
+
+    def _matching_message(self, empty="Matching completed with zero retained nuclei."):
+        panel = self.window.context_panel.matching_page
+        if panel.table_model.result is not None:
+            return empty
+        status = panel.result_status.text()
+        pair = self.window.project_state.matching_pair
+        if pair.attempted or pair.job is not None or pair.error is not None:
+            return status
+        return "No matching results calculated. " + status
+
+    def initial_height(self, available):
+        page = self.currentWidget()
+        state = self.window.project_state
+        rich = ((page is self.orthogonal_page and self.orthogonal.grid is not None)
+                or (page is self.graph_page and (state.filtering_is_current or state.matching_pair.current_result is not None))
+                or (page is self.pages["z_correction"] and bool(state.z_correction_reports)))
+        lines = 14 if rich else 6
+        return min(self.tabBar().sizeHint().height() + lines * self.fontMetrics().lineSpacing(), available // 3)
+
     def refresh(self, *args):
         state = self.window.project_state
         frame = (state.filtering_result or {}).get("properties") if state.filtering_is_current else None
         self.measurement_model.set_frame(frame)
+        self.pages["measurements"].refresh()
         panel = self.window.context_panel.quantification_page
         text = panel.status.text()
         if state.quantification_is_current:
@@ -215,9 +280,11 @@ class ResultsWorkspace(QTabWidget):
             self.last_tab[self.stage] = self.tabText(index)
 
     def set_stage(self, stage, preferred=""):
+        self.orthogonal.schedule()
         if self.stage == stage and not preferred:
             return
-        wanted = preferred or self.last_tab.get(stage, "")
+        previous = "Orthogonal Views" if self.currentWidget() is self.orthogonal_page else ""
+        wanted = preferred or self.last_tab.get(stage, previous)
         self.stage = None
         first = None
         for key, widget in self.pages.items():

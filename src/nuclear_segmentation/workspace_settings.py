@@ -8,7 +8,7 @@ from qtpy.QtCore import QByteArray, QSettings
 from qtpy.QtGui import QGuiApplication
 
 
-DEFAULT_RESULTS_HEIGHT = 380
+DEFAULT_RESULTS_HEIGHT = 0  # Choose a content-aware height until the user sizes the panel.
 SETTINGS_VERSION = 1
 SETTINGS_GROUP = f"workspace/v{SETTINGS_VERSION}"
 

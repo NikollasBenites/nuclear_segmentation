@@ -119,3 +119,64 @@ The complete Linux gate at `b4909bb` passed **510 distinct tests and 13 scientif
 The interactive workspace uses explicit placement buttons and menu actions. Clicking a section navigates the crosshair. The sampled 3D ROI and rectangular plane outlines are inspection aids. The acquisition and project supply the scientific geometry. Presentation selections survive docking and panel changes within a running workspace. A new desktop session restores scientific boundaries from the project.
 
 Linux timing covers the synthetic stack on a shared software renderer. Native macOS GPU, Retina and mixed-monitor behavior, native Windows GPU and mixed-DPI behavior, and large real-acquisition performance still require the platform sessions. [Consolidated native checks](PHASE_3_NATIVE_VALIDATION.md)
+
+## Native GUI audit after bidirectional mask highlighting
+
+The audit started at `a394f18544a911117287a33de49617f43a6bae6e` on `feature/nucytoseg-qt6-shell`. The macOS tester reported clipped dropdowns and confirmed bidirectional spatial navigation. The measurements and screenshots below come from the embedded Linux desktop using Qt/PyQt 6.11.0, napari 0.10.0, Xorg and software OpenGL.
+
+| Finding | Cause and affected files | Correction and verification |
+| --- | --- | --- |
+| Bug reported on macOS · clipped popup rows | Header controls had compact widths. Popup sizing in `ui_layout.py` covered selected controls and did not consistently account for the item's display font, decoration, checkmark and scroll area. | `combo_popup.py`, `desktop_window.py` and `ui_layout.py` size app-owned Qt popups when opened. The original combo, model and keyboard handling are retained. A Qt-managed list makes its geometry measurable on Cocoa, and the current Qt style draws the check in a separate column. The popup stays on its screen and wraps identifiers longer than the screen. At 100%, the opened Appearance, Profile and Objective viewports measured 60, 93 and 240 logical pixels. Their closed controls measured 56, 88 and 178. Mouse-opened rows, custom fonts, icons, scrollbars, long channel/session names and Preferences passed at both scales. Cocoa appearance still needs a native run. |
+| Bug · clipped project filename | The subtitle was shortened for a fixed width before the header layout assigned its actual width. | `desktop_window.py` and `ui_layout.py` now middle-elide the filename at paint time. The full name remains available to Qt and in the tooltip. The minimum-width screenshots show the result. |
+| Usability · blank Results tabs and excessive initial height | The tables exposed zero model rows for several different scientific states. A fixed 380-pixel height request consumed 349 pixels in the minimum-size test window. | `results_workspace.py`, `matching_panel.py`, `workspace_settings.py` and `desktop_window.py` use controller status, model rows and a font-relative first-open height. Empty history took 134 pixels on the same fixture. Tests cover missing, failed, outdated and valid empty results, candidate filters, unchanged source tables, and explicit splitter restoration. |
+| Usability · orthogonal inspection lost when switching stages | The Orthogonal Views tab was registered in two stages. Redraws reset axis limits even on the same calibrated grid. | `results_workspace.py` and `orthogonal_workspace.py` reuse the docked or detached widget across preprocessing, segmentation, mask review, geometry editing and association review. The selected channel, crosshair, overlays and per-section pan/zoom persist on a compatible grid. Matching and manual association review retain their own selection rules. Embedded mouse tests cover exact IDs, hidden layers, translated crops, session and geometry changes, and protected editing. |
+| Bug · clipped and overlapping axis labels | In the detached three-section view, fixed subplot margins put the left label 14.6 physical pixels beyond the canvas at 150% in the regression fixture. Labels between adjacent sections also overlapped the images. | `orthogonal_workspace.py` uses Matplotlib's constrained layout to size gutters from the rendered axes, ticks and titles. The regression measures each section's full decorated bounds against the figure edges and its neighbors. |
+| Intentional behavior and usability · Geometry Editing controls | Selection and Geometry Editing were already expanded on a fresh layout. Secondary details and the large Results pane pushed the editing action down the page. | `mask_review_panel.py` initially collapses Selected Mask Information, Visualization and Review Status. Start Editing is visible at 1024 × 680. An explicit section preference wins on subsequent visits. Advanced and history controls remain available. |
+| Bug · physical unit disappeared from the scale bar | The calibrated image had physical units. Raw and derived mask or helper layers omitted units, which made the combined napari world units indeterminate. The rendered label changed from **1 μm** at import to **1** on adding raw masks. | Calibrated mask and ROI layers receive grid units in `segmentation_execution.py` and `filtering_workspace.py`. Comparison, selection, crop, normalization, edit and seed layers inherit units in those modules and `mask_selection.py`, `crop_workspace.py`, `normalization_workspace.py`, `geometry_panel.py` and `guided_panel.py`. The same fixture now displays **1 μm** with masks. The canvas regression reads the rendered label across a translated crop, session and theme changes, 2D/3D and checkpoint reopen. It also checks a unitless image. |
+
+### Profiles, objectives and type
+
+Basic uses the objective route, prerequisites, explicit optional skips and progressive disclosure. Advanced exposes the supported navigation and remembers expanded advanced sections. A measured pair with a recorded manual decision was switched through every objective in both profiles. The tests compared the active session revision and role, pending settings, mask values, measurement table, matching result, review events and project dirty flag.
+
+| Objective | Guided route and prerequisite checked |
+| --- | --- |
+| Nuclear Segmentation | Requires selecting a nuclear session and segmentation channel. Current masks enable review. Matching is optional. |
+| Cytoplasmic Segmentation | Requires selecting a cytoplasmic session. Changing the objective leaves the existing session's role intact. Matching is optional. |
+| Density & Quantification | Requires nuclear measurements and a reviewed ROI. Matched nuclear density adds an ordered measured pair and automatic matching. Cytoplasmic volume fraction requires a compatible measured pair with the active nuclear session. Cytoplasmic object density and marker-positive fraction remain disabled and marked as planned. |
+| Nuclear–Cytoplasmic Matching | Requires compatible measured sessions and a current automatic result to complete matching. Quantification is optional. |
+| Custom Analysis | Matching is optional. The quantification stage is available for a nuclear session. |
+
+All five routes include Project, optional Preprocessing, Segmentation, Mask Review, optional QC and Export. Opening a stage in Advanced retains its existing scientific execution prerequisites.
+
+Images without usable spacing go through the existing calibration prompt before entering the project. A separate canvas check displays an uncalibrated napari layer and reads its unitless scale bar. The display fixes use the project's validated spacing and the originating layers' units.
+
+The existing design system uses the desktop body font with an 11-point floor, panel headings four points larger, and plot ticks, legends and axis labels one point smaller with a 10-point floor. Popup rows now measure the rendered font, including an item-specific 19-point font in the regression. The layout inspection covered menus, tooltips, contextual and Results tabs, tables, scroll areas, splitters, Preferences, detached sections and plots, layers and the status bar. At 1280 × 900 all 13 inspected workflow/subpage combinations had zero horizontal overflow in their visible context scroll areas. The narrowest visible numeric editor was 63 logical pixels and visible sliders spanned 310–324 logical pixels in this fixture.
+
+At each scale the audit found the shared popup configuration on all 70 combo boxes constructed in the sample workspace and its Preferences dialog. Walking the workflows, expanding sections and visiting Results tabs exposed 40 enabled, populated selectors. All 119 rows across those opened popups fit the rendered font, indicator and decoration, and every opened frame stayed within its screen.
+
+### Rendered evidence and regressions
+
+| Linux surface | Capture |
+| --- | --- |
+| Dark, 100%, minimum window · opened objective with selected check | [Objective popup](docs/phase-3d/audit-objective-dark.png) |
+| Dark, 100%, 1024 × 680 · essential geometry controls and empty Edit history | [Geometry Editing](docs/phase-3d/audit-geometry-dark.png) |
+| Light, 150%, minimum logical window · opened long session name | [Session popup](docs/phase-3d/audit-session-light-150.png) |
+| Light, 150% · detached calibrated sections | [Orthogonal Views](docs/phase-3d/audit-detached-light-150.png) |
+
+The GUI coverage uses actual popup mouse presses and reads rendered row rectangles. The orthogonal-selection and protected-brush tests also send mouse events to the Qt canvases. Scientific tests cover import, segmentation execution, measurements, filtering, counting geometry, Z correction, matching and manual review, quantification, geometry edits and project persistence. Run the groups from a configured Qt display with the repository's dependencies installed.
+
+| Regression group | Linux outcome |
+| --- | --- |
+| Focused GUI and protected mouse interactions at 100% | 86 passed |
+| Repeated audit, Results and interface-profile cases at 150% | 20 passed |
+| Scientific regression group | 192 passed |
+
+The zero-row GUI case removes the last object in a disposable session, commits the edit and recalculates measurements. It checks the displayed history entry, current empty scientific table and subsequent invalidation message.
+
+```bash
+python -m pytest -q tests/test_{native_gui_audit,results_workspace,interface_profiles,orthogonal_workspace,orthogonal_mask_selection,desktop_shell,workspace_appearance,protected_brush,mask_review_gui}.py
+QT_SCALE_FACTOR=1.5 python -m pytest -q tests/test_{native_gui_audit,interface_profiles,results_workspace}.py
+python -m pytest -q tests/test_{scientific_input,cellpose_execution,automatic_matching,matched_quantification,manual_review,sampling_geometry,z_correction,filtering_gui,quantification_gui,geometry_edit,native_project,matching_navigation,integrated_matching,desktop_normalization}.py
+```
+
+Native macOS and Windows sign-off includes mixed-monitor movement, OS fonts, popup style, keyboard behavior and hardware rendering. [Native validation checklist, section M](PHASE_3_NATIVE_VALIDATION.md#m-native-gui-audit)

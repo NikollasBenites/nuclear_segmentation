@@ -291,7 +291,7 @@ class MaskSelectionController(QObject):
                 colormap={None: "transparent", 0: "transparent", 1: HIGHLIGHT_COLOR},
                 opacity=HIGHLIGHT_OPACITY,
                 blending="translucent",
-                affine=affine,
+                affine=affine, units=layer.units,
                 metadata={INTERNAL_HIGHLIGHT_KEY: True},
             )
             overlay.editable = False

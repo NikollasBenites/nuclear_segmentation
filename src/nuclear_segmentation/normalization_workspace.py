@@ -408,7 +408,7 @@ class NormalizationController(QObject):
             edge_color="#ffd166",
             face_color="#ffd16644",
             edge_width=2,
-            scale=spacing[1:],
+            scale=spacing[1:], units=self.roi_projection_layer.units,
             translate=(offset_y * spacing[1], offset_x * spacing[2]),
             metadata={
                 "nucytoseg_normalization_roi": True,

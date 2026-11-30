@@ -120,3 +120,44 @@ def test_recent_project_opens_native_checkpoint(project, tmp_path):
     _wait(app, lambda: w._import_thread is None)
     assert not warnings and w.project_directory == folder
     assert w.project_state.active_session_id == current and w.screens.currentWidget() is w.workspace_page
+
+
+def test_all_objectives_change_navigation_only(window_pair):
+    w, _ = window_pair
+    state, ui = w.project_state, w.interface
+    nuclear, cyto = inspection_pair(w)
+    w._select_session(nuclear.session_id)
+    choose_in_panel(w, nuclear, cyto)
+    pair = state.matching_pair
+    result = run_job(pair)
+    pair.review.decide(result, 2, "Matched", 99)
+    state.association_review_changed.emit()
+    w.set_workflow("project")
+    original = (state.session_revision(), state.active_session.scientific_role,
+                w.context_panel.segmentation_page.pending_config(), w.project_dirty)
+    record = state.segmentation_result
+    masks = record["masks"].copy()
+    frame = state.filtering_result["properties"].copy()
+    events = tuple(pair.review.events)
+    start = ("project", "preprocessing", "segmentation", "mask_review")
+    finish = ("quality_control", "export")
+    routes = {"Nuclear Segmentation": ("matching",), "Cytoplasmic Segmentation": ("matching",),
+              "Density & Quantification": ("quantification",),
+              "Nuclear–Cytoplasmic Matching": ("matching", "quantification"),
+              "Custom Analysis": ("matching", "quantification")}
+    for name, middle in routes.items():
+        ui.selector.setCurrentText("Basic")
+        ui.objective_selector.setCurrentText(name)
+        assert ui.route == start + middle + finish
+        assert not ui.guide.isHidden()
+        assert {k for k, b in w.navigation._buttons.items() if not b.isHidden()} == set(ui.route)
+        assert bool(ui.prerequisite("segmentation")) == (name == "Cytoplasmic Segmentation")
+        assert ui.needs_matching == (name == "Nuclear–Cytoplasmic Matching")
+        ui.selector.setCurrentText("Advanced")
+        assert ui.guide.isHidden()
+        assert all(b.isEnabled() and not b.isHidden() for b in w.navigation._buttons.values())
+        assert original == (state.session_revision(), state.active_session.scientific_role,
+                            w.context_panel.segmentation_page.pending_config(), w.project_dirty)
+        assert state.segmentation_result is record and (masks == record["masks"]).all()
+        assert state.filtering_result["properties"].equals(frame)
+        assert pair.current_result is result and tuple(pair.review.events) == events

@@ -392,7 +392,7 @@ class FilteringController(QObject):
             spacing = tuple(self.state.voxel_spacing_zyx_um)
             oy, ox = self.state.working_offset_yx
             layer = self.viewer.add_labels(
-                data, name="Live filtered masks", scale=spacing, translate=(0, oy * spacing[1], ox * spacing[2]),
+                data, name="Live filtered masks", scale=spacing, units=("µm",) * 3, translate=(0, oy * spacing[1], ox * spacing[2]),
                 metadata={**owner, "nucytoseg_filtered_segmentation": True},
             )
             self.filtered_layer = layer
@@ -439,7 +439,7 @@ class FilteringController(QObject):
             "MNTB ROI — reviewed" if reviewed
             else "MNTB ROI — provisional review"
         )
-        self.roi_layer = self.viewer.add_labels(roi.astype(np.uint8), name=roi_name, scale=spacing, translate=(0, oy * spacing[1], ox * spacing[2]),
+        self.roi_layer = self.viewer.add_labels(roi.astype(np.uint8), name=roi_name, scale=spacing, units=("µm",) * 3, translate=(0, oy * spacing[1], ox * spacing[2]),
             opacity=.35, visible=False, metadata={**self.state.mask_layer_metadata(), "nucytoseg_scientific_roi": True})
         self.roi_layer.editable = editable
         if editable:

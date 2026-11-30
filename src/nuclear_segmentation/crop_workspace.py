@@ -198,7 +198,7 @@ class CropWorkspaceController(QObject):
                 edge_color="#63d9d0",
                 face_color="#63d9d033",
                 edge_width=2,
-                scale=tuple(self.projection_layer.scale),
+                scale=tuple(self.projection_layer.scale), units=self.projection_layer.units,
                 translate=tuple(self.projection_layer.translate),
                 metadata={"nucytoseg_crop_selection": True},
             )

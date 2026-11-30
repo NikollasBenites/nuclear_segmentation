@@ -211,3 +211,26 @@ def test_independent_qc_columns_survive_detach(window, qapp):
         assert 0 <= bottom.y() < area.viewport().height()
     window.toggle_results_action.setChecked(False)
     assert not left.timer.isActive() and not right.timer.isActive()
+
+
+def test_candidate_empty_state_tracks_display_filter_and_failed_matching(window_pair):
+    from test_guided_merge import open_candidates
+
+    w, _ = window_pair
+    w.show()
+    _, _, explorer = open_candidates(w)
+    matching = w.context_panel.matching_page
+    results = w.results
+    results.setCurrentWidget(results.pages["candidates"])
+    page = results.candidates.currentWidget()
+    assert page.view is explorer.candidates and page.view.isVisible()
+    result = w.project_state.matching_pair.current_result
+    matching.display_overlap.setValue(100)
+    assert page.empty.isVisible() and "No candidates for the selected object" in page.empty.text()
+    assert w.project_state.matching_pair.current_result is result
+    matching.display_overlap.setValue(0)
+    assert page.view.isVisible()
+    pair = w.project_state.matching_pair
+    job = pair.begin()
+    pair.fail(job, "Test calculation failure")
+    assert page.empty.isVisible() and "Test calculation failure" in page.empty.text()

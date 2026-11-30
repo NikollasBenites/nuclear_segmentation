@@ -265,6 +265,7 @@ class MatchingDisplay(QObject):
 
 
     legend_changed = Signal(object)
+    results_presented = Signal()
 
     def __init__(self, viewer, state, panel, session_display, parent=None):
         super().__init__(parent)
@@ -781,6 +782,7 @@ class MatchingDisplay(QObject):
             status += " Waiting for the previous worker to finish."
         panel.result_status.setText(status)
         panel.summary.setText("\n".join(lines))
+        self.results_presented.emit()
 
     def _show_pair(self, pair):
         if not self._showing:

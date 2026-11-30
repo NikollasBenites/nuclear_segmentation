@@ -1,11 +1,28 @@
 """Compact desktop presentation. Scientific calculations remain in their modules."""
 from qtpy.QtCore import Qt, QTimer, QObject, QEvent
-from qtpy.QtGui import QAction
+from qtpy.QtGui import QAction, QPainter
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QFormLayout, QScrollArea, QSizePolicy, QLabel,
-    QPushButton, QAbstractButton, QTabWidget, QMenu, QStyle, QComboBox, QListView, QLineEdit, QToolBar,
+    QPushButton, QAbstractButton, QTabWidget, QMenu, QStyle, QComboBox, QLineEdit, QToolBar,
     QToolTip,
 )
+
+from .combo_popup import configure_combo_popup
+
+
+class ElidedLabel(QLabel):
+    """Keep the full accessible text while fitting the current header width."""
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        size.setWidth(0)
+        return size
+
+    def paintEvent(self, event):
+        rect = self.contentsRect()
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, rect.width())
+        painter = QPainter(self)
+        self.style().drawItemText(painter, rect, self.alignment(), self.palette(),
+                                  self.isEnabled(), text, self.foregroundRole())
 
 
 class _ComboTextFit(QObject):
@@ -14,20 +31,10 @@ class _ComboTextFit(QObject):
         self.combo = combo
         self.view = combo.view()
         combo.installEventFilter(self)
-        self.view.installEventFilter(self)
         self.view.viewport().installEventFilter(self)
 
     def eventFilter(self, widget, event):
-        if widget is self.view and event.type() == QEvent.Type.Show:
-            popup = self.view.window()
-            bounds = self.combo.screen().availableGeometry()
-            chrome = popup.width() - self.view.viewport().width()
-            content = self.view.sizeHintForColumn(self.combo.modelColumn())
-            scrollbar = self.view.verticalScrollBar().sizeHint().width()
-            width = min(bounds.width(), max(popup.width(), content + max(chrome, scrollbar + 2)))
-            popup.resize(width, popup.height())
-            popup.move(max(bounds.left(), min(popup.x(), bounds.right() - width + 1)), popup.y())
-        elif event.type() == QEvent.Type.ToolTip:
+        if event.type() == QEvent.Type.ToolTip:
             if widget is self.combo:
                 # Some panels restore the selection with signals blocked.
                 self.combo.setToolTip(self.combo.currentText())
@@ -43,7 +50,7 @@ def fit_combo_text(combo):
     """Fit the closed control to its layout and widen its Qt popup for long options."""
     combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     combo.setSizePolicy(QSizePolicy.Policy.Ignored, combo.sizePolicy().verticalPolicy())
-    combo.setStyleSheet(combo.styleSheet() + "\nQComboBox { combobox-popup: 0; }")
+    configure_combo_popup(combo)
     combo.view().setTextElideMode(Qt.TextElideMode.ElideRight)
     combo.view().setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     combo.currentTextChanged.connect(combo.setToolTip)
@@ -147,14 +154,10 @@ def _compact_layout(layout):
 
 def compact(widget):
     """Reduce spacing without imposing a fixed font or display scale."""
-    # Replace popup views before enumerating descendants (setView deletes the old view).
     combos = ([widget] if isinstance(widget, QComboBox) else []) + widget.findChildren(QComboBox)
     for combo in combos:
-        if not combo.property("nuclear_popup_configured"):
-            combo.setView(QListView(combo))
-            combo.setStyleSheet(combo.styleSheet() + "\nQComboBox { combobox-popup: 0; }")
-            combo.setMaxVisibleItems(16)
-            combo.setProperty("nuclear_popup_configured", True)
+        configure_combo_popup(combo)
+        combo.setMaxVisibleItems(16)
     for obj in [widget] + widget.findChildren(QWidget):
         layout = obj.layout()
         if layout is not None:

@@ -43,7 +43,7 @@ class OrthogonalWorkspace(QWidget):
         self._geometry_key = None
         self._overview = None
         self._overview_key = None
-        self.figure = Figure()
+        self.figure = Figure(layout="constrained")
         self._appearance = None
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.canvas.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
@@ -261,7 +261,9 @@ class OrthogonalWorkspace(QWidget):
         state = self.state
         display = self.window.mask_display
         layer = self.selection.selected_layer
-        if (not self.selection.review_enabled or layer is None or layer.opacity <= 0
+        stage = self.window.navigation.current_workflow
+        if (stage == "matching" or (stage == "proofreading" and self.window.review_mode.currentIndex() == 2)
+                or not self.selection.review_enabled or layer is None or layer.opacity <= 0
                 or str(layer.mode) != "pan_zoom" or display.suspended or self.window.geometry_panel.busy
                 or self.window._import_thread is not None
                 or self.grid is None or self.grid is not state.working_dataset
@@ -366,6 +368,8 @@ class OrthogonalWorkspace(QWidget):
             fixed = next(a for a in range(3) if a not in axes)
             source_key = (id(data), choice, pos[fixed], id(state.z_correction_reports.get(channel)),
                           id(self.window.image_preparation.prepared_channels.get(channel)))
+            # Reset the view limits only when the calibrated grid changes.
+            grid_key = (id(data), extent)
             if self._images.get(axis) != source_key:
                 pixels = section(volume, axes, pos)
                 if kind == "corrected":
@@ -394,8 +398,10 @@ class OrthogonalWorkspace(QWidget):
                 self._images[axis] = source_key
             axis.lines[0].set_ydata([coords[v] * spacing[v]] * 2)
             axis.lines[1].set_xdata([coords[h] * spacing[h]] * 2)
-            axis.set_xlim(extent[:2])
-            axis.set_ylim(extent[2:])
+            if self._images.get((axis, "grid")) != grid_key:
+                axis.set_xlim(extent[:2])
+                axis.set_ylim(extent[2:])
+                self._images[axis, "grid"] = grid_key
         self.update_overlays(pos, spacing, origin, shape)
         self._style_sections(names)
         self.canvas.draw_idle()
@@ -410,9 +416,6 @@ class OrthogonalWorkspace(QWidget):
             return
         self._appearance = appearance
         self.figure.set_facecolor(colors.surface)
-        top = 1 - min(.24, 24 / height)
-        bottom = min(.32, (24 if compact else 44) / height)
-        self.figure.subplots_adjust(left=.045, right=.98, bottom=bottom, top=top, wspace=.16)
         for (axis, axes), name in zip(self.views.items(), names):
             v, h = axes
             axis.set(xlabel="" if compact else f"{'ZYX'[h]} (µm)",

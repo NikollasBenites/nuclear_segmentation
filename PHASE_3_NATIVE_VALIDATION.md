@@ -32,6 +32,19 @@ Use these specific observations when recording each platform's results.
 6. On a stack with a correction, inspect all four diagnostics before and after changing the boundaries. Check the selected channel, zoom, pending labels, calibrated Z axes and guard visibility. Inspect the QC Z profile in the lower panel and detached window. Compare original and corrected intensity curves and gain with the reference.
 7. Record first-draw and interaction timings on a representative local stack. Measure a crosshair move, channel switch, mask visibility change, continuous boundary drag, filter completion, expansion and detachment. Record the stack size, voxel spacing, memory high-water mark, GPU, monitor scale, screenshots and the tested revision.
 
+### M. Native GUI audit
+
+Use both appearances and profiles at 1024 × 680 logical pixels and at the usual working size. Record the display scale and OS font setting with each screenshot. Linux reference images, tests and the issue inventory are in the [Phase 3D GUI audit](PHASE_3D_INTERACTIVE_SAMPLING.md#native-gui-audit-after-bidirectional-mask-highlighting).
+
+| Check | Actions and expected observations |
+| --- | --- |
+| M1 · popup rows and fonts | Open Appearance, Profile, Objective and Session with the mouse and keyboard. Check every row, the current-item check and its clearance from text and icons. Repeat with long session/channel names in the header, Preprocessing and Preferences. Open near the right and bottom display edges and after moving to another monitor. All text fits or wraps within the available screen. Scroll and choose the last item. Check the compact closed widths, larger desktop font, readable tooltip and elided project filename. Capture the open menus. |
+| M2 · guided and advanced navigation | With a measured pair and recorded decision, exercise all five objectives in Basic and Advanced. Check optional skips, wrong-role prerequisite, matched-density and coverage routes, and disabled planned metrics. Switch back and compare session role, parameters, masks, measurements, pair, decisions and saved/dirty status. |
+| M3 · Results and layout | In a fresh layout open Edit history before an edit and after one saved edit. Check unavailable, running, current zero-row, filtered-out, outdated and failed measurement/matching states using disposable data. Confirm the message names the actual state. Resize the lower pane, collapse/reopen, detach/redock and restore a saved layout. Compare the dimensions and selected tab. |
+| M4 · cross-view inspection | Open Orthogonal Views in Preprocessing. Choose a channel, crosshair, overlay and zoom, then visit Segmentation, Mask Review and Geometry Editing. Click the same known high-ID mask in XY, XZ and YZ on an anisotropic offset crop. Compare the panel ID and highlight on every intersecting section. Move through Z, click background and hide the active masks. Switch session and commit a geometry revision on the disposable copy. In protected editing, matching and manual association review, verify a section click navigates without changing masks or association decisions. Repeat detached. |
+| M5 · context at minimum size | With fresh settings enter Geometry Editing. Selection, Geometry Editing and Start Editing should be visible. Collapse a section, leave, return, restart, and restore a named layout. Check the saved choice. Operate sliders, numeric editors, menus and layer controls. Inspect tables, the status bar, QC legends and axis labels docked and detached. |
+| M6 · physical units | Read the actual scale-bar text for an acquisition with independently known spacing. Show raw and filtered masks, a selection, crop/ROI helpers and an edit preview. Change Z, session, theme and 2D/3D, then save and reopen the cropped project. Compare physical units, crop translation and exact IDs. On an uncalibrated layer check that the bar makes no physical-unit claim. Capture the bar and a known spatial landmark. |
+
 ## Native macOS checklist
 
 | Session item | Result / evidence |
@@ -42,6 +55,7 @@ Use these specific observations when recording each platform's results.
 | H–I. Presets, export, legacy/native checkpoints, relink and portable move | Pending |
 | J–K. NGFF, installed syGlass exchange where available, resource measurements and shutdown | Pending |
 | L1–L7. Complete the sampling workflow on Retina and an external monitor. Move the window between displays and compare control dimensions, font readability, picking, saved settings and native performance. | Pending |
+| M1–M6. Recheck the reported clipped menus on Cocoa, including a long dynamic entry. Record profile/state, cross-view interaction, inspector and unit-label evidence on Retina and an external display. | Pending |
 | Use VoiceOver to identify and operate the collapsed arrows, coordinate controls and modal dialogs. Check ⌘ shortcuts and system menu while the graph window owns focus. | Pending |
 | Move the application between Retina and an external display, change scale, disconnect the display and restart. Check pane dimensions, visible focus and mouse picking. Record Intel/Apple Silicon and CPU/MPS result. | Pending |
 | Open a portable project produced on Windows. Compare acquisition digest, geometry, physical units, IDs and reviewed outcomes with the sender's record. | Pending |
@@ -72,6 +86,7 @@ Tester, tested revision, build/environment, evidence paths, issue references and
 | H–I. Presets, export, legacy/native checkpoints, relink and portable move | Pending |
 | J–K. NGFF, installed syGlass exchange where available, resource measurements and shutdown | Pending |
 | L1–L7. Complete the sampling workflow at 100% and 150% scaling, including a change of monitor, native OpenGL, keyboard operation and native project reopen. | Pending |
+| M1–M6. Exercise the corrected menus, profile/state, cross-view inspection and scale bar at 100% and 150%. Move openable controls between monitors and inspect a detached window at each scale. | Pending |
 | Use Narrator, Tab/Space and Ctrl shortcuts in the main, graph and modal windows. Repeat mouse picks, panel restoration and focus at 100% and 150%, across mixed-DPI displays and after monitor removal. | Pending |
 | Test Unicode and long paths, cross-drive external sources, file dialogs, concurrent locks, atomic replacement and permissions errors. Record GPU driver, OpenGL renderer, CPU/CUDA result and installed syGlass file association. | Pending |
 | Open a portable project produced on macOS. Compare acquisition digest, geometry, physical units, IDs and reviewed outcomes with the sender's record. | Pending |

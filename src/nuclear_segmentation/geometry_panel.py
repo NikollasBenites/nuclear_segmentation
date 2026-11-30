@@ -703,7 +703,7 @@ class GeometryPanel(CollapsibleSection):
         self.previous_tool = next((key for key, button in window.viewer_toolbar.buttons.items()
                                    if button.isChecked()), "pan_zoom")
         layer = self.viewer.add_labels(edit.preview, multiscale=False, name=f"{self.state.active_session.display_name} · Uncommitted edits",
-                                       scale=spacing, translate=self.translate,
+                                       scale=spacing, translate=self.translate, units=raw.units,
                                        metadata={**self.state.mask_layer_metadata(), "nucytoseg_edit_preview": True})
         self.strokes = PreviewStrokes(
             layer, edit, self._owns_preview, lambda message: window.statusBar().showMessage(message, 3500)

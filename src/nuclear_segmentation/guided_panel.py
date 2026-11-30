@@ -194,7 +194,7 @@ class GuidedPanel(CollapsibleSection):
             # The reference shows the exact intersecting seed support used as markers.
             origin = panel.layer.data_to_world(tuple(s.start for s in proposal.box))
             self.reference = panel.viewer.add_labels(
-                proposal.reference, scale=panel.layer.scale, translate=origin, opacity=.65,
+                proposal.reference, scale=panel.layer.scale, translate=origin, units=panel.layer.units, opacity=.65,
                 name="Nuclear reference · qualifying seeds", metadata={INTERNAL_HIGHLIGHT_KEY: True})
             lock_labels(self.reference)
             self.show_seeds.setChecked(True)

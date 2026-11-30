@@ -222,7 +222,7 @@ class MaskReviewPanel(QWidget):
         self.intensity_master.toggled.connect(self._intensity_master_changed)
 
         section = CollapsibleSection(
-            "selected_mask_information", "Selected Mask Information"
+            "selected_mask_information", "Selected Mask Information", expanded=False
         )
         layout = QVBoxLayout()
         layout.setContentsMargins(10, 8, 10, 10)
@@ -236,7 +236,7 @@ class MaskReviewPanel(QWidget):
         section.set_content_layout(layout)
         editing.addWidget(section)
 
-        section = CollapsibleSection("review_visualization", "Visualization")
+        section = CollapsibleSection("review_visualization", "Visualization", expanded=False)
         layout = QVBoxLayout()
         layout.setContentsMargins(10, 8, 10, 10)
         self.show_raw_button = QPushButton("Show Raw Masks")
@@ -258,7 +258,7 @@ class MaskReviewPanel(QWidget):
         section.set_content_layout(layout)
         editing.addWidget(section)
 
-        section = CollapsibleSection("manual_review_status", "Review Status")
+        section = CollapsibleSection("manual_review_status", "Review Status", expanded=False)
         layout = QVBoxLayout()
         layout.setContentsMargins(10, 8, 10, 10)
         self.review_status = self._value("No segmentation is available for review.")
