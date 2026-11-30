@@ -28,8 +28,8 @@ DENSITY_ROUTES = {
     "Matched nuclear density": OBJECTIVES["Nuclear–Cytoplasmic Matching"].stages,
     "Cytoplasmic object density": (),
     "Marker-positive fraction": (),
-    "Cytoplasmic volume fraction": (),
-    "Marker intensity measurements": (),
+    "Cytoplasmic volume fraction": OBJECTIVES["Nuclear–Cytoplasmic Matching"].stages,
+    "Marker intensity measurements": OBJECTIVES["Density & Quantification"].stages,
 }
 DESCRIPTIONS = {
     "project": "Open a calibrated image or checkpoint. Choose the session that owns this analysis.",

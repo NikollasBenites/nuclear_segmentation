@@ -19,7 +19,7 @@ from .config import validate_config
 from .core import calibrated_label_tiff, safe_filename, safe_key, software_versions
 from .filtering import calculate_perinuclear_filter_keep
 from .geometry_edit import effective_masks
-from . import matched_quantification
+from . import compartment_metrics, matched_quantification
 from .image_export import export_images
 from .manual_review import ManualReview
 from .normalization import mask_digest
@@ -53,7 +53,10 @@ def _write_scientific_package(namespace):
                             if properties.loc[label, "manual_decision"] == item["decision"]}
     namespace["manual_review"] = review
     try:
+        snapshot = export.pop("compartment_snapshot", None)
         execute_stage(namespace, "export")
+        if snapshot is not None:
+            compartment_metrics.write(destination, snapshot)
         if "matched" in export["outputs"]:
             matched_quantification.write_package(destination, export["matched_snapshot"])
     except Exception:
@@ -134,7 +137,13 @@ class ImageExportController(QObject):
                 matched_quantification.current_inputs(state)
             except ValueError as error:
                 return str(error)
-        if not self.panel.selected_scientific_outputs():
+        selected = self.panel.selected_scientific_outputs()
+        if "occupancy" in selected or "intensity" in selected:
+            try:
+                compartment_metrics.inputs(state, occupancy="occupancy" in selected)
+            except ValueError as error:
+                return str(error)
+        if not selected:
             return "Select at least one scientific export output."
         if not state.segmentation_is_current:
             return "Complete a current segmentation before scientific export."
@@ -168,6 +177,13 @@ class ImageExportController(QObject):
         except ValueError:
             available = False
         self.panel.matched.setEnabled(available or self.panel.matched.isChecked())
+        for key, field in self.panel.compartment_options.items():
+            try:
+                compartment_metrics.inputs(self.project_state, occupancy=key == "occupancy")
+                enabled = key == "occupancy" or bool(self.project_state.filtering_result.get("intensity_definitions"))
+            except ValueError:
+                enabled = False
+            field.setEnabled(enabled or field.isChecked())
         reason = self._scientific_unavailable()
         self.panel.scientific_button.setEnabled(not reason)
         self.panel.scientific_button.setToolTip(reason)
@@ -314,6 +330,10 @@ class ImageExportController(QObject):
                 },
             },
         }
+        selected = desktop_export["outputs"]
+        if "occupancy" in selected or "intensity" in selected:
+            desktop_export["compartment_snapshot"] = compartment_metrics.capture(
+                state, occupancy="occupancy" in selected, intensity="intensity" in selected)
         if self.panel.matched.isChecked():
             desktop_export["matched_snapshot"] = matched_quantification.export_snapshot(state)
         return dict(

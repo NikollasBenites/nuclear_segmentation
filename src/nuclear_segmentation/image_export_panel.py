@@ -135,6 +135,13 @@ class ImageExportPanel(QWidget):
         self.matched.setToolTip("Include automatic and reviewed associations, linked measurements and matched nuclear densities.")
         self.matched.toggled.connect(self.scientific_options_changed)
         outputs.addWidget(self.matched)
+        outputs.addWidget(QLabel("Additional measurements (opt-in)"))
+        self.compartment_options = {}
+        for key, text in (("occupancy", "Cytoplasmic volume fraction"), ("intensity", "Marker intensities")):
+            field = QCheckBox(text)
+            self.compartment_options[key] = field
+            field.toggled.connect(self.scientific_options_changed)
+            outputs.addWidget(field)
         provenance = QLabel("Every export includes scientific provenance JSON.")
         provenance.setWordWrap(True)
         outputs.addWidget(provenance)
@@ -331,12 +338,15 @@ class ImageExportPanel(QWidget):
         self._update_selection_state()
 
     def selected_scientific_outputs(self):
-        return tuple(key for key, field in self.scientific_options.items() if field.isChecked()) + (("matched",) if self.matched.isChecked() else ())
+        return tuple(key for key, field in (self.scientific_options | self.compartment_options).items() if field.isChecked()) + (("matched",) if self.matched.isChecked() else ())
 
     def _check_scientific_options(self, checked: bool) -> None:
         for field in self.scientific_options.values():
             field.setChecked(checked)
         self.matched.setChecked(checked and self.matched.isEnabled())
+        if not checked:
+            for field in self.compartment_options.values():
+                field.setChecked(False)
 
     def set_scientific_busy(self, busy: bool) -> None:
         self.scientific_options_section.content.setEnabled(not busy)
@@ -390,5 +400,7 @@ class ImageExportPanel(QWidget):
         self.status.setText("Generate prepared channel previews before exporting.")
         self.results.set_results("No export completed.")
         self._check_scientific_options(True)
+        for field in self.compartment_options.values():
+            field.setChecked(False)
         self.clear_scientific_history()
         self._update_selection_state()
