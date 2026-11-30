@@ -346,6 +346,9 @@ class DesktopWindow(QMainWindow):
         root_layout.addWidget(self._build_application_header())
         root_layout.addWidget(self.navigation.stage_bar)
         self.results = ResultsWorkspace(self)
+        review = self.context_panel.mask_review_page
+        review.boundary_requested.connect(self._assign_viewer_plane)
+        review.boundary_changed.connect(self._follow_tissue_boundary)
         self.z_correction.preview_ready.connect(self._show_z_results)
         self.vertical_splitter = QSplitter(Qt.Orientation.Vertical)
         self.vertical_splitter.addWidget(self.splitter)
@@ -1575,6 +1578,19 @@ class DesktopWindow(QMainWindow):
         self._finish_loading_dialog()
         self.project_state.set_import_status(f"Import failed: {message}")
         self.statusBar().showMessage(f"Image import failed: {message}", 8000)
+
+    def _assign_viewer_plane(self, boundary):
+        state = self.project_state
+        dims = self.embedding.viewer.dims
+        if not state.dataset_ready or dims.ndim < 3:
+            return
+        z = round(dims.point[-3] / state.voxel_spacing_zyx_um[0])
+        self.context_panel.mask_review_page.assign_boundary(boundary, z)
+
+    def _follow_tissue_boundary(self, z):
+        dims = self.embedding.viewer.dims
+        if dims.ndim >= 3 and self.project_state.dataset_ready:
+            dims.set_point(dims.ndim - 3, z * self.project_state.voxel_spacing_zyx_um[0])
 
     def _update_z_status(self, event=None) -> None:
         steps = self.embedding.viewer.dims.current_step

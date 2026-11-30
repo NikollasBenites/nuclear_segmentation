@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 from qtpy.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from qtpy.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QGridLayout, QHBoxLayout,
     QLabel, QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
 
@@ -12,27 +12,74 @@ from .collapsible_section import CollapsibleSection
 from .ui_layout import add_stacked_combo_row
 
 
-class SyncedNumericControl(QWidget):
+class SliderEditor(QWidget):
+    """A labelled exact editor above a full-width keyboard-operable slider."""
+
+    def build_layout(self, editor, label):
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.editor = editor
+        self.editor.setKeyboardTracking(False)
+        self.setFocusProxy(editor)
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        if label:
+            title = QLabel(label)
+            title.setWordWrap(True)
+            title.setBuddy(editor)
+            self.slider.setAccessibleName(label)
+            editor.setAccessibleName(label)
+            layout.addWidget(title, 0, 0)
+            layout.addWidget(editor, 0, 1)
+            layout.addWidget(self.slider, 1, 0, 1, 2)
+        else:
+            layout.addWidget(self.slider, 0, 0)
+            layout.addWidget(editor, 0, 1)
+        layout.setColumnStretch(0, 1)
+
+
+class SyncedIntegerControl(SliderEditor):
+    valueChanged = Signal(int)
+
+    def __init__(self, label, parent=None):
+        super().__init__(parent)
+        self.build_layout(QSpinBox(), label)
+        self.slider.setPageStep(1)
+        self.slider.setRange(0, 0)
+        self.editor.setRange(0, 0)
+        self.slider.valueChanged.connect(self.editor.setValue)
+        self.editor.valueChanged.connect(self._edited)
+
+    def _edited(self, value):
+        with QSignalBlocker(self.slider):
+            self.slider.setValue(value)
+        self.valueChanged.emit(value)
+
+    def setRange(self, low, high):
+        with QSignalBlocker(self.slider):
+            self.slider.setRange(low, high)
+        self.editor.setRange(low, high)
+
+    def setValue(self, value):
+        self.editor.setValue(value)
+
+    def value(self):
+        return self.editor.value()
+
+
+class SyncedNumericControl(SliderEditor):
     """High-DPI slider plus exact floating-point editor."""
 
     valueChanged = Signal(float)
     _STEPS = 1000
 
-    def __init__(self, minimum=0.0, maximum=1.0, decimals=4, parent=None):
+    def __init__(self, minimum=0.0, maximum=1.0, decimals=4, parent=None, *, label=None):
         super().__init__(parent)
         self._minimum = float(minimum)
         self._maximum = float(maximum)
         self._syncing = False
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.build_layout(QDoubleSpinBox(), label)
         self.slider.setRange(0, self._STEPS)
-        self.editor = QDoubleSpinBox()
         self.editor.setDecimals(int(decimals))
-        self.editor.setKeyboardTracking(False)
-        self.editor.setMinimumWidth(88)
-        layout.addWidget(self.slider, 1)
-        layout.addWidget(self.editor)
         self.setRange(minimum, maximum)
         self.slider.valueChanged.connect(self._from_slider)
         self.editor.valueChanged.connect(self._from_editor)
@@ -141,6 +188,9 @@ class MaskReviewPanel(QWidget):
     calculate_measurements_requested = Signal()
     filters_changed = Signal()
     filters_edited = Signal()
+    boundary_requested = Signal(str)
+    boundary_changed = Signal(int)
+    sampling_edited = Signal()
     accept_roi_requested = Signal()
     marker_configuration_changed = Signal(object)
 
@@ -192,8 +242,10 @@ class MaskReviewPanel(QWidget):
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.minimum_volume = SyncedNumericControl(0, 1, 6)
         self.minimum_sphericity = SyncedNumericControl(0, 1, 6); self.minimum_sphericity.setValue(.45)
-        self.first_tissue_z = QSpinBox(); self.last_tissue_z = QSpinBox()
-        self.z_guard_um = SyncedNumericControl(0, 1, 6)
+        self.first_tissue_z = SyncedIntegerControl("First tissue Z")
+        self.last_tissue_z = SyncedIntegerControl("Last tissue Z")
+        self._depth = 1
+        self.z_guard_um = SyncedNumericControl(0, 1, 6, label="Z guard (µm)")
         self.z_guard_mode = QComboBox(); self.z_guard_mode.addItems(["none", "first", "last", "both"]); self.z_guard_mode.setCurrentText("first")
         form.addRow("Minimum volume (µm³)", self.minimum_volume)
         form.addRow("Minimum sphericity", self.minimum_sphericity)
@@ -249,19 +301,27 @@ class MaskReviewPanel(QWidget):
         form = QFormLayout()
         form.setContentsMargins(10, 8, 10, 10)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        form.addRow("First tissue Z", self.first_tissue_z)
-        form.addRow("Last tissue Z", self.last_tissue_z)
-        form.addRow("Z guard (µm)", self.z_guard_um)
-        form.addRow("Z guard mode", self.z_guard_mode)
+        for control in (self.first_tissue_z, self.last_tissue_z, self.z_guard_um):
+            form.addRow(control)
+        add_stacked_combo_row(form, "Z guard mode", self.z_guard_mode)
+        for key, title in (("first", "Set first from viewer"), ("last", "Set last from viewer")):
+            button = QPushButton(title)
+            button.clicked.connect(lambda checked=False, boundary=key: self.boundary_requested.emit(boundary))
+            form.addRow(button)
+        self.follow_boundary = QCheckBox("Follow boundary position in viewer")
+        form.addRow(self.follow_boundary)
         self.counting_error = self._value("")
         self.counting_error.hide()
         form.addRow(self.counting_error)
         section.set_content_layout(form)
         counting.addWidget(section)
-        for widget in (self.minimum_volume, self.minimum_sphericity, self.first_tissue_z,
-                       self.last_tissue_z, self.z_guard_um):
+        for widget in (self.minimum_volume, self.minimum_sphericity):
             widget.valueChanged.connect(self._schedule_filters)
-        for widget in (self.z_guard_mode, self.intensity_combination, self.perinuclear_combination):
+        for field in (self.first_tissue_z, self.last_tissue_z):
+            field.valueChanged.connect(self._boundary_edited)
+        self.z_guard_um.valueChanged.connect(self._sampling_edited)
+        self.z_guard_mode.currentTextChanged.connect(self._sampling_edited)
+        for widget in (self.intensity_combination, self.perinuclear_combination):
             widget.currentTextChanged.connect(self._schedule_filters)
         self.intensity_master.toggled.connect(self._intensity_master_changed)
 
@@ -372,6 +432,49 @@ class MaskReviewPanel(QWidget):
         if scroll is not None:
             scroll.ensureWidgetVisible(self.measurements)
 
+    def assign_boundary(self, boundary, z):
+        field = self.first_tissue_z if boundary == "first" else self.last_tissue_z
+        if field.editor.minimum() <= z <= field.editor.maximum():
+            if field.value() == z:
+                self._sampling_edited()
+            else:
+                field.setValue(z)
+        else:
+            self.counting_error.setText("First tissue Z must be at or below last tissue Z.")
+            self.counting_error.show()
+
+    def _limit_boundaries(self):
+        self.first_tissue_z.setRange(0, self.last_tissue_z.value())
+        self.last_tissue_z.setRange(self.first_tissue_z.value(), self._depth - 1)
+
+    def _boundary_edited(self, value):
+        self._limit_boundaries()
+        if self.follow_boundary.isChecked():
+            self.boundary_changed.emit(value)
+        self._sampling_edited()
+
+    def _sampling_edited(self, *_):
+        self.sampling_edited.emit()
+        if self.project_state.filtering_result is not None:
+            self._schedule_filters()
+
+    def set_sampling(self, depth, dz, settings):
+        self._depth = depth
+        first = settings.get("first_tissue_z", 0)
+        last = settings.get("last_tissue_z")
+        last = depth - 1 if last is None else last
+        guard = settings.get("z_guard_um", 0.)
+        with (QSignalBlocker(self.first_tissue_z), QSignalBlocker(self.last_tissue_z),
+              QSignalBlocker(self.z_guard_um), QSignalBlocker(self.z_guard_mode)):
+            self.first_tissue_z.setRange(0, depth - 1)
+            self.last_tissue_z.setRange(0, depth - 1)
+            self.first_tissue_z.setValue(first)
+            self.last_tissue_z.setValue(last)
+            self._limit_boundaries()
+            self.z_guard_um.setRange(0, max(1., (depth - 1) * dz, guard))
+            self.z_guard_um.setValue(guard)
+            self.z_guard_mode.setCurrentText(settings.get("z_guard_mode", "first"))
+
     def configure_filtering(self, result, current=True):
         role = self.project_state.active_session.scientific_role
         nuclear = role == "nuclear"
@@ -387,12 +490,11 @@ class MaskReviewPanel(QWidget):
             self.roi_status.setText("Provisional ROI unavailable.")
             for control, value in (
                 (self.minimum_volume, 0), (self.minimum_sphericity, .45),
-                (self.first_tissue_z, 0), (self.last_tissue_z, 0), (self.z_guard_um, 0),
             ):
                 with QSignalBlocker(control):
                     control.setValue(value)
             for control, value in (
-                (self.z_guard_mode, "first"), (self.intensity_combination, "all"),
+                (self.intensity_combination, "all"),
                 (self.perinuclear_combination, "all"),
             ):
                 with QSignalBlocker(control):
@@ -405,25 +507,17 @@ class MaskReviewPanel(QWidget):
             names = ", ".join(result["incompatible_settings"])
             self.measurement_status.setText(f"Review incompatible filter settings for {names} and recalculate.")
         nz = int(result["raw_mask_shape"][0])
-        for control in (self.first_tissue_z, self.last_tissue_z):
-            control.blockSignals(True); control.setRange(0, nz - 1); control.blockSignals(False)
         settings = result.get("settings") or {}
+        self.set_sampling(nz, self.project_state.voxel_spacing_zyx_um[0], settings)
         volume_high = max(1.0, settings.get("minimum_volume_um3", 0.0), float(np.ceil(table["volume_um3"].max())))
         self.minimum_volume.setRange(0.0, volume_high)
-        z_high = max(1.0, settings.get("z_guard_um", 0.0),
-                     (nz - 1) * float(self.project_state.voxel_spacing_zyx_um[0]))
-        self.z_guard_um.setRange(0.0, z_high)
         values = (
             (self.minimum_volume, settings.get("minimum_volume_um3", 0.0)),
             (self.minimum_sphericity, settings.get("minimum_sphericity", .45)),
-            (self.first_tissue_z, settings.get("first_tissue_z", 0)),
-            (self.last_tissue_z, settings.get("last_tissue_z", nz - 1)),
-            (self.z_guard_um, settings.get("z_guard_um", 0.0)),
         )
         for control, value in values:
             control.blockSignals(True); control.setValue(value); control.blockSignals(False)
         for control, value in (
-            (self.z_guard_mode, settings.get("z_guard_mode", "first")),
             (self.intensity_combination, settings.get("intensity_combination", "all")),
             (self.perinuclear_combination, settings.get("perinuclear_combination", "all")),
         ):

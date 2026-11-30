@@ -565,12 +565,17 @@ def test_scientific_export_rechecks_roi_and_filter_validity(
     window.navigation.set_subpage("roi_counting", emit=True)
     review.first_tissue_z.setValue(5)
     review.last_tissue_z.setValue(1)
+    assert review.last_tissue_z.value() >= review.first_tissue_z.value()
+    # Exercise the export/controller guard even for settings originating outside the UI.
+    valid_settings = review.filter_settings
+    monkeypatch.setattr(review, "filter_settings", lambda: dict(valid_settings(), last_tissue_z=1))
     assert not panel.scientific_button.isEnabled()
     assert not window.image_export.export_scientific(tmp_path / "pending-filters")
     _wait(qapp, lambda: "Invalid filter settings" in review.filter_summary.text())
     assert review.counting_error.text() == review.filter_summary.text()
     assert not review.counting_error.isHidden()
     assert not panel.scientific_button.isEnabled()
+    monkeypatch.setattr(review, "filter_settings", valid_settings)
     review.first_tissue_z.setValue(0)
     review.last_tissue_z.setValue(5)
     _wait(qapp, panel.scientific_button.isEnabled)
