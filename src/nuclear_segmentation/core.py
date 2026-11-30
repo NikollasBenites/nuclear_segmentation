@@ -389,6 +389,7 @@ def load_tiff_with_optional_ome_zarr_cache(
     requested_chunks=(1, 8, 256, 256),
     axes_override=None,
     time_index=0,
+    *, lazy_cache=False,
 ):
     tiff_path = Path(tiff_path)
     cache_path = ome_zarr_cache_path(tiff_path, cache_directory)
@@ -423,8 +424,22 @@ def load_tiff_with_optional_ome_zarr_cache(
                 f"The selected cache is not a compatible CZYX OME-Zarr store: {cache_path}"
             )
 
-        image_czyx = np.asarray(root["0"])
         source_information = dict(cache_metadata.get("source_image_information", {}))
+        selection = source_information.pop("cache_selection", None)
+        requested = {"time_index": time_index, "axes_override": axes_override}
+        if selection is None:
+            reported = source_information.get("reported_axes", "")
+            interpreted = "".join(a for a in reported if a in "CZYX")
+            for missing in "ZC":
+                if missing not in interpreted:
+                    interpreted = missing + interpreted
+            compatible = ("T" not in reported and not axes_override and time_index == 0
+                          and interpreted == source_information.get("axes_interpreted_before_reorder"))
+        else:
+            compatible = selection == requested
+        if not compatible or tuple(cache_metadata.get("voxel_spacing_zyx_um", ())) != tuple(voxel_spacing_zyx_um):
+            raise ValueError("The cached axes, timepoint or calibration differ. Choose a new cache directory.")
+        image_czyx = root["0"] if lazy_cache else np.asarray(root["0"])
         for key in ("reported_shape", "standardized_shape"):
             if key in source_information:
                 source_information[key] = tuple(source_information[key])
@@ -456,7 +471,7 @@ def load_tiff_with_optional_ome_zarr_cache(
             voxel_spacing_zyx_um=voxel_spacing_zyx_um,
             channel_configuration=channel_configuration,
             source_tiff=tiff_path,
-            source_information=source_information,
+            source_information=dict(source_information, cache_selection={"time_index": time_index, "axes_override": axes_override}),
             requested_chunks=requested_chunks,
         )
         cache_record.update(
@@ -467,6 +482,9 @@ def load_tiff_with_optional_ome_zarr_cache(
             }
         )
 
+    if lazy_cache and use_cache:
+        zarr, _ = require_ome_zarr_packages()
+        image_czyx = zarr.open_group(str(cache_path), mode="r")["0"]
     return image_czyx, source_information, cache_record
 
 
