@@ -233,12 +233,14 @@ class ResultsWorkspace(QTabWidget):
             self.section_window.close()
         else:
             self.section_window.layout().addWidget(self.orthogonal)
+            self.orthogonal.expand_action.setEnabled(False)
             self.orthogonal.detach_button.setText("Redock")
             self.section_window.show()
             self.orthogonal.show()
 
     def dock_sections(self, *_):
         self.orthogonal_page.layout().addWidget(self.orthogonal)
+        self.orthogonal.expand_action.setEnabled(True)
         self.orthogonal.detach_button.setText("Detach")
         self.orthogonal.show()
 

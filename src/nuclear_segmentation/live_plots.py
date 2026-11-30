@@ -6,6 +6,7 @@ from qtpy.QtWidgets import QWidget, QVBoxLayout, QComboBox, QLabel, QHBoxLayout,
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 
+from .design_system import style_plot_type
 from .sampling_geometry import SamplingGeometry, annotate
 from .reviewed_qc import REVIEW_PLOTS, draw_review
 from .matching_plots import DECISION_SPACE, MatchingPlotData, PLOTS, VOLUME_HISTOGRAM
@@ -243,6 +244,9 @@ class LivePlots(QWidget):
             return
         if hasattr(self, "category") and self.category.currentText() == "Matching":
             return
+        if not self.isVisible():
+            self.dirty = True
+            return
         for artist in self._sampling_artists:
             if artist.axes is self.axes:
                 artist.remove()
@@ -265,6 +269,7 @@ class LivePlots(QWidget):
         self.canvas.draw_idle()
 
     def _apply_canvas_theme(self):
+        style_plot_type(self.figure)
         if not self.ns.get('dark_theme'):
             return
         background, foreground, grid = '#0f1923', '#dce7f1', '#607589'

@@ -20,6 +20,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from .design_system import style_plot_type
 from .collapsible_section import CollapsibleSection
 from .sampling_geometry import annotate
 from .results_panel import ScientificResultsSection
@@ -385,6 +386,7 @@ class ZCorrectionPanel(QWidget):
             "P99 diagnostics are distinct from the correction reference percentile",
             fontsize="medium",
         )
+        style_plot_type(self.profile_figure)
         self.update_sampling_annotations()
         self.profiles.show()
         self.profile_toolbar.update()
@@ -408,7 +410,8 @@ class ZCorrectionPanel(QWidget):
             if guards:
                 note += " Amber: guard voxels. Dotted teal: effective voxel edges."
         self.profile_note.setText(note)
-        self.profile_canvas.draw_idle()
+        if self.profiles.isVisible():
+            self.profile_canvas.draw_idle()
 
     def clear_profiles(self) -> None:
         self._sampling_artists.clear()

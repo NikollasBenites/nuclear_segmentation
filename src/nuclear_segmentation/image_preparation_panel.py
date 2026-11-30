@@ -20,6 +20,7 @@ from qtpy.QtWidgets import (
 from .collapsible_section import CollapsibleSection
 from .image_preparation import ROUTE_LABELS, validate_preparation_options
 from .results_panel import ScientificResultsSection
+from .numeric_controls import SyncedNumericControl
 from .ui_layout import add_stacked_combo_row
 
 
@@ -63,12 +64,12 @@ class ImagePreparationPanel(QWidget):
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.inspect_combo = QComboBox()
         self.route_combo = QComboBox()
-        self.lower = QDoubleSpinBox()
-        self.upper = QDoubleSpinBox()
-        for field, value in ((self.lower, 1.0), (self.upper, 99.0)):
-            field.setRange(0.0, 100.0)
-            field.setDecimals(3)
-            field.setValue(value)
+        lower = SyncedNumericControl(0, 100, 3, label="Lower percentile")
+        upper = SyncedNumericControl(0, 100, 3, label="Upper percentile")
+        self.lower, self.upper = lower.editor, upper.editor
+        for control, value in ((lower, 1.), (upper, 99.)):
+            control.editor.setSingleStep(1.)
+            control.setValue(value)
         self.scope_combo = QComboBox()
         self.scope_combo.addItem(
             "Valid working region (recommended)", "valid_working"
@@ -80,8 +81,8 @@ class ImagePreparationPanel(QWidget):
         self.clip.setChecked(True)
         add_stacked_combo_row(form, "Configure channel", self.inspect_combo)
         add_stacked_combo_row(form, "Processing route", self.route_combo)
-        form.addRow("Lower percentile", self.lower)
-        form.addRow("Upper percentile", self.upper)
+        form.addRow(lower)
+        form.addRow(upper)
         add_stacked_combo_row(form, "Sampling scope", self.scope_combo)
         form.addRow(self.clip)
         layout.addLayout(form)

@@ -91,7 +91,6 @@ class ContextPanel(QWidget):
             self._compact_width = compact
             margin = 3 if compact else 14
             self.layout().setContentsMargins(margin, 8, margin, 10)
-            self.setStyleSheet("QWidget { font-size: 11pt; } #contextHeading { font-size: 13pt; }" if compact else "")
 
     @staticmethod
     def _scroll(widget, *, horizontal=False):

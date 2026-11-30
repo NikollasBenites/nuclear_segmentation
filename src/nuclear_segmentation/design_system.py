@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 from qtpy.QtGui import QColor, QPalette
+from qtpy.QtWidgets import QApplication
 
 
 @dataclass(frozen=True)
@@ -28,8 +29,30 @@ THEMES = {
 }
 
 
+def body_points():
+    """Use the desktop's font preference, with the shell's 11 pt readability floor."""
+    return max(11., QApplication.font().pointSizeF())
+
+
+def style_plot_type(figure):
+    body = body_points()
+    label = max(10., body - 1)
+    for axis in figure.axes:
+        axis.title.set_fontsize(body)
+        axes = [axis.xaxis, axis.yaxis]
+        if hasattr(axis, "zaxis"):
+            axes.append(axis.zaxis)
+        for scale in axes:
+            scale.label.set_fontsize(label)
+            scale.set_tick_params(labelsize=label)
+        if legend := axis.get_legend():
+            for text in legend.get_texts():
+                text.set_fontsize(label)
+
+
 def apply_theme(window, name):
     c = THEMES[name]
+    body = body_points()
     palette = QPalette(window.palette())
     roles = QPalette.ColorRole
     for role, value in (
@@ -45,15 +68,15 @@ def apply_theme(window, name):
     window.setPalette(palette)
     window.setStyleSheet(f"""
         QMainWindow, #desktopRoot {{ background: {c.background}; }}
-        QWidget {{ color: {c.text}; font-size: 13pt; }}
+        QWidget {{ color: {c.text}; font-size: {body:g}pt; }}
         QDialog, QMenu, QMenuBar, QStatusBar, #applicationHeader, #workflowNavigation,
         #contextContainer, QScrollArea, #contextViewport, QTabWidget::pane {{ background: {c.surface}; }}
         QMenuBar::item:selected, QMenu::item:selected, QTabBar::tab:selected,
         QToolButton:checked {{ background: {c.accent}; color: white; }}
         #applicationHeader, #contextPanelHeader, QTabBar::tab {{ border-bottom: 1px solid {c.line}; }}
-        #welcomeTitle {{ font-size: 31pt; font-weight: bold; color: {c.highlight}; }}
-        #applicationName {{ font-size: 18pt; font-weight: bold; }}
-        #panelTitle, #contextHeading, #navigationBrand {{ font-size: 15pt; font-weight: bold; }}
+        #welcomeTitle {{ font-size: {body+20:g}pt; font-weight: bold; color: {c.highlight}; }}
+        #applicationName {{ font-size: {body+7:g}pt; font-weight: bold; }}
+        #panelTitle, #contextHeading, #navigationBrand {{ font-size: {body+4:g}pt; font-weight: bold; }}
         #headerWorkflow, #applicationSubtitle, #panelKicker {{ color: {c.muted}; }}
         #projectSection, #selectedMaskPanel, QHeaderView::section {{ background: {c.raised}; }}
         #collapsibleSectionHeader {{ text-align: left; padding: 4px 6px; font-weight: bold; }}
@@ -78,7 +101,7 @@ def apply_theme(window, name):
         QSplitter::handle {{ background: {c.line}; width: 3px; height: 3px; }}
         QSplitter#layersSplitter::handle:vertical {{ height: 8px; background: {c.line}; }}
         QSplitter#layersSplitter::handle:vertical:hover {{ background: {c.highlight}; }}
-        QToolButton[panelEdge="true"] {{ font-size: 11pt; padding: 3px 2px; }}
+        QToolButton[panelEdge="true"] {{ font-size: {body:g}pt; padding: 3px 2px; }}
         #viewerToolbar QToolButton {{ padding: 2px; }}
         QHeaderView::section {{ color: {c.text}; padding: 3px; border: 0; }}
         QStatusBar {{ color: {c.muted}; min-height: 20px; }}

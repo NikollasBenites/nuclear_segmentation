@@ -1929,6 +1929,9 @@ class DesktopWindow(QMainWindow):
         if enabled == self._focus_mode:
             return
         if enabled:
+            self._restore_detached_sections = self.results.section_window.isVisible()
+            if self._restore_detached_sections:
+                self.results.section_window.hide()
             self._focus_snapshot = self.workspace_snapshot()
             self._focus_mode = True
             self.toggle_navigation_action.setChecked(False)
@@ -1937,6 +1940,9 @@ class DesktopWindow(QMainWindow):
             self.statusBar().showMessage("Focus Mode active — press Ctrl+Shift+F to exit")
         else:
             self._focus_mode = False
+            if getattr(self, "_restore_detached_sections", False):
+                self.results.section_window.show()
+                self._restore_detached_sections = False
             if self._focus_snapshot is not None:
                 snapshot = self._focus_snapshot
                 self.toggle_navigation_action.setChecked(snapshot.navigation_visible and not snapshot.navigation_collapsed)
@@ -1954,6 +1960,7 @@ class DesktopWindow(QMainWindow):
             self.theme_combo.setCurrentText(name)
         self.workspace_settings.settings.setValue("appearance/theme", name)
         apply_theme(self, name)
+        self.results.orthogonal.schedule()
         self.interface.sync()
 
     def showEvent(self, event) -> None:

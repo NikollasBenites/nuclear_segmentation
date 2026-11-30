@@ -17,6 +17,7 @@ from qtpy.QtWidgets import (
 
 from .collapsible_section import CollapsibleSection
 from .results_panel import ScientificResultsSection
+from .numeric_controls import SyncedNumericControl
 from .ui_layout import add_stacked_combo_row, fit_combo_text
 from .z_correction_panel import ZCorrectionPanel
 
@@ -75,19 +76,17 @@ class PreprocessingPanel(QWidget):
             ("Mode", self.normalization_mode_combo),
         ):
             add_stacked_combo_row(normalization_form, label, combo)
-        self.normalization_lower = QDoubleSpinBox()
-        self.normalization_upper = QDoubleSpinBox()
-        for widget, value in (
-            (self.normalization_lower, 1.0),
-            (self.normalization_upper, 99.0),
-        ):
-            widget.setRange(0.0, 100.0)
-            widget.setDecimals(3)
-            widget.setValue(value)
+        self.percentiles = {}
+        for key, value in (("lower", 1.), ("upper", 99.)):
+            control = SyncedNumericControl(0, 100, 3, label=f"{key.title()} percentile")
+            control.editor.setSingleStep(1.)
+            control.setValue(value)
+            self.percentiles[key] = control
+            normalization_form.addRow(control)
+        self.normalization_lower = self.percentiles["lower"].editor
+        self.normalization_upper = self.percentiles["upper"].editor
         self.normalization_norm3d = QCheckBox("Normalize across Z (norm3D)")
         self.normalization_norm3d.setChecked(True)
-        normalization_form.addRow("Lower percentile", self.normalization_lower)
-        normalization_form.addRow("Upper percentile", self.normalization_upper)
         normalization_form.addRow("norm3D", self.normalization_norm3d)
         norm3d_note = QLabel(
             "norm3D controls whether Cellpose computes normalization statistics "
@@ -330,8 +329,8 @@ class PreprocessingPanel(QWidget):
                     field.setCurrentIndex(index)
                 if key == "channel_index":
                     self.refresh_normalization_inputs()
-            self.normalization_lower.setValue(options["lower"])
-            self.normalization_upper.setValue(options["upper"])
+            self.percentiles["lower"].setValue(options["lower"])
+            self.percentiles["upper"].setValue(options["upper"])
             self.normalization_norm3d.setChecked(options["norm3D"])
 
     def refresh_normalization_inputs(self, *args, prefer_effective=False) -> None:

@@ -5,6 +5,7 @@ from matplotlib.figure import Figure
 from qtpy.QtCore import QSignalBlocker
 from qtpy.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QSpinBox, QVBoxLayout
 
+from .design_system import style_plot_type
 from .geometry_edit import effective_masks
 from .sampling_geometry import SamplingGeometry, annotate, overview
 
@@ -40,7 +41,7 @@ class CountingInspector(QDialog):
         self.image = state.working_dataset.data_czyx[channel]
         self.spacing = np.asarray(q["voxel_spacing_zyx_um"])
         self.offset = np.array((0, *state.working_offset_yx))
-        self.geometry = SamplingGeometry.from_settings(q, self.roi.shape[0], self.spacing[0])
+        self.sampling_geometry = SamplingGeometry.from_settings(q, self.roi.shape[0], self.spacing[0])
         self.planes = np.asarray(q["effective_sampling_planes"], dtype=bool)
         root = QVBoxLayout(self)
         tools = QHBoxLayout()
@@ -111,13 +112,13 @@ class CountingInspector(QDialog):
             overlay[keep] = (65, 235, 95, 180)
             axis.imshow(overlay, **options)
             if v == 0:
-                annotate(axis, self.geometry, horizontal=True)
+                annotate(axis, self.sampling_geometry, horizontal=True)
             axis.axhline(physical[v], color="white", lw=.7)
             axis.axvline(physical[h], color="white", lw=.7)
             axis.set(title=name, xlabel=f"{'ZYX'[h]} (µm)", ylabel=f"{'ZYX'[v]} (µm)")
         if self.cloud.isChecked():
             ax = self.figure.add_subplot(224, projection="3d")
-            overview(ax, self.geometry, self.roi, self.roi.shape, self.offset, self.spacing)
+            overview(ax, self.sampling_geometry, self.roi, self.roi.shape, self.offset, self.spacing)
         obj = int(self.labels[pos])
         detail = "Background"
         if obj:
@@ -131,4 +132,5 @@ class CountingInspector(QDialog):
             f"{q['counting_rule']}. {q['eligible_sampling_planes']} effective planes "
             f"({self.planes.sum() * self.spacing[0]:g} µm), {q['roi_effective_volume_um3']:g} µm³, "
             f"{q['retained_masks']} eligible nuclei, {q['retained_nuclei_per_mm3']:g} nuclei/mm³.")
+        style_plot_type(self.figure)
         self.canvas.draw_idle()

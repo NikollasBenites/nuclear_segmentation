@@ -1,127 +1,20 @@
 """Application-owned view of existing mask selection and segmentation state."""
 from __future__ import annotations
 
+from decimal import Decimal
+
 import numpy as np
 from qtpy.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from qtpy.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QGridLayout, QHBoxLayout,
-    QLabel, QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
+    QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from .collapsible_section import CollapsibleSection
 from .ui_layout import add_stacked_combo_row
 
 
-class SliderEditor(QWidget):
-    """A labelled exact editor above a full-width keyboard-operable slider."""
-
-    def build_layout(self, editor, label):
-        self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.editor = editor
-        self.editor.setKeyboardTracking(False)
-        self.setFocusProxy(editor)
-        layout = QGridLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        if label:
-            title = QLabel(label)
-            title.setWordWrap(True)
-            title.setBuddy(editor)
-            self.slider.setAccessibleName(label)
-            editor.setAccessibleName(label)
-            layout.addWidget(title, 0, 0)
-            layout.addWidget(editor, 0, 1)
-            layout.addWidget(self.slider, 1, 0, 1, 2)
-        else:
-            layout.addWidget(self.slider, 0, 0)
-            layout.addWidget(editor, 0, 1)
-        layout.setColumnStretch(0, 1)
-
-
-class SyncedIntegerControl(SliderEditor):
-    valueChanged = Signal(int)
-
-    def __init__(self, label, parent=None):
-        super().__init__(parent)
-        self.build_layout(QSpinBox(), label)
-        self.slider.setPageStep(1)
-        self.slider.setRange(0, 0)
-        self.editor.setRange(0, 0)
-        self.slider.valueChanged.connect(self.editor.setValue)
-        self.editor.valueChanged.connect(self._edited)
-
-    def _edited(self, value):
-        with QSignalBlocker(self.slider):
-            self.slider.setValue(value)
-        self.valueChanged.emit(value)
-
-    def setRange(self, low, high):
-        with QSignalBlocker(self.slider):
-            self.slider.setRange(low, high)
-        self.editor.setRange(low, high)
-
-    def setValue(self, value):
-        self.editor.setValue(value)
-
-    def value(self):
-        return self.editor.value()
-
-
-class SyncedNumericControl(SliderEditor):
-    """High-DPI slider plus exact floating-point editor."""
-
-    valueChanged = Signal(float)
-    _STEPS = 1000
-
-    def __init__(self, minimum=0.0, maximum=1.0, decimals=4, parent=None, *, label=None):
-        super().__init__(parent)
-        self._minimum = float(minimum)
-        self._maximum = float(maximum)
-        self._syncing = False
-        self.build_layout(QDoubleSpinBox(), label)
-        self.slider.setRange(0, self._STEPS)
-        self.editor.setDecimals(int(decimals))
-        self.setRange(minimum, maximum)
-        self.slider.valueChanged.connect(self._from_slider)
-        self.editor.valueChanged.connect(self._from_editor)
-
-    def setRange(self, minimum, maximum):
-        minimum, maximum = float(minimum), float(maximum)
-        if not np.isfinite([minimum, maximum]).all() or maximum <= minimum:
-            maximum = minimum + 1.0
-        value = np.clip(self.value(), minimum, maximum)
-        self._minimum, self._maximum = minimum, maximum
-        self.editor.setRange(minimum, maximum)
-        self.editor.setSingleStep(max((maximum - minimum) / self._STEPS, 10 ** -self.editor.decimals()))
-        self.setValue(value)
-
-    def setValue(self, value):
-        value = float(np.clip(float(value), self._minimum, self._maximum))
-        self._syncing = True
-        self.editor.setValue(value)
-        position = round((value - self._minimum) / (self._maximum - self._minimum) * self._STEPS)
-        self.slider.setValue(position)
-        self._syncing = False
-
-    def value(self):
-        return float(self.editor.value()) if hasattr(self, "editor") else self._minimum
-
-    def _from_slider(self, position):
-        if self._syncing:
-            return
-        value = self._minimum + (self._maximum - self._minimum) * position / self._STEPS
-        self._syncing = True
-        self.editor.setValue(value)
-        self._syncing = False
-        self.valueChanged.emit(self.value())
-
-    def _from_editor(self, value):
-        if self._syncing:
-            return
-        self._syncing = True
-        position = round((float(value) - self._minimum) / (self._maximum - self._minimum) * self._STEPS)
-        self.slider.setValue(position)
-        self._syncing = False
-        self.valueChanged.emit(float(value))
+from .numeric_controls import SyncedIntegerControl, SyncedNumericControl
 
 
 class PerinuclearMarkerRow(QGroupBox):
@@ -151,13 +44,13 @@ class PerinuclearMarkerRow(QGroupBox):
         self.manual_threshold.setChecked(threshold is not None)
         self.threshold = QDoubleSpinBox(); self.threshold.setRange(-1e30, 1e30); self.threshold.setDecimals(6)
         self.threshold.setValue(0.0 if threshold is None else float(threshold)); self.threshold.setEnabled(threshold is not None)
-        self.fraction = SyncedNumericControl(0, 1, 6)
+        self.fraction = SyncedNumericControl(0, 1, 6, label="Minimum positive fraction")
         self.fraction.setValue(float(record.get("initial_min_positive_fraction", 0.1)))
         self.remove_button = QPushButton("Remove Marker")
         add_stacked_combo_row(form, "Source channel", self.channel)
         form.addRow(self.enabled)
         form.addRow("Inner shell distance (µm)", self.inner); form.addRow("Outer shell distance (µm)", self.outer)
-        form.addRow(self.manual_threshold, self.threshold); form.addRow("Minimum positive fraction", self.fraction)
+        form.addRow(self.manual_threshold, self.threshold); form.addRow(self.fraction)
         form.addRow(self.remove_button)
         self.setToolTip("Shell distances are physical micrometres. Automatic threshold uses the existing resolver.")
         self.manual_threshold.toggled.connect(self.threshold.setEnabled)
@@ -240,15 +133,15 @@ class MaskReviewPanel(QWidget):
         layout.addWidget(self.measurement_status)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.minimum_volume = SyncedNumericControl(0, 1, 6)
-        self.minimum_sphericity = SyncedNumericControl(0, 1, 6); self.minimum_sphericity.setValue(.45)
+        self.minimum_volume = SyncedNumericControl(0, 1, 6, label="Minimum volume (µm³)")
+        self.minimum_sphericity = SyncedNumericControl(0, 1, 6, label="Minimum sphericity"); self.minimum_sphericity.setValue(.45)
         self.first_tissue_z = SyncedIntegerControl("First tissue Z")
         self.last_tissue_z = SyncedIntegerControl("Last tissue Z")
         self._depth = 1
         self.z_guard_um = SyncedNumericControl(0, 1, 6, label="Z guard (µm)")
         self.z_guard_mode = QComboBox(); self.z_guard_mode.addItems(["none", "first", "last", "both"]); self.z_guard_mode.setCurrentText("first")
-        form.addRow("Minimum volume (µm³)", self.minimum_volume)
-        form.addRow("Minimum sphericity", self.minimum_sphericity)
+        form.addRow(self.minimum_volume)
+        form.addRow(self.minimum_sphericity)
         layout.addLayout(form)
         self.intensity_combination = QComboBox(); self.intensity_combination.addItems(["all", "any"])
         self.intensity_master = QCheckBox("Enable Intensity Filtering")
@@ -318,7 +211,11 @@ class MaskReviewPanel(QWidget):
         for widget in (self.minimum_volume, self.minimum_sphericity):
             widget.valueChanged.connect(self._schedule_filters)
         for field in (self.first_tissue_z, self.last_tissue_z):
+            field.slider.sliderPressed.connect(self._filter_timer.stop)
+            field.slider.sliderReleased.connect(self._finish_sampling_drag)
             field.valueChanged.connect(self._boundary_edited)
+        self.z_guard_um.slider.sliderPressed.connect(self._filter_timer.stop)
+        self.z_guard_um.slider.sliderReleased.connect(self._finish_sampling_drag)
         self.z_guard_um.valueChanged.connect(self._sampling_edited)
         self.z_guard_mode.currentTextChanged.connect(self._sampling_edited)
         for widget in (self.intensity_combination, self.perinuclear_combination):
@@ -453,6 +350,10 @@ class MaskReviewPanel(QWidget):
             self.boundary_changed.emit(value)
         self._sampling_edited()
 
+    def _finish_sampling_drag(self):
+        if self.project_state.filtering_result is not None:
+            self._filter_timer.start()
+
     def _sampling_edited(self, *_):
         self.sampling_edited.emit()
         if self.project_state.filtering_result is not None:
@@ -471,6 +372,8 @@ class MaskReviewPanel(QWidget):
             self.first_tissue_z.setValue(first)
             self.last_tissue_z.setValue(last)
             self._limit_boundaries()
+            decimals = max(6, -Decimal(str(guard)).as_tuple().exponent)
+            self.z_guard_um.editor.setDecimals(decimals)
             self.z_guard_um.setRange(0, max(1., (depth - 1) * dz, guard))
             self.z_guard_um.setValue(guard)
             self.z_guard_mode.setCurrentText(settings.get("z_guard_mode", "first"))
@@ -549,17 +452,17 @@ class MaskReviewPanel(QWidget):
             limits = result_settings.get("intensity_filters", {}).get(item["name"], item)
             minimum = min(item["minimum"], limits["minimum"])
             maximum = max(item["maximum"], limits["maximum"])
-            low = SyncedNumericControl(minimum, maximum, 9)
-            high = SyncedNumericControl(minimum, maximum, 9)
+            low = SyncedNumericControl(minimum, maximum, 9, label="Minimum")
+            high = SyncedNumericControl(minimum, maximum, 9, label="Maximum")
             low.setValue(limits["minimum"]); high.setValue(limits["maximum"])
-            form.addRow(enabled); form.addRow("Minimum", low); form.addRow("Maximum", high)
+            form.addRow(enabled); form.addRow(low); form.addRow(high)
             enabled.toggled.connect(self._intensity_channel_changed); low.valueChanged.connect(self._schedule_filters); high.valueChanged.connect(self._schedule_filters)
             self.intensity_layout.addWidget(group); self.intensity_controls[item["index"]] = (group, enabled, low, high, item)
         for item in definitions:
             group = QGroupBox(item["name"]); form = QFormLayout(group)
             limits = result_settings.get("perinuclear_filters", {}).get(item["name"], item)
-            minimum = SyncedNumericControl(0, 1, 6); minimum.setValue(limits["minimum_positive_fraction"])
-            form.addRow("Minimum positive fraction", minimum); minimum.valueChanged.connect(self._schedule_filters)
+            minimum = SyncedNumericControl(0, 1, 6, label="Minimum positive fraction"); minimum.setValue(limits["minimum_positive_fraction"])
+            form.addRow(minimum); minimum.valueChanged.connect(self._schedule_filters)
             self.perinuclear_layout.addWidget(group); self.perinuclear_controls[item["name"]] = (group, minimum, item)
         self._update_optional_filter_visibility()
 
@@ -643,7 +546,8 @@ class MaskReviewPanel(QWidget):
 
     def _schedule_filters(self, *args):
         self.counting_error.hide()
-        self._filter_timer.start()
+        if not any(f.slider.isSliderDown() for f in (self.first_tissue_z, self.last_tissue_z, self.z_guard_um)):
+            self._filter_timer.start()
         self.filters_edited.emit()
 
     def _intensity_master_changed(self, *args):

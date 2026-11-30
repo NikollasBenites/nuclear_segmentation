@@ -7,6 +7,7 @@ from qtpy.QtCore import QSignalBlocker, QTimer
 from qtpy.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QPushButton,
                             QSizePolicy, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
+from .design_system import THEMES, style_plot_type
 from .counting_inspector import SECTIONS, section
 from .geometry_edit import effective_masks
 from .sampling_scene import SamplingScene
@@ -33,7 +34,8 @@ class OrthogonalWorkspace(QWidget):
         self._geometry_key = None
         self._overview = None
         self._overview_key = None
-        self.figure = Figure(layout="constrained")
+        self.figure = Figure()
+        self._appearance = None
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.canvas.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.canvas.setMinimumHeight(75)
@@ -45,6 +47,7 @@ class OrthogonalWorkspace(QWidget):
         self.source = QComboBox()
         fit_combo_text(self.source)
         self.source.setAccessibleName("Orthogonal fluorescence source")
+        self.source.setMaximumWidth(450)
         bar.addWidget(self.source, 1)
         self.fields = []
         for name in "ZYX":
@@ -55,12 +58,16 @@ class OrthogonalWorkspace(QWidget):
             field.valueChanged.connect(self._navigate)
             self.fields.append(field)
             bar.addWidget(field)
+        bar.addStretch(1)
         self.options_button = QToolButton()
         self.options_button.setText("View")
         self.options_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.menu = QMenu(self.options_button)
         self.options_button.setMenu(self.menu)
         bar.addWidget(self.options_button)
+        self.expand_action = self.menu.addAction("Expand results")
+        self.expand_action.triggered.connect(self._toggle_height)
+        self._height_before_expansion = None
         self._option("xy", "Show XY section", False)
         self._option("3d", "3D sampling overview", False)
         for key, title in (("tissue", "Tissue boundaries"), ("guard", "Guard regions"),
@@ -100,6 +107,23 @@ class OrthogonalWorkspace(QWidget):
                        self.review.filters_edited, self.review.sampling_edited):
             signal.connect(self.schedule)
         self.refresh_sources()
+
+    def _toggle_height(self):
+        splitter = self.window.vertical_splitter
+        if self._height_before_expansion is None:
+            self._height_before_expansion = splitter.sizes()
+            total = sum(self._height_before_expansion)
+            splitter.setSizes([total // 3, total - total // 3])
+            self.expand_action.setText("Restore results height")
+        else:
+            splitter.setSizes(self._height_before_expansion)
+            self._height_before_expansion = None
+            self.expand_action.setText("Expand results")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "timer"):
+            self.schedule()
 
     def _option(self, key, title, checked=True):
         action = self.menu.addAction(title)
@@ -234,6 +258,7 @@ class OrthogonalWorkspace(QWidget):
         cloud = self.options["3d"].isChecked()
         if tuple(self.views.values()) != tuple(SECTIONS[n] for n in names) or cloud != bool(self._overview):
             self.figure.clear()
+            self._appearance = None
             self._images.clear()
             self._annotations.clear()
             self._geometry_key = self._overview_key = None
@@ -263,13 +288,52 @@ class OrthogonalWorkspace(QWidget):
                     image.set_data(pixels)
                     image.set_extent(extent)
                     image.autoscale()
+                layer = None
+                if kind == "working":
+                    layer = next((item for item in self.viewer.layers if item.metadata.get("nucytoseg_imported")
+                                  and item.metadata.get("channel_index") == channel), None)
+                elif kind == "corrected":
+                    layer = self.window.z_correction.preview_layers.get(channel)
+                else:
+                    layer = self.window.image_preparation.preview_layers.get(channel)
+                if layer is not None:
+                    axis.images[0].set_clim(*layer.contrast_limits)
                 self._images[axis] = source_key
             axis.lines[0].set_ydata([coords[v] * spacing[v]] * 2)
             axis.lines[1].set_xdata([coords[h] * spacing[h]] * 2)
             axis.set_xlim(extent[:2])
             axis.set_ylim(extent[2:])
         self.update_overlays(pos, spacing, origin, shape)
+        self._style_sections(names)
         self.canvas.draw_idle()
+
+    def _style_sections(self, names):
+        theme = self.window.theme_combo.currentText()
+        colors = THEMES.get(theme, THEMES["Dark"])
+        width, height = self.canvas.width(), max(1, self.canvas.height())
+        compact = height < 180
+        appearance = (theme, width, height, bool(self._overview))
+        if self._appearance == appearance:
+            return
+        self._appearance = appearance
+        self.figure.set_facecolor(colors.surface)
+        top = 1 - min(.24, 24 / height)
+        bottom = min(.32, (24 if compact else 44) / height)
+        self.figure.subplots_adjust(left=.045, right=.98, bottom=bottom, top=top, wspace=.16)
+        for (axis, axes), name in zip(self.views.items(), names):
+            v, h = axes
+            axis.set(xlabel="" if compact else f"{'ZYX'[h]} (µm)",
+                     ylabel="" if compact else f"{'ZYX'[v]} (µm)",
+                     title=f"{name} · µm" if compact else name)
+        for axis in self.figure.axes:
+            axis.set_facecolor(colors.field)
+            axis.tick_params(colors=colors.muted)
+            axis.xaxis.label.set_color(colors.text)
+            axis.yaxis.label.set_color(colors.text)
+            axis.title.set_color(colors.text)
+            for spine in axis.spines.values():
+                spine.set_color(colors.line)
+        style_plot_type(self.figure)
 
     def update_overlays(self, pos, spacing, origin, shape):
         state = self.state
@@ -320,6 +384,7 @@ class OrthogonalWorkspace(QWidget):
         self._geometry_key = geo_key
         overview_key = (geo_key, id(roi), visible["roi"], tuple(origin), tuple(shape), tuple(spacing))
         if self._overview and self._overview_key != overview_key:
+            self._appearance = None
             self._overview.clear()
             overview(self._overview, geometry, roi if visible["roi"] else None, shape, origin, spacing,
                      tissue=visible["tissue"], guards=visible["guard"], effective=visible["effective"])
@@ -343,6 +408,12 @@ class OrthogonalWorkspace(QWidget):
         elif result is None:
             details.append("Measurements unavailable")
         self.status.setText("   |   ".join(details))
+        if geometry:
+            self.status.setToolTip(f"Solid orange: first Z {geometry.first}. Dashed violet: last Z {geometry.last}. "
+                                   "Amber bands: guard. Dotted teal: effective voxel edges. "
+                                   "Green: retained. Striped pink: excluded.")
+        else:
+            self.status.setToolTip(status)
 
     def dispose(self):
         self.timer.stop()

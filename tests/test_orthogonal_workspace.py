@@ -2,6 +2,8 @@ import numpy as np
 from qtpy.QtTest import QTest
 
 from test_desktop_normalization import _dataset
+from test_native_project import project
+from test_quantification_gui import scientific_export
 from test_desktop_shell import qapp, settings, window
 
 
@@ -68,3 +70,54 @@ def test_annotations_preserve_profile_channel_pixels_and_zoom(window, tmp_path):
     assert panel.results_channel_combo.currentData() == selection
     assert (corrected.tobytes(), np.asarray(report["gain"]).tobytes()) == before
     window.project_dirty = False
+
+
+def test_pending_project_roundtrip_into_first_measurements(project, tmp_path):
+    from test_native_project import save, open_saved, _segment, _wait
+
+    window, app, _, _, warnings = project
+    state = window.project_state
+    review = window.context_panel.mask_review_page
+    seg = window.context_panel.segmentation_page
+    review.last_tissue_z.setValue(2)
+    review.first_tissue_z.setValue(1)
+    review.z_guard_mode.setCurrentText("last")
+    review.z_guard_um.editor.setValue(.123456)
+    settings = seg.initial_sampling()
+    owner = state.active_session_id
+    other = state.create_session("Comparison", scientific_role="nuclear", channel_index=1)
+    window._select_session(other.session_id)
+    assert seg.initial_sampling()["last_tissue_z"] is None
+    window._select_session(owner)
+    assert seg.initial_sampling() == settings
+    path = tmp_path / "Pending sampling"
+    save(window, app, path)
+    assert window.close_project()
+    open_saved(window, app, path)
+    assert not warnings
+    assert seg.initial_sampling() == settings
+    assert (review.first_tissue_z.value(), review.last_tissue_z.value()) == (1, 2)
+    assert state.scientific_roi is state.quantification_result is None
+    _segment(window)
+    assert window.filtering.calculate()
+    _wait(app, lambda: not window.filtering.busy)
+    assert state.filtering_is_current
+    assert {k: state.filtering_result["settings"][k] for k in settings} == settings
+
+
+def test_drag_defers_filtering_until_release(scientific_export, qapp):
+    from test_native_project import _wait
+    window, measure = scientific_export
+    state, _ = measure(crop=True)
+    review = window.context_panel.mask_review_page
+    original = state.filtering_result
+    slider = review.first_tissue_z.slider
+    slider.setSliderDown(True)
+    for value in (1, 2, 3):
+        slider.setValue(value)
+    QTest.qWait(200)
+    assert state.filtering_result is original
+    assert "awaiting" in window.context_panel.quantification_page.status.text()
+    slider.setSliderDown(False)
+    _wait(qapp, lambda: state.filtering_result is not original)
+    assert state.filtering_result["settings"]["first_tissue_z"] == 3
