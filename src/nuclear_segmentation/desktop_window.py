@@ -117,7 +117,7 @@ class DesktopWindow(QMainWindow):
         )
         self.viewer_toolbar = ViewerToolbar(self.embedding.viewer)
         viewer_workspace = QWidget()
-        viewer_layout = QHBoxLayout(viewer_workspace)
+        viewer_layout = QVBoxLayout(viewer_workspace)
         viewer_layout.setContentsMargins(0, 0, 0, 0)
         viewer_layout.setSpacing(0)
         viewer_layout.addWidget(self.embedding, 1)
@@ -138,6 +138,7 @@ class DesktopWindow(QMainWindow):
         self.navigation.collapsed_changed.connect(self._navigation_collapsed)
 
         self.context_panel = ContextPanel(self.project_state)
+        self.context_panel.quantification_page.metrics_requested.connect(self._inspect_metrics)
         self._default_session_settings = self.context_panel.segmentation_page.pending_config()
         self.graph_window = GraphWindow(self)
         self.graph_window.setWindowTitle("NuCytoSeg — Quality Control")
@@ -856,6 +857,12 @@ class DesktopWindow(QMainWindow):
             self._update_project_actions()
             self.statusBar().showMessage("Legacy analysis imported. Use Save Project As to convert it.", 7000)
 
+    def _inspect_metrics(self):
+        from .compartment_metrics import inspection_inputs, inspection_text
+        if self._project_idle():
+            snapshot = inspection_inputs(self.project_state)
+            self._start_project_job("metrics", None, partial(inspection_text, *snapshot))
+
     def _start_project_job(self, kind, folder, operation, after=None, *, relocated=False):
         worker = ProjectWorker(operation)
         controls = (self.centralWidget(), self.menuBar(), self.graph_window)
@@ -869,6 +876,7 @@ class DesktopWindow(QMainWindow):
         worker.failed.connect(self._project_io_failed)
         worker.missing_source.connect(self._project_source_missing)
         progress = QProgressDialog({
+            "metrics": "Inspecting compartment measurements…",
             "compare": "Comparing label planes…", "package": "Copying acquisition and checkpoint…", "save": "Saving project…", "open": "Opening project…", "legacy": "Verifying legacy analysis…",
         }[kind], "", 0, 0, self)
         progress.setCancelButton(None)
@@ -909,6 +917,9 @@ class DesktopWindow(QMainWindow):
             return
         result = job.get("result")
         if result is None:
+            return
+        if job["kind"] == "metrics":
+            QMessageBox.information(self, "Compartment measurements", result)
             return
         if job["kind"] == "compare":
             notice = QMessageBox(self)
@@ -1705,6 +1716,7 @@ class DesktopWindow(QMainWindow):
     def _navigation_collapsed(self, collapsed):
         if collapsed:
             self._panel_widths[0] = self.navigation.expanded_width
+            self._restore_side_width(0, self.navigation.width())
         elif not self.navigation.isHidden():
             self._restore_side_width(0, self._panel_widths[0])
         self._sync_edge_buttons()

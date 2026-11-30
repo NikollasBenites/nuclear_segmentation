@@ -75,6 +75,9 @@ def test_local_controls_remain_clickable(window, qapp):
         window.set_theme(theme)
         window.toggle_results_action.setChecked(True)
         qapp.processEvents()
+        left, bottom, right = (window.navigation_edge_button, window.results_collapse_button, window.context_collapse_button)
+        assert left.x() < bottom.x() < right.x()
+        assert left.y() >= window.embedding.geometry().bottom()
         for button, content, extent in (
             (window.navigation_edge_button, window.navigation.tools_scroll, window.navigation.width),
             (window.context_collapse_button, window.context_container, window.context_container.width),

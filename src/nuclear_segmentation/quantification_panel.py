@@ -135,6 +135,7 @@ class QuantificationPanel(QWidget):
     """Display current counts, ROI volumes, and descriptive nuclear density."""
 
     presentation_changed = Signal()
+    metrics_requested = Signal()
 
     def __init__(self, project_state, parent=None):
         super().__init__(parent)
@@ -147,7 +148,7 @@ class QuantificationPanel(QWidget):
         self.inspect.clicked.connect(self.open_inspector)
         root.addWidget(self.inspect)
         self.metric_button = QPushButton("Inspect compartment measurements…")
-        self.metric_button.clicked.connect(self.inspect_metrics)
+        self.metric_button.clicked.connect(self.metrics_requested)
         root.addWidget(self.metric_button)
 
         self.summary_values = self._section(root, "quantification_summary", "Quantification Summary", (
@@ -289,25 +290,6 @@ class QuantificationPanel(QWidget):
             return
         state.set_quantification_result(result)
         self._display(result)
-
-    def inspect_metrics(self):
-        from qtpy.QtWidgets import QMessageBox
-        from .compartment_metrics import capture, volume_fraction
-        lines = []
-        try:
-            _, geometry, _ = capture(self.project_state, occupancy=True)
-            result = volume_fraction(*geometry)
-            lines.append(f"Cytoplasmic volume fraction: {result['occupied_voxels']} / "
-                         f"{result['sampling_voxels']} voxels = {result['volume_fraction']:.6g}")
-        except ValueError as error:
-            lines.append(f"Cytoplasmic volume fraction: {error}")
-        try:
-            _, _, table = capture(self.project_state, intensity=True)
-            lines.append(f"Marker intensity: {len(table)} eligible object/channel measurements. "
-                         "Inspect individual executed channel columns in Measurements or export Marker intensities.")
-        except ValueError as error:
-            lines.append(f"Marker intensity: {error}")
-        QMessageBox.information(self, "Compartment measurements", "\n\n".join(lines))
 
     def open_inspector(self):
         from .counting_inspector import CountingInspector

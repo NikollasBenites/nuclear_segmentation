@@ -30,13 +30,17 @@ def source_digest(path):
     return digest
 
 
+class SourceFingerprintMismatch(ValueError):
+    """A readable acquisition has different bytes from the recorded source."""
+
+
 def load_verified_image(path, read, expected=None):
     """Tie the digest to the same file identity observed by the importer."""
     path = Path(path)
     stamp = _file_stamp(path)
     digest = source_digest(path)
     if expected is not None and digest != expected:
-        raise ValueError("The selected image does not match the saved SHA-256 fingerprint.")
+        raise SourceFingerprintMismatch("The selected image does not match the saved SHA-256 fingerprint.")
     dataset = read()
     if _file_stamp(path) != stamp:
         raise ValueError("The original image changed while it was being loaded.")

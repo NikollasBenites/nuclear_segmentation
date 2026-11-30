@@ -121,7 +121,11 @@ class CountingInspector(QDialog):
             coords = np.transpose(np.nonzero(sampled & self.planes[::steps[0], None, None]))
             xyz = ((coords * steps + self.offset) * self.spacing).T[::-1]
             ax.scatter(*xyz, s=2, alpha=.25)
-            ax.set_box_aspect((np.array(self.roi.shape) * self.spacing)[::-1])
+            lengths = np.array(self.roi.shape) * self.spacing
+            starts = (self.offset - .5) * self.spacing
+            for setter, a in zip((ax.set_xlim, ax.set_ylim, ax.set_zlim), (2, 1, 0)):
+                setter(starts[a], starts[a] + lengths[a])
+            ax.set_box_aspect(lengths[::-1])
             ax.set(title="Sampled ROI overview", xlabel="X (µm)", ylabel="Y (µm)", zlabel="Z (µm)")
         obj = int(self.labels[pos])
         detail = "Background"

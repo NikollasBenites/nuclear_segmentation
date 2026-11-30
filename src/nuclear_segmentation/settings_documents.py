@@ -26,6 +26,8 @@ def transfer(parent, title, save, capture, validate, apply):
         if not path:
             return
         proposal = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(proposal, dict):
+            raise ValueError("Expected a JSON settings object.")
         validate(proposal)
         before = capture()
         diff = "\n".join(difflib.unified_diff(formatted(before).splitlines(), formatted(proposal).splitlines(),

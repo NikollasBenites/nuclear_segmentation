@@ -26,3 +26,15 @@ def test_move_package_and_relative_source_preserves_exact_geometry(project, tmp_
         np.testing.assert_array_equal(window.project_state.segmentation_result["edited_masks"], masks)
         assert window.project_state.segmentation_result["masks"].dtype == masks.dtype
     assert not warnings
+
+
+def test_conflicting_relative_path_falls_back_only_to_verified_acquisition(project, tmp_path):
+    window, app, source, _, _ = project
+    folder = tmp_path / "original"
+    save(window, app, folder)
+    relocated = tmp_path / "relocated"
+    copied = relocated / "copy"
+    shutil.copytree(folder, copied)
+    (relocated / source.name).write_bytes(b"Different acquisition with matching filename")
+    _, dataset, _, _ = native_project.open_project(copied)
+    assert dataset.source_path == source

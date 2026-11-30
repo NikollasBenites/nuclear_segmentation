@@ -48,14 +48,56 @@ def intensity_table(filtering):
     ids = filtering["retained_ids"]
     if not frame.index.is_unique or not set(ids).issubset(frame.index):
         raise ValueError("Retained nuclear IDs and measured geometry disagree.")
-    rows = []
+    columns = ["nuclear_id", "channel_index", "channel", "measurement", "intensity_au"]
+    if not len(ids):
+        return pd.DataFrame(columns=columns)
+    retained = frame.loc[list(ids)]
+    tables = []
     for channel in definitions:
         column = channel["column"]
-        if column not in frame and ids:
+        if column not in retained:
             raise ValueError("The executed intensity column is unavailable.")
-        for label in ids:
-            rows.append((int(label), channel["index"], channel["name"], column, frame.at[label, column]))
-    return pd.DataFrame(rows, columns=["nuclear_id", "channel_index", "channel", "measurement", "intensity_au"])
+        tables.append(pd.DataFrame({
+            "nuclear_id": retained.index.to_numpy(), "channel_index": channel["index"],
+            "channel": channel["name"], "measurement": column, "intensity_au": retained[column].to_numpy(),
+        }))
+    return pd.concat(tables, ignore_index=True)
+
+
+def inspection_text(geometry, occupancy_error, filtering):
+    if geometry is None:
+        occupancy = occupancy_error
+    else:
+        try:
+            result = volume_fraction(*geometry)
+            occupancy = (f"{result['occupied_voxels']} / {result['sampling_voxels']} voxels "
+                         f"= {result['volume_fraction']:.6g}")
+        except ValueError as error:
+            occupancy = str(error)
+    if isinstance(filtering, str):
+        intensity = filtering
+    else:
+        try:
+            count = len(intensity_table(filtering))
+            intensity = (f"{count} eligible object/channel measurements. Inspect the executed "
+                         "channel columns in Measurements or export Marker intensities.")
+        except ValueError as error:
+            intensity = str(error)
+    return f"Cytoplasmic volume fraction: {occupancy}\n\nMarker intensity: {intensity}"
+
+
+def inspection_inputs(state):
+    geometry, occupancy_error = None, ""
+    try:
+        _, geometry, _ = capture(state, occupancy=True)
+    except ValueError as error:
+        occupancy_error = str(error)
+    try:
+        inputs(state)
+        filtering = state.filtering_result
+    except ValueError as error:
+        filtering = str(error)
+    return geometry, occupancy_error, filtering
 
 
 def capture(state, *, occupancy=False, intensity=False):
@@ -76,6 +118,9 @@ def capture(state, *, occupancy=False, intensity=False):
                           cytoplasmic_filters=state.sessions[pair.cytoplasmic.owner.session_id].filtering_result["settings"])
         # SessionRevision contains a UUID project identifier.
         provenance["cytoplasmic_geometry"]["project_id"] = str(pair.cytoplasmic.owner.project_id)
+    if intensity:
+        provenance["background_measurements"] = state.filtering_result["background_table"].to_dict("records")
+        provenance["intensity_channels"] = deepcopy(state.filtering_result["intensity_definitions"])
     table = intensity_table(state.filtering_result) if intensity else None
     return provenance, geometry, table
 

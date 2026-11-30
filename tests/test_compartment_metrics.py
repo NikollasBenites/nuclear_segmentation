@@ -35,7 +35,7 @@ def test_marker_means_use_executed_geometry_and_exclude_unretained_objects():
     assert intensity_table(dict(data, retained_ids=())).empty
 
 
-def test_volume_fraction_scientific_export(window_pair, qapp, tmp_path):
+def test_volume_fraction_scientific_export(window_pair, qapp, tmp_path, monkeypatch):
     import json
     from test_matching_explorer import inspection_pair
     from test_matching_pair import choose_in_panel
@@ -55,11 +55,21 @@ def test_volume_fraction_scientific_export(window_pair, qapp, tmp_path):
     panel = window.context_panel.export_page
     panel._check_scientific_options(False)
     panel.compartment_options["occupancy"].setChecked(True)
+    panel.compartment_options["intensity"].setChecked(True)
+    from qtpy.QtWidgets import QMessageBox
+    messages = []
+    monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: messages.append(text))
+    window.context_panel.quantification_page.metric_button.click()
+    _wait(qapp, lambda: bool(messages))
+    assert "eligible object/channel measurements" in messages[0]
+    assert "voxels =" in messages[0]
     dest = tmp_path / "occupancy"
     assert window.image_export.export_scientific(dest), panel.scientific_status.text()
     _wait(qapp, lambda: not window.image_export.busy)
     data = json.loads((dest / "compartment_metrics.json").read_text())
     assert data["provenance"]["cytoplasmic_session"] == cyto.session_id
+    assert data["provenance"]["background_measurements"] == state.filtering_result["background_table"].to_dict("records")
+    assert data["provenance"]["intensity_channels"][0]["column"] in set(pd.read_csv(dest / "marker_intensities.csv").measurement)
     reference = state.scientific_roi & np.array(state.quantification_result["effective_sampling_planes"])[:, None, None]
     assert data["cytoplasmic_volume_fraction"]["volume_fraction"] == pytest.approx(
         (cyto.filtering_result["filtered_masks"][reference] != 0).mean())

@@ -89,6 +89,10 @@ class InterfaceProfiles(QObject):
         return self.objective == "Nuclear–Cytoplasmic Matching" or (
             self.objective == "Density & Quantification" and self.metric == "Matched nuclear density")
 
+    @property
+    def needs_coverage_pair(self):
+        return self.objective == "Density & Quantification" and self.metric == "Cytoplasmic volume fraction"
+
     def set_profile(self, profile):
         if profile not in ("Basic", "Advanced"):
             return
@@ -210,6 +214,10 @@ class InterfaceProfiles(QObject):
                 return "Calculate current measurements in Filtering."
             if self.objective == "Density & Quantification" and not state.scientific_roi_reviewed:
                 return "Review and accept the scientific ROI under ROI & Counting."
+        if key == "matching" and self.needs_coverage_pair:
+            pair = state.matching_pair.capture()
+            if pair is None or pair.nuclear.owner.session_id != state.active_session_id:
+                return "Select a compatible measured pair with the active nuclear session in Associations."
         if key == "matching" and self.needs_matching and state.matching_pair.current_result is None:
             return "Select compatible measured sessions and run automatic matching."
         if key == "quantification" and self.objective == "Density & Quantification" and values[key] != "Complete":
@@ -234,7 +242,13 @@ class InterfaceProfiles(QObject):
                 if values["quantification"] == "Complete":
                     values["quantification"] = "Pending"
         optional = {"preprocessing", "quality_control"}
-        if not self.needs_matching:
+        if self.needs_coverage_pair:
+            pair = w.project_state.matching_pair.capture()
+            ready = pair is not None and pair.nuclear.owner.session_id == w.project_state.active_session_id
+            values["matching"] = "Complete" if ready else "Pending"
+            if not ready and values["quantification"] == "Complete":
+                values["quantification"] = "Pending"
+        if not self.needs_matching and not self.needs_coverage_pair:
             optional.add("matching")
         if self.objective != "Density & Quantification":
             optional.add("quantification")

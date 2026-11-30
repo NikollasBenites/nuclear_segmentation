@@ -15,7 +15,7 @@ import pandas as pd
 from qtpy.QtCore import QObject, QLockFile, Signal, Slot
 
 from .core import density_z_planes
-from .image_import import load_tiff_dataset, load_verified_image, source_digest
+from .image_import import SourceFingerprintMismatch, load_tiff_dataset, load_verified_image, source_digest
 from .lif_import import load_lif_dataset
 from . import association_checkpoint
 from .geometry_edit import effective_masks, validate_history
@@ -275,13 +275,21 @@ def open_project(folder, replacement=None, bioimage_factory=None):
         revision = archive.read("revision.txt").decode("ascii")
         source = _unpack(archive, json.loads(archive.read("source.json")))
         relative = source.get("relative_path")
+        candidate = None
         if replacement is None and relative:
             if not isinstance(relative, str) or PureWindowsPath(relative).anchor or "\\" in relative:
                 raise ValueError("Invalid project-relative source path.")
             candidate = (folder / relative).resolve()
-            if candidate.is_file():
-                replacement = candidate
-        dataset = _open_source(source, replacement, bioimage_factory)
+        if candidate is not None and candidate.is_file():
+            try:
+                dataset = _open_source(source, candidate, bioimage_factory)
+            except SourceFingerprintMismatch:
+                original = Path(source["path"])
+                if not original.is_file() or original.resolve() == candidate:
+                    raise
+                dataset = _open_source(source, original, bioimage_factory)
+        else:
+            dataset = _open_source(source, replacement, bioimage_factory)
         payload = _unpack(archive, json.loads(archive.read("state.json")))
     _rebase_source(payload, source["path"], str(dataset.source_path))
     state = _validated_state(dataset, payload, record["version"])
