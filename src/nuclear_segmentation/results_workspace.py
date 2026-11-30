@@ -8,6 +8,7 @@ from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLa
 from .orthogonal_workspace import OrthogonalWorkspace
 from .live_plots import ProjectLivePlots
 from .matching_plots import VOLUME_ECDF
+from .sampling_geometry import sampling_preview
 
 
 class MeasurementModel(QAbstractTableModel):
@@ -185,6 +186,12 @@ class ResultsWorkspace(QTabWidget):
                        state.quantification_result_changed, state.scientific_roi_changed):
             signal.connect(self.refresh)
         context.quantification_page.presentation_changed.connect(self.refresh)
+        for plot in (z_panel, self.graphs, self.comparison_graphs):
+            plot.sampling_provider = lambda: sampling_preview(window)
+            for signal in (context.mask_review_page.sampling_edited, state.filtering_result_changed,
+                           state.active_session_changed, state.scientific_roi_changed,
+                           state.calibration_changed, context.segmentation_page.configuration_changed):
+                signal.connect(plot.update_sampling_annotations)
         self.refresh()
 
     def refresh(self, *args):

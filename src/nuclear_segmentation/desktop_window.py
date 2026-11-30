@@ -1607,6 +1607,7 @@ class DesktopWindow(QMainWindow):
         if state.filtering_result is None:
             self.context_panel.segmentation_page.set_initial_sampling(self.context_panel.mask_review_page.filter_settings())
             self._mark_project_dirty()
+            self.context_panel.preprocessing_page.z_correction_panel.update_sampling_annotations()
         self._update_z_status()
 
     def _assign_viewer_plane(self, boundary):

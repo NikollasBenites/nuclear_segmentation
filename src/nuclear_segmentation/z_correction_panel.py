@@ -21,6 +21,7 @@ from qtpy.QtWidgets import (
 )
 
 from .collapsible_section import CollapsibleSection
+from .sampling_geometry import annotate
 from .results_panel import ScientificResultsSection
 from .ui_layout import add_stacked_combo_row
 from .z_correction import DEFAULTS, validate_options
@@ -161,8 +162,14 @@ class ZCorrectionPanel(QWidget):
             "The horizontal axis uses calibrated Z positions. Artificial polygon-crop fill is excluded."
         )
         self.profile_note.setWordWrap(True)
+        self.sampling_provider = None
+        self._sampling_artists = []
+        self.guard_annotations = QCheckBox("Show guard regions and effective limits")
+        self.guard_annotations.setChecked(True)
+        self.guard_annotations.toggled.connect(self.update_sampling_annotations)
         plots.addWidget(self.profile_toolbar)
         plots.addWidget(self.profile_canvas, 1)
+        plots.addWidget(self.guard_annotations)
         plots.addWidget(self.profile_note)
         self.clear_profiles()
         outer.addStretch(1)
@@ -352,6 +359,7 @@ class ZCorrectionPanel(QWidget):
         """Render current diagnostic plots inside Z-Correction Results."""
         import numpy as np
 
+        self._sampling_artists.clear()
         self.profile_figure.clear()
         axes = self.profile_figure.subplots(2, 2, sharex=True).ravel()
         z = np.arange(len(report["gain"]), dtype=float) * float(spacing_z)
@@ -377,11 +385,33 @@ class ZCorrectionPanel(QWidget):
             "P99 diagnostics are distinct from the correction reference percentile",
             fontsize="medium",
         )
+        self.update_sampling_annotations()
         self.profiles.show()
         self.profile_toolbar.update()
         self.profile_canvas.draw_idle()
 
+    def update_sampling_annotations(self, *_):
+        if not self.profile_figure.axes or self.sampling_provider is None:
+            return
+        for artist in self._sampling_artists:
+            artist.remove()
+        self._sampling_artists.clear()
+        geometry, status = self.sampling_provider()
+        guards = self.guard_annotations.isChecked()
+        for axis in self.profile_figure.axes:
+            self._sampling_artists.extend(annotate(axis, geometry, guards=guards, effective=guards,
+                                                   pending=status.startswith("Pending")))
+        note = "Z coordinates are optical-plane centres in µm. Artificial polygon-crop fill is excluded."
+        if geometry:
+            note += (f" {status} · solid orange: first Z {geometry.first} · "
+                     f"dashed violet: last Z {geometry.last}.")
+            if guards:
+                note += " Amber: guard voxels. Dotted teal: effective voxel edges."
+        self.profile_note.setText(note)
+        self.profile_canvas.draw_idle()
+
     def clear_profiles(self) -> None:
+        self._sampling_artists.clear()
         self.profile_figure.clear()
         self.profiles.hide()
 

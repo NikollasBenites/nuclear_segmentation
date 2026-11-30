@@ -6,6 +6,7 @@ from qtpy.QtWidgets import QWidget, QVBoxLayout, QComboBox, QLabel, QHBoxLayout,
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 
+from .sampling_geometry import SamplingGeometry, annotate
 from .reviewed_qc import REVIEW_PLOTS, draw_review
 from .matching_plots import DECISION_SPACE, MatchingPlotData, PLOTS, VOLUME_HISTOGRAM
 
@@ -17,6 +18,9 @@ class LivePlots(QWidget):
         self.dirty = True
         self.disposed = False
         self.z_profile = []
+        self.sampling_provider = None
+        self._profile_drawn = None
+        self._sampling_artists = []
         self.z_error = None
         self.z_timer = QTimer(self)
         self.z_timer.setInterval(10)
@@ -130,6 +134,15 @@ class LivePlots(QWidget):
         self.dirty = False
         self.render_count += 1
         ax = self.axes
+        profile_key = (id(self.z_profile), len(self.z_profile), self.ns.get("Z_SPACING_UM", 1.))
+        if (self.kind.currentText() == "Z profile" and self._profile_drawn == profile_key
+                and self.ns.get("current_keep") is not None and ax.lines):
+            keep = self.ns["current_keep"]
+            self.last_retained_ids = keep.index[keep].tolist()
+            self.update_sampling_annotations()
+            return
+        self._profile_drawn = None
+        self._sampling_artists.clear()
         ax.clear()
         self._apply_canvas_theme()
         props, keep = self.ns.get('filter_properties'), self.ns.get('current_keep')
@@ -157,12 +170,14 @@ class LivePlots(QWidget):
                 self.canvas.draw_idle()
                 return
             profile = np.asarray(self.z_profile)
-            ax.plot(profile[:, 0], label='Median')
-            ax.plot(profile[:, 1], label='P99')
-            for key in ('first_tissue_z', 'last_tissue_z'):
-                if key in settings:
-                    ax.axvline(settings[key], linestyle='--', color='darkorange')
-            ax.set(xlabel='Z plane', ylabel='Segmentation input intensity')
+            spacing = self.ns.get("Z_SPACING_UM", 1.)
+            z = np.arange(len(profile)) * spacing
+            ax.plot(z, profile[:, 0], label="Median")
+            ax.plot(z, profile[:, 1], label="P99")
+            ax.set(xlabel="Optical-plane centre Z (µm)" if "Z_SPACING_UM" in self.ns else "Z plane",
+                   ylabel="Segmentation input intensity")
+            self._profile_drawn = profile_key
+            self.update_sampling_annotations()
         elif kind == 'Sphericity':
             x = props['volume_um3'].to_numpy(float)
             y = props['sphericity'].to_numpy(float)
@@ -218,8 +233,34 @@ class LivePlots(QWidget):
         ax.set_title('Segmentation input — full stack' if kind == 'Z profile' else kind + ' — current selection')
         ax.grid(alpha=.2); ax.legend(loc='best')
         note = ' ROI pending review.' if self.ns.get('roi_reviewed') is False else ''
-        self.status.setText(('Full stack profile (includes zeros).'
-                             if kind == 'Z profile' else f'Retained: {int(selected.sum())} / {len(props)}. Automatic update.') + note)
+        if kind != "Z profile":
+            self.status.setText(f"Retained: {int(selected.sum())} / {len(props)}. Automatic update." + note)
+        self._apply_canvas_theme()
+        self.canvas.draw_idle()
+
+    def update_sampling_annotations(self, *_):
+        if self.disposed or self._profile_drawn is None or self.kind.currentText() != "Z profile":
+            return
+        if hasattr(self, "category") and self.category.currentText() == "Matching":
+            return
+        for artist in self._sampling_artists:
+            if artist.axes is self.axes:
+                artist.remove()
+        geometry = None
+        status = ""
+        if self.sampling_provider:
+            geometry, status = self.sampling_provider()
+        else:
+            settings = self.ns.get("current_filter_settings", dict)()
+            if {"first_tissue_z", "last_tissue_z"}.issubset(settings):
+                geometry = SamplingGeometry.from_settings(dict({"z_guard_mode": "none", "z_guard_um": 0}, **settings),
+                                                          len(self.z_profile), self.ns.get("Z_SPACING_UM", 1.))
+        self._sampling_artists = annotate(self.axes, geometry, pending=status.startswith("Pending"))
+        self.axes.legend(loc="best")
+        note = f" · {status}" if status else ""
+        if geometry:
+            note += f" · first Z {geometry.first}, last Z {geometry.last}"
+        self.status.setText("Full stack profile (includes zeros)." + note)
         self._apply_canvas_theme()
         self.canvas.draw_idle()
 
@@ -440,7 +481,7 @@ class ProjectLivePlots(LivePlots):
         profile_identity = (
             segmentation.get('completed_at_utc'),
             id(segmentation),
-            id(volume),
+            id(segmentation.get("model_input_volume")), id(state.working_dataset),
         )
         self._set_profile_source(volume, profile_identity)
         if filtering is None:
@@ -468,6 +509,7 @@ class ProjectLivePlots(LivePlots):
             current_filter_settings=lambda: filtering['settings'],
             roi_reviewed=state.scientific_roi_reviewed if state.active_session.scientific_role == "nuclear" else None,
             segmentation_volume=volume,
+            Z_SPACING_UM=state.voxel_spacing_zyx_um[0],
             PERINUCLEAR_MARKER_RESULTS={
                 item['name']: {'fraction_column': item['column']}
                 for item in filtering.get('perinuclear_definitions', [])
