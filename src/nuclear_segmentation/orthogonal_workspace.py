@@ -24,9 +24,11 @@ class OrthogonalWorkspace(QWidget):
         self.viewer = window.embedding.viewer
         self.scene = SamplingScene(window)
         self.grid = None
+        self._disposed = False
         self._session = None
         self._positions = {}
         self._syncing = False
+        self._last_point = ()
         self.views = {}
         self.options = {}
         self._images = {}
@@ -85,6 +87,10 @@ class OrthogonalWorkspace(QWidget):
         self.detach_button = QPushButton("Detach")
         bar.addWidget(self.detach_button)
         root.addWidget(self.canvas, 1)
+        self.key_label = QLabel()
+        self.key_label.setAccessibleName("Sampling legend")
+        self.key_label.setText("━ First tissue   ┄ Last tissue   ▧ Guard   ··· Effective limits")
+        bar.addWidget(self.key_label)
         self.status = QLabel()
         self.status.setWordWrap(True)
         root.addWidget(self.status)
@@ -134,6 +140,8 @@ class OrthogonalWorkspace(QWidget):
         return action
 
     def refresh_sources(self, *_):
+        if self._disposed:
+            return
         state = self.state
         data = state.working_dataset
         selection = self.source.currentData()
@@ -154,6 +162,7 @@ class OrthogonalWorkspace(QWidget):
                     with QSignalBlocker(field):
                         field.setRange(o, o + n - 1)
                         field.setValue(pos)
+                self._last_point = tuple(self.viewer.dims.point)
                 self._viewer_moved()
         with QSignalBlocker(self.source):
             self.source.clear()
@@ -167,7 +176,8 @@ class OrthogonalWorkspace(QWidget):
                         self.source.addItem(f"Z-corrected · {channel.name}", ("corrected", i))
                     if not prepared.outdated and i in prepared.prepared_channels:
                         self.source.addItem(f"Prepared · {channel.name}", ("prepared", i))
-                self.source.setCurrentIndex(max(0, self.source.findData(selection)))
+                selected = next((i for i in range(self.source.count()) if self.source.itemData(i) == selection), 0)
+                self.source.setCurrentIndex(selected)
         self.schedule()
 
     def _scene_changed(self, *_):
@@ -191,7 +201,10 @@ class OrthogonalWorkspace(QWidget):
         if self._syncing or self.grid is None or dims.ndim < 3:
             return
         spacing = self.state.voxel_spacing_zyx_um
-        for axis in dims.not_displayed:
+        point = tuple(dims.point)
+        changed = {i for i, (a, b) in enumerate(zip(point, self._last_point)) if a != b}
+        self._last_point = point
+        for axis in set(dims.not_displayed) | changed:
             index = axis - (dims.ndim - 3)
             if 0 <= index < 3:
                 with QSignalBlocker(self.fields[index]):
@@ -208,6 +221,7 @@ class OrthogonalWorkspace(QWidget):
                 axes = tuple(range(dims.ndim - 3, dims.ndim))
                 dims.set_point(axes, tuple(f.value() * d for f, d in zip(self.fields, self.state.voxel_spacing_zyx_um)))
         finally:
+            self._last_point = tuple(dims.point)
             self._syncing = False
         self.schedule()
 
@@ -225,6 +239,8 @@ class OrthogonalWorkspace(QWidget):
             self.review.assign_boundary(key, self.fields[0].value())
 
     def schedule(self, *_):
+        if self._disposed:
+            return
         if hasattr(self, "plane_indicator"):
             self._scene_changed()
         if self.isVisible() and hasattr(self, "timer"):
@@ -240,6 +256,7 @@ class OrthogonalWorkspace(QWidget):
         if not choice or data is None or self.state.voxel_spacing_zyx_um is None:
             self.figure.clear()
             self.views.clear()
+            self.key_label.hide()
             self.status.setText("Open a calibrated fluorescence stack to inspect optical sections.")
             self.canvas.draw_idle()
             return
@@ -331,6 +348,10 @@ class OrthogonalWorkspace(QWidget):
             axis.xaxis.label.set_color(colors.text)
             axis.yaxis.label.set_color(colors.text)
             axis.title.set_color(colors.text)
+            if hasattr(axis, "zaxis"):
+                axis.zaxis.label.set_color(colors.text)
+                for scale in (axis.xaxis, axis.yaxis, axis.zaxis):
+                    scale.pane.set_facecolor(colors.raised)
             for spine in axis.spines.values():
                 spine.set_color(colors.line)
         style_plot_type(self.figure)
@@ -338,10 +359,11 @@ class OrthogonalWorkspace(QWidget):
     def update_overlays(self, pos, spacing, origin, shape):
         state = self.state
         geometry, status = sampling_preview(self.window)
+        self.key_label.setVisible(geometry is not None and self.width() >= 800)
         visible = {key: action.isChecked() for key, action in self.options.items()}
         result = state.filtering_result
         eligible = (result is not None and state.filtering_is_current and state.segmentation_is_current
-                    and self.review.filter_settings() == result["settings"]
+                    and (not self.review.filters_pending or self.review.filter_settings() == result["settings"])
                     and tuple(result["raw_mask_shape"]) == tuple(shape))
         labels = effective_masks(state.segmentation_result) if eligible else None
         roi = state.scientific_roi if state.scientific_roi_reviewed and state.active_session.roi_grid_compatible else None
@@ -401,8 +423,11 @@ class OrthogonalWorkspace(QWidget):
                 classification = "retained" if result["filtered_masks"][tuple(pos)] else "excluded"
                 details.append(f"ID {label} · {classification}")
             q = state.quantification_result
-            if state.quantification_is_current and q and q["density_status"] == "valid":
-                details.append(f"{q['retained_nuclei_per_mm3']:g} nuclei/mm³")
+            if state.quantification_is_current and q:
+                if q["density_status"] == "valid":
+                    details.append(f"{q['retained_nuclei_per_mm3']:g} nuclei/mm³")
+                elif q["density_status"] == "empty sampling volume":
+                    details.append("Density unavailable · empty sampling volume")
         elif self.window.filtering.busy:
             details.append("Calculating measurements…")
         elif result is None:
@@ -416,6 +441,7 @@ class OrthogonalWorkspace(QWidget):
             self.status.setToolTip(status)
 
     def dispose(self):
+        self._disposed = True
         self.timer.stop()
         self.scene.close()
         self.viewer.mouse_drag_callbacks.remove(self._main_pick)

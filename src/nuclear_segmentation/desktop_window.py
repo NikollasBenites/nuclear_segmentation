@@ -227,6 +227,7 @@ class DesktopWindow(QMainWindow):
             self.context_panel.segmentation_page.scientific_config,
             self,
             conflict_operations=(self.segmentation,),
+            initial_sampling=self.context_panel.segmentation_page.initial_sampling,
         )
         self.segmentation.conflict_operations += (self.filtering,)
         self.filtering.conflict_operations += (self.image_export,)
@@ -1594,20 +1595,32 @@ class DesktopWindow(QMainWindow):
             return
         seg = self.context_panel.segmentation_page
         review = self.context_panel.mask_review_page
+        stored = state.active_session.filter_controls if state.geometry_pending else None
         review.set_sampling(state.working_dataset.standardized_shape[1], state.voxel_spacing_zyx_um[0],
-                            seg.initial_sampling())
+                            stored or seg.initial_sampling())
         review.pages["roi_counting"].setEnabled(state.active_session.scientific_role == "nuclear")
 
-    def _sampling_edited(self):
+    def _sampling_edited(self, boundary):
         state = self.project_state
         if not state.dataset_ready or state.active_session.scientific_role != "nuclear":
             return
         if state.filtering_result is not None:
-            self.context_panel.quantification_page._clear("Sampling settings changed · awaiting filtering.")
+            if self.context_panel.mask_review_page.filter_settings() != state.filtering_result["settings"]:
+                state.invalidate_quantification()
+                self.context_panel.quantification_page._clear("Sampling settings changed · awaiting filtering.")
         if state.filtering_result is None:
-            self.context_panel.segmentation_page.set_initial_sampling(self.context_panel.mask_review_page.filter_settings())
+            seg = self.context_panel.segmentation_page
+            settings = self.context_panel.mask_review_page.filter_settings()
+            if state.geometry_pending and state.active_session.filter_controls is not None:
+                state.active_session.filter_controls.update({k: settings[k] for k in seg.initial_sampling()})
+            else:
+                if not boundary:
+                    initial = seg.initial_sampling()
+                    settings.update({k: initial[k] for k in ("first_tissue_z", "last_tissue_z")})
+                seg.set_initial_sampling(settings)
             self._mark_project_dirty()
             self.context_panel.preprocessing_page.z_correction_panel.update_sampling_annotations()
+            self.results.orthogonal.schedule()
         self._update_z_status()
 
     def _assign_viewer_plane(self, boundary):

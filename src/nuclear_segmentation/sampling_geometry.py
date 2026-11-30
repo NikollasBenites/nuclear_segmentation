@@ -46,15 +46,16 @@ def sampling_preview(window):
         return None, "Sampling requires a calibrated nuclear session"
     result = state.filtering_result
     if result is None:
-        settings = window.context_panel.segmentation_page.initial_sampling()
+        saved = state.active_session.filter_controls if state.geometry_pending else None
+        settings = dict(saved or window.context_panel.segmentation_page.initial_sampling())
         if settings["last_tissue_z"] is None and not settings["first_tissue_z"]:
             return None, "Acquisition extent · set tissue boundaries to preview sampling"
         if settings["last_tissue_z"] is None:
             settings["last_tissue_z"] = state.working_dataset.standardized_shape[1] - 1
-        status = "Pending sampling settings"
+        status = "Geometry edited · measurements outdated" if saved else "Pending sampling settings"
     else:
         review = window.context_panel.mask_review_page
-        settings = review.filter_settings()
+        settings = review.filter_settings() if review.filters_pending else result["settings"]
         if not state.filtering_is_current:
             status = "Outdated measurements"
         elif settings != result["settings"]:

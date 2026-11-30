@@ -1,7 +1,7 @@
 """Persistent views of controller-owned results in the horizontal inspection area."""
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, Qt
 from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLayout, QListView,
-                            QPlainTextEdit, QScrollArea, QSizePolicy, QStyle, QStyleOptionToolButton,
+                            QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyleOptionToolButton,
                             QStylePainter, QTableView, QTabWidget, QToolButton,
                             QVBoxLayout, QWidget)
 
@@ -180,6 +180,10 @@ class ResultsWorkspace(QTabWidget):
         QVBoxLayout(self.section_window)
         self.orthogonal.detach_button.clicked.connect(self.toggle_sections)
         self.section_window.finished.connect(self.dock_sections)
+        self.redock_sections = QPushButton("Return Orthogonal Views here")
+        self.redock_sections.clicked.connect(self.section_window.close)
+        dock.addWidget(self.redock_sections)
+        self.redock_sections.hide()
         page("orthogonal", "Orthogonal Views", self.orthogonal_page, "preprocessing mask_review")
         self.currentChanged.connect(self._remember)
         for signal in (state.changed, state.active_session_changed, state.filtering_result_changed,
@@ -233,6 +237,7 @@ class ResultsWorkspace(QTabWidget):
             self.section_window.close()
         else:
             self.section_window.layout().addWidget(self.orthogonal)
+            self.redock_sections.show()
             self.orthogonal.expand_action.setEnabled(False)
             self.orthogonal.detach_button.setText("Redock")
             self.section_window.show()
@@ -240,6 +245,7 @@ class ResultsWorkspace(QTabWidget):
 
     def dock_sections(self, *_):
         self.orthogonal_page.layout().addWidget(self.orthogonal)
+        self.redock_sections.hide()
         self.orthogonal.expand_action.setEnabled(True)
         self.orthogonal.detach_button.setText("Detach")
         self.orthogonal.show()

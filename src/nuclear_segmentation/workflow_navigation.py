@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (
-    QButtonGroup, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
+    QButtonGroup, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .collapsible_section import CollapsibleSection
@@ -40,6 +40,27 @@ WORKFLOWS = (
         ("multichannel_images", "Multichannel Images"),
     )),
 )
+
+
+class WorkflowButton(QToolButton):
+    """Keep the two-line stage label legible at the supported minimum width."""
+
+    compact_titles = {"Preprocessing": "Preprocess", "Segmentation": "Segment",
+                      "Quantification": "Quantify", "Quality Control": "QC",
+                      "Review & Proofreading": "Review"}
+
+    def paintEvent(self, event):
+        title = self.accessibleName()
+        compact = self.compact_titles.get(title)
+        if compact is None or self.width() >= self.fontMetrics().horizontalAdvance(title) + 25:
+            super().paintEvent(event)
+            return
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        _, separator, status = self.text().partition("\n")
+        option.text = compact + separator + status
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option)
 
 
 class WorkflowNavigation(QWidget):
@@ -83,7 +104,7 @@ class WorkflowNavigation(QWidget):
         for workflow in WORKFLOWS:
             if workflow.key == "proofreading":
                 continue
-            button = QToolButton()
+            button = WorkflowButton()
             button.setObjectName(f"workflow_{workflow.key}")
             title = "Review & Proofreading" if workflow.key == "matching" else workflow.label
             button.setAccessibleName(title)

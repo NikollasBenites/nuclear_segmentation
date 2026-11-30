@@ -4,7 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 import numpy as np
-from qtpy.QtCore import QSignalBlocker, Qt, QTimer, Signal
+from qtpy.QtCore import QSignalBlocker, QTimer, Signal
 from qtpy.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
     QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
@@ -12,8 +12,6 @@ from qtpy.QtWidgets import (
 
 from .collapsible_section import CollapsibleSection
 from .ui_layout import add_stacked_combo_row
-
-
 from .numeric_controls import SyncedIntegerControl, SyncedNumericControl
 
 
@@ -83,7 +81,7 @@ class MaskReviewPanel(QWidget):
     filters_edited = Signal()
     boundary_requested = Signal(str)
     boundary_changed = Signal(int)
-    sampling_edited = Signal()
+    sampling_edited = Signal(bool)
     accept_roi_requested = Signal()
     marker_configuration_changed = Signal(object)
 
@@ -95,6 +93,7 @@ class MaskReviewPanel(QWidget):
         self._selected_id = None
         self._selected_identity = None
         self._selected_is_raw = False
+        self.filters_pending = False
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
         self._filter_timer.setInterval(120)
@@ -333,7 +332,7 @@ class MaskReviewPanel(QWidget):
         field = self.first_tissue_z if boundary == "first" else self.last_tissue_z
         if field.editor.minimum() <= z <= field.editor.maximum():
             if field.value() == z:
-                self._sampling_edited()
+                self._sampling_edited(boundary=True)
             else:
                 field.setValue(z)
         else:
@@ -348,14 +347,16 @@ class MaskReviewPanel(QWidget):
         self._limit_boundaries()
         if self.follow_boundary.isChecked():
             self.boundary_changed.emit(value)
-        self._sampling_edited()
+        self._sampling_edited(boundary=True)
 
     def _finish_sampling_drag(self):
         if self.project_state.filtering_result is not None:
             self._filter_timer.start()
 
-    def _sampling_edited(self, *_):
-        self.sampling_edited.emit()
+    def _sampling_edited(self, *_, boundary=False):
+        self.filters_pending = self.project_state.filtering_result is not None
+        self.counting_error.hide()
+        self.sampling_edited.emit(boundary)
         if self.project_state.filtering_result is not None:
             self._schedule_filters()
 
@@ -382,7 +383,8 @@ class MaskReviewPanel(QWidget):
         role = self.project_state.active_session.scientific_role
         nuclear = role == "nuclear"
         self.marker_section.setVisible(nuclear)
-        self.pages["roi_counting"].setEnabled(nuclear)
+        self.filters_pending = False
+        self.pages["roi_counting"].setEnabled(nuclear and self.project_state.dataset_ready)
         self.calculate_button.setText(f"Calculate {role.title()} Measurements")
         if result is None:
             self.measurement_status.setText("Manual edits saved — recalculation required" if self.project_state.geometry_pending
@@ -512,6 +514,7 @@ class MaskReviewPanel(QWidget):
         self._update_optional_filter_visibility()
 
     def update_filter_summary(self, result, current=True):
+        self.filters_pending = False
         self.counting_error.hide()
         qualifier = "validated" if result.get("roi_reviewed") else "preliminary — ROI review required"
         if self.project_state.active_session.scientific_role == "cytoplasmic":
@@ -545,6 +548,7 @@ class MaskReviewPanel(QWidget):
         self.measurements.setText("\n".join(lines))
 
     def _schedule_filters(self, *args):
+        self.filters_pending = True
         self.counting_error.hide()
         if not any(f.slider.isSliderDown() for f in (self.first_tissue_z, self.last_tissue_z, self.z_guard_um)):
             self._filter_timer.start()

@@ -56,6 +56,8 @@ def test_annotations_preserve_profile_channel_pixels_and_zoom(window, tmp_path):
     panel.set_profiles("DAPI", report, data.voxel_spacing_zyx_um[0])
     axes = panel.profile_figure.axes
     curves = [a.lines[0] for a in axes]
+    review.z_guard_mode.setCurrentText("both")
+    assert window.context_panel.segmentation_page.initial_sampling()["last_tissue_z"] is None
     assert not panel._sampling_artists
     axes[0].set_xlim(.5, 1.5)
     selection = panel.results_channel_combo.currentData()
@@ -121,3 +123,73 @@ def test_drag_defers_filtering_until_release(scientific_export, qapp):
     slider.setSliderDown(False)
     _wait(qapp, lambda: state.filtering_result is not original)
     assert state.filtering_result["settings"]["first_tissue_z"] == 3
+
+
+def test_real_canvas_overlay_is_calibrated_and_outside_layers(qapp, tmp_path):
+    import pytest
+    from qtpy.QtCore import QSettings
+    from nuclear_segmentation.desktop_window import DesktopWindow
+
+    if qapp.platformName() in {"minimal", "offscreen"}:
+        pytest.skip("Requires an OpenGL window surface")
+    window = DesktopWindow(settings=QSettings(str(tmp_path / "render.ini"), QSettings.Format.IniFormat),
+                           restore_workspace=False)
+    try:
+        window.show()
+        window._apply_imported_dataset(_dataset(tmp_path / "overlay.tif"))
+        state = window.project_state
+        working = state.apply_crop((1, 5, 2, 6), ((1, 2), (1, 5), (4, 5), (4, 2)))
+        window._display_working_dataset(working)
+        window.results.orthogonal.refresh_sources()
+        review = window.context_panel.mask_review_page
+        review.first_tissue_z.setValue(1)
+        view = window.results.orthogonal
+        viewer = window.embedding.viewer
+        viewer.dims.ndisplay = 3
+        viewer.dims.order = (2, 0, 1)
+        layers = tuple(viewer.layers)
+        selected = viewer.layers.selection.active
+        camera = viewer.scene.camera.center, viewer.scene.camera.zoom
+        view.plane_indicator.setChecked(True)
+        qapp.processEvents()
+        visual = view.scene.lines
+        assert visual.visible and not visual.interactive
+        dz, dy, dx = state.voxel_spacing_zyx_um
+        zyx = np.array([dz, (1-.5)*dy, (2-.5)*dx])
+        np.testing.assert_allclose(visual.pos[0], zyx[list(viewer.dims.displayed[::-1])])
+        assert tuple(viewer.layers) == layers and viewer.layers.selection.active is selected
+        assert camera == (viewer.scene.camera.center, viewer.scene.camera.zoom)
+        assert not window.embedding.qt_viewer.canvas.screenshot().isNull()
+        viewer.dims.ndisplay = 2
+        assert not visual.visible
+    finally:
+        window.project_dirty = False
+        window.close()
+
+
+def test_filter_worker_publishes_latest_boundary_draft(project, monkeypatch):
+    from threading import Event
+    from nuclear_segmentation import filtering_workspace
+    from test_native_project import _segment, _wait
+
+    window, app, *_ = project
+    state = window.project_state
+    _segment(window)
+    assert window.filtering.calculate()
+    _wait(app, lambda: not window.filtering.busy)
+    # Recalculate the measured session while a new boundary is placed.
+    started, release = Event(), Event()
+    original = filtering_workspace._measure
+    def paused(*args):
+        started.set()
+        assert release.wait(15)
+        return original(*args)
+    monkeypatch.setattr(filtering_workspace, "_measure", paused)
+    try:
+        assert window.filtering.calculate()
+        _wait(app, started.is_set)
+        window.context_panel.mask_review_page.first_tissue_z.setValue(1)
+    finally:
+        release.set()
+    _wait(app, lambda: not window.filtering.busy)
+    assert state.filtering_is_current and state.filtering_result["settings"]["first_tissue_z"] == 1

@@ -159,8 +159,9 @@ class FilteringController(QObject):
     status_changed = Signal(str)
     _roi_events = ("data", "paint", "scale", "translate", "rotate", "shear", "affine")
     def __init__(self, viewer, state, panel, config_provider, parent=None,
-                 conflict_operations=()):
+                 conflict_operations=(), initial_sampling=None):
         super().__init__(parent); self.viewer = viewer; self.state = state; self.panel = panel
+        self.initial_sampling = initial_sampling or dict
         self.config_provider = config_provider; self.conflict_operations = tuple(conflict_operations); self._thread = None; self._worker = None
         self.filtered_layer = None; self.roi_layer = None; self._roi_callback = None
         self._pending_filter_settings = None
@@ -230,15 +231,24 @@ class FilteringController(QObject):
             return "Recalculation required"
         return "Measurements have not been calculated."
 
+    def _initial_sampling_overrides(self):
+        draft = self.initial_sampling()
+        if not draft or draft["last_tissue_z"] is not None:
+            return draft
+        overrides = {}
+        if draft["first_tissue_z"]:
+            overrides["first_tissue_z"] = draft["first_tissue_z"]
+        if draft["z_guard_mode"] != "first" or draft["z_guard_um"] != 0:
+            overrides.update(z_guard_um=draft["z_guard_um"], z_guard_mode=draft["z_guard_mode"])
+        return overrides
+
     def _measurement_config(self):
         result = self.state.segmentation_result or {}
         executed = result.get("scientific_config")
         config = measurement_config(self.state, executed if executed is not None else self.config_provider())
-        if executed and self.state.filtering_result is None and not self.state.geometry_pending:
-            pending = self.config_provider()
-            if pending.get("INITIAL_LAST_TISSUE_Z") is not None:
-                for key in ("FIRST_TISSUE_Z", "LAST_TISSUE_Z", "Z_GUARD_MODE", "Z_GUARD_UM"):
-                    config["INITIAL_" + key] = pending["INITIAL_" + key]
+        if (executed and self.state.active_session.scientific_role == "nuclear"
+                and self.state.filtering_result is None and not self.state.geometry_pending):
+            config.update({"INITIAL_" + k.upper(): v for k, v in self._initial_sampling_overrides().items()})
         return config
     @staticmethod
     def _roi_provenance(result):
@@ -319,6 +329,21 @@ class FilteringController(QObject):
                     del self._pending_filter_settings["intensity_filters"][name]
                     if name in current:
                         controls.pop(current[name]["index"], None)
+        # Resolve the latest sampling draft on the owning Qt thread before publication.
+        if self._pending_filter_settings is not None and session.scientific_role == "nuclear":
+            if previous is not None:
+                latest = self.panel.filter_settings()
+            elif pending:
+                latest = session.filter_controls or {}
+            else:
+                latest = {}
+            self._pending_filter_settings.update({k: latest[k] for k in self.initial_sampling() if k in latest})
+        # A drag may finish while the first measurement job is still running.
+        if (previous is None and not pending and self.state.active_session.scientific_role == "nuclear"
+                and self._pending_filter_settings is None):
+            updates = self._initial_sampling_overrides()
+            if any(result["settings"][k] != v for k, v in updates.items()):
+                self._pending_filter_settings = dict(result["settings"], **updates)
         if self._pending_filter_settings is not None:
             result = self._result_with_settings(
                 result, self._pending_filter_settings, result["scientific_roi"]
