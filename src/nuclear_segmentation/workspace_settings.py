@@ -21,6 +21,8 @@ class WorkspaceSnapshot:
     navigation_visible: bool
     context_visible: bool
     workflow: str
+    expanded_left: int = 235
+    expanded_right: int = 350
     manual_review: bool = False
     results_visible: bool = False
     results_height: int = 210
@@ -72,6 +74,8 @@ class WorkspaceSettings:
             geometry=geometry,
             window_state=state if isinstance(state, QByteArray) else QByteArray(),
             splitter_sizes=sizes,
+            expanded_left=self.settings.value(self._key(slot, "expanded_left"), 235, type=int),
+            expanded_right=self.settings.value(self._key(slot, "expanded_right"), 350, type=int),
             navigation_collapsed=self.settings.value(
                 self._key(slot, "navigation_collapsed"), False, type=bool
             ),
@@ -96,6 +100,8 @@ class WorkspaceSettings:
     def write(self, snapshot: WorkspaceSnapshot, slot: str = "current") -> None:
         values = {
             "geometry": snapshot.geometry,
+            "expanded_left": snapshot.expanded_left,
+            "expanded_right": snapshot.expanded_right,
             "window_state": snapshot.window_state,
             "splitter_sizes": list(snapshot.splitter_sizes),
             "navigation_collapsed": snapshot.navigation_collapsed,

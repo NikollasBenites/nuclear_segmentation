@@ -213,11 +213,15 @@ class WorkflowNavigation(QWidget):
     def set_collapsed(self, collapsed: bool) -> None:
         collapsed = bool(collapsed)
         changed = self._collapsed != collapsed
+        if changed and collapsed:
+            self.expanded_width = self.width()
         self._collapsed = collapsed
         self.legend.setVisible(not collapsed and self._legend_context == self.current_workflow)
         self.tools_scroll.setVisible(not collapsed)
         self.brand.setVisible(not collapsed)
         self.collapse_button.setIcon(icon("expand" if collapsed else "collapse"))
+        self.collapse_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.collapse_button.setToolTip("Expand viewer tools" if collapsed else "Collapse viewer tools")
         self.collapse_button.setText("" if collapsed else "Collapse viewer tools")
         self.collapse_button.setAccessibleName("Expand viewer tools" if collapsed else "Collapse viewer tools")
         self.collapse_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)

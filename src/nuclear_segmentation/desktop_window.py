@@ -121,6 +121,22 @@ class DesktopWindow(QMainWindow):
         viewer_layout.setContentsMargins(0, 0, 0, 0)
         viewer_layout.setSpacing(0)
         viewer_layout.addWidget(self.embedding, 1)
+        edge = QHBoxLayout()
+        self.navigation_edge_button = QToolButton()
+        self.results_collapse_button = QToolButton()
+        self.context_collapse_button = QToolButton()
+        for button in (self.navigation_edge_button, self.results_collapse_button, self.context_collapse_button):
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            if edge.count():
+                edge.addStretch()
+            edge.addWidget(button)
+        viewer_layout.addLayout(edge)
+        self.navigation_edge_button.clicked.connect(self._toggle_local_left)
+        self.results_collapse_button.clicked.connect(lambda: self.toggle_results_action.toggle())
+        self.context_collapse_button.clicked.connect(lambda: self.toggle_context_action.toggle())
+        self._panel_widths = [235, 350]
+        self.navigation.collapsed_changed.connect(self._navigation_collapsed)
+
         self.context_panel = ContextPanel(self.project_state)
         self._default_session_settings = self.context_panel.segmentation_page.pending_config()
         self.graph_window = GraphWindow(self)
@@ -337,6 +353,7 @@ class DesktopWindow(QMainWindow):
         self.welcome = self.interface.welcome_page()
         self.screens.addWidget(self.welcome)
         self.setCentralWidget(self.screens)
+        self._sync_edge_buttons()
         self._create_menus()
         self._create_status_widgets()
         self._progress_timer = QTimer(self)
@@ -385,12 +402,6 @@ class DesktopWindow(QMainWindow):
         titles.addWidget(self.context_title)
         header_layout.addLayout(titles)
         header_layout.addStretch(1)
-        self.context_collapse_button = QToolButton()
-        self.context_collapse_button.setIcon(icon("collapse"))
-        self.context_collapse_button.setIconSize(QSize(22, 22))
-        self.context_collapse_button.setToolTip("Hide contextual parameters")
-        self.context_collapse_button.clicked.connect(self.hide_context_panel)
-        header_layout.addWidget(self.context_collapse_button)
         layout.addWidget(header)
         self.review_mode = QComboBox()
         self.review_mode.setAccessibleName("Review and proofreading mode")
@@ -1643,12 +1654,57 @@ class DesktopWindow(QMainWindow):
     def _show_mask_review(self) -> None:
         self.set_workflow("mask_review")
 
+    def _sync_edge_buttons(self):
+        arrows = Qt.ArrowType
+        for button, visible, name, hide, show in (
+            (self.navigation_edge_button, self.toggle_navigation_action.isChecked() and not self.navigation.collapsed,
+             "viewer tools", arrows.LeftArrow, arrows.RightArrow),
+            (self.context_collapse_button, self.toggle_context_action.isChecked(),
+             "parameters", arrows.RightArrow, arrows.LeftArrow),
+            (self.results_collapse_button, self.toggle_results_action.isChecked(),
+             "results", arrows.DownArrow, arrows.UpArrow),
+        ):
+            label = ("Collapse " if visible else "Expand ") + name
+            button.setArrowType(hide if visible else show)
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+
+    def _toggle_local_left(self):
+        if self.navigation.isHidden():
+            self.toggle_navigation_action.setChecked(True)
+            self.navigation.set_collapsed(False)
+        else:
+            self.navigation.set_collapsed(not self.navigation.collapsed)
+
+    def _restore_side_width(self, index, width):
+        sizes = self.splitter.sizes()
+        sizes[1] += sizes[index] - width
+        sizes[index] = width
+        self.splitter.setSizes(sizes)
+
+    def _navigation_collapsed(self, collapsed):
+        if collapsed:
+            self._panel_widths[0] = self.navigation.expanded_width
+        elif not self.navigation.isHidden():
+            self._restore_side_width(0, self._panel_widths[0])
+        self._sync_edge_buttons()
+
     def _toggle_navigation(self, visible: bool) -> None:
+        if not visible and not self.navigation.collapsed:
+            self._panel_widths[0] = self.navigation.width()
         self.navigation.setVisible(visible)
+        if visible and not self.navigation.collapsed:
+            self._restore_side_width(0, self._panel_widths[0])
+        self._sync_edge_buttons()
 
     def _toggle_context(self, visible: bool) -> None:
+        if not visible:
+            self._panel_widths[1] = self.context_container.width()
         self.context_container.setVisible(visible)
+        if visible:
+            self._restore_side_width(2, self._panel_widths[1])
         self.toggle_context_action.setText("Hide Parameters" if visible else "Show Parameters")
+        self._sync_edge_buttons()
 
     def hide_context_panel(self) -> None:
         self.toggle_context_action.setChecked(False)
@@ -1659,7 +1715,8 @@ class DesktopWindow(QMainWindow):
         self.results.setVisible(visible)
         if visible:
             height = min(self.results_height, max(80, self.vertical_splitter.height() - 180))
-            self.vertical_splitter.setSizes([self.vertical_splitter.height() - height, height])
+            self.vertical_splitter.setSizes([self.vertical_splitter.height() - self.vertical_splitter.handleWidth() - height, height])
+        self._sync_edge_buttons()
 
     def set_configuration(self, name):
         self.focus_action.setChecked(False)
@@ -1696,6 +1753,8 @@ class DesktopWindow(QMainWindow):
             geometry=self.saveGeometry(),
             window_state=self.saveState(),
             splitter_sizes=tuple(self.splitter.sizes()),
+            expanded_left=self._panel_widths[0] if self.navigation.collapsed or self.navigation.isHidden() else self.navigation.width(),
+            expanded_right=self._panel_widths[1] if self.context_container.isHidden() else self.context_container.width(),
             navigation_collapsed=self.navigation.collapsed,
             navigation_visible=self.toggle_navigation_action.isChecked(),
             context_visible=self.toggle_context_action.isChecked(),
@@ -1726,6 +1785,7 @@ class DesktopWindow(QMainWindow):
         self.toggle_context_action.setChecked(snapshot.context_visible)
         if len(snapshot.splitter_sizes) == 3 and sum(snapshot.splitter_sizes) > 0:
             self.splitter.setSizes(list(snapshot.splitter_sizes))
+        self._panel_widths = [snapshot.expanded_left, snapshot.expanded_right]
         self.navigation.restore_subpages(snapshot.workflow_subpages)
         self.set_workflow(snapshot.workflow, transfer_inspection=False, manual=snapshot.manual_review and snapshot.workflow == "proofreading")
         self._restore_results(snapshot)
@@ -1799,6 +1859,7 @@ class DesktopWindow(QMainWindow):
                 self.toggle_navigation_action.setChecked(snapshot.navigation_visible)
                 self.toggle_context_action.setChecked(snapshot.context_visible)
                 self.splitter.setSizes(list(snapshot.splitter_sizes))
+                self._panel_widths = [snapshot.expanded_left, snapshot.expanded_right]
                 self._restore_results(snapshot)
             self._focus_snapshot = None
             self.statusBar().showMessage("Workspace layout restored")

@@ -66,3 +66,30 @@ def test_bottom_table_state_survives_collapse(window_pair, qapp):
     window.toggle_results_action.setChecked(True)
     qapp.processEvents()
     assert view() == before
+
+
+def test_local_controls_remain_clickable(window, qapp):
+    from qtpy.QtCore import Qt
+    for size, theme in (((1024, 680), "Dark"), ((1440, 900), "Light")):
+        window.resize(*size)
+        window.set_theme(theme)
+        window.toggle_results_action.setChecked(True)
+        qapp.processEvents()
+        for button, content, extent in (
+            (window.navigation_edge_button, window.navigation.tools_scroll, window.navigation.width),
+            (window.context_collapse_button, window.context_container, window.context_container.width),
+            (window.results_collapse_button, window.results, window.results.height),
+        ):
+            before = extent()
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            qapp.processEvents()
+            assert not content.isVisible()
+            assert button.isVisible() and button.accessibleName().startswith("Expand")
+            assert button.toolTip() and button.visibleRegion().contains(button.rect().center())
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            qapp.processEvents()
+            assert content.isVisible() and extent() == before
+            button.setFocus()
+            QTest.keyClick(button, Qt.Key.Key_Space)
+            QTest.keyClick(button, Qt.Key.Key_Space)
+            assert content.isVisible()
