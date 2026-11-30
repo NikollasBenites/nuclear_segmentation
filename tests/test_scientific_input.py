@@ -98,7 +98,7 @@ def test_rectangle_and_polygon_crop_geometry_remain_distinct_from_scientific_roi
 def test_channel_rename_and_selection_use_stable_index(tmp_path):
     state, source = _state(tmp_path)
     state.update_channel(0, name="Nuclear stain")
-    state.update_channel(1, role="segmentation")
+    state.set_session_source_channel("nuclear", 1)
     result = prepare_scientific_input(state, _config(state))
     assert result.namespace["SEGMENTATION_CHANNEL"] == "Marker"
     np.testing.assert_array_equal(result.namespace["model_input_volume"], source[1])

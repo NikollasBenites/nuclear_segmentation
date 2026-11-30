@@ -447,6 +447,8 @@ class FilteringController(QObject):
             for name in self._roi_events:
                 getattr(self.roi_layer.events, name).connect(self._roi_callback)
     def apply_filters(self, *args):
+        if self.state.restoring_project:
+            return
         current = self.state.filtering_result
         if current is None or not self.state.filtering_is_current or self.busy: return
         try:
@@ -549,8 +551,17 @@ class FilteringController(QObject):
         if self.state.filtering_is_current:
             self.apply_filters()
     def invalidate_roi(self):
-        if self.state.filtering_result is None or not self.state.owns_mask_layer(self.roi_layer):
+        state = self.state
+        if (state.restoring_project or not state.segmentation_is_current
+                or state.filtering_result is None or not state.owns_mask_layer(self.roi_layer)):
             return
+        try:
+            self.validate_roi_layer()
+        except ValueError as error:
+            geometry_error = str(error)
+        else:
+            geometry_error = None
+        state.active_session.roi_grid_compatible = geometry_error is None
         roi = np.asarray(self.roi_layer.data) > 0
         if roi.shape != tuple(self.state.filtering_result["raw_mask_shape"]) or not roi.any():
             self.state.clear_scientific_roi()
@@ -563,7 +574,7 @@ class FilteringController(QObject):
         )
         self.state.update_filtering_roi_state(roi, False)
         self.roi_layer.name = "MNTB ROI — provisional review"
-        self.panel.roi_status.setText("ROI changed — inspect and accept again.")
+        self.panel.roi_status.setText(geometry_error or "ROI changed — inspect and accept again.")
         self.panel.update_filter_summary(
             self.state.filtering_result, self.state.filtering_is_current
         )

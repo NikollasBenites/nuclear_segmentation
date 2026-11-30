@@ -607,6 +607,10 @@ class MatchingDisplay(QObject):
         summary = f"Segmentation {segmentation} · Filtering {filtering}"
         if count is not None:
             summary += f" · {count:,} retained" if session.filtering_is_current else f" · {count:,} previously retained"
+        if segmentation == "outdated" and session.segmentation_invalidation_reason:
+            summary += f"\n{session.outdated_segmentation_status}"
+        elif filtering == "outdated" and session.measurement_invalidation_reason:
+            summary += f"\nMeasurements outdated — {session.measurement_invalidation_reason}. Recalculate measurements."
         return summary
 
     def _refresh_selector(self, role, check):
@@ -620,8 +624,6 @@ class MatchingDisplay(QObject):
                     if session.scientific_role != role:
                         continue
                     index = session.source_channel_index
-                    if index is None:
-                        index = self.state.segmentation_channel_index
                     source = channels.get(index, "Source channel unavailable")
                     title = f"{session.display_name} · {source}"
                     selector.addItem(title, session.session_id)

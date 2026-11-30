@@ -55,7 +55,9 @@ class CropWorkspaceController(QObject):
         self._preview_selection_type = None
         self._thread = None
         self._worker = None
+        self._projection_grid = None
         self._disposed = False
+        self.confirm_spatial_change = lambda title, description: True
         panel.generate_requested.connect(self.generate_projection)
         panel.clear_projection_requested.connect(self.clear_projection)
         panel.draw_requested.connect(self.start_drawing)
@@ -92,6 +94,7 @@ class CropWorkspaceController(QObject):
         self.projection_layer = None
         self.selection_layer = None
         self._status(f"Generating {method} projection for {channel.name}…")
+        self._projection_grid = self._grid_identity()
         worker = ProjectionWorker(dataset.data_czyx[channel.index], channel.index, method)
         thread = QThread(self)
         worker.moveToThread(thread)
@@ -107,7 +110,13 @@ class CropWorkspaceController(QObject):
         thread.start()
         return True
 
+    def _grid_identity(self):
+        state = self.project_state
+        return state.session_revision().project_id, id(state.working_dataset), state.voxel_spacing_zyx_um
+
     def _show_projection(self, data, channel_index: int, method: str) -> None:
+        if self._projection_grid != self._grid_identity():
+            return
         channel = self._channel(channel_index)
         spacing = self.project_state.voxel_spacing_zyx_um
         offset_y, offset_x = self.project_state.working_offset_yx
@@ -128,6 +137,7 @@ class CropWorkspaceController(QObject):
         )
 
     def _projection_finished(self) -> None:
+        self._projection_grid = None
         self._thread = None
         self._worker = None
 
@@ -332,25 +342,34 @@ class CropWorkspaceController(QObject):
         vertices = np.array(self._preview_vertices_original, copy=True)
         roi_mask = np.array(self._preview_roi_mask, copy=True)
         selection_type = self._preview_selection_type
+        previous = self.project_state.working_dataset
+        mask = roi_mask if selection_type == "polygon" else None
+        unchanged = self.project_state.crop_unchanged(bbox, mask, selection_type)
+        if not unchanged and not self.confirm_spatial_change("Apply Working Crop", "A new working crop"):
+            return False
         self.cancel_preview()
         dataset = self.project_state.apply_crop(
             bbox,
             vertices,
-            roi_mask_yx=roi_mask if selection_type == "polygon" else None,
+            roi_mask_yx=mask,
             selection_type=selection_type,
         )
-        self.working_dataset_changed.emit(dataset)
+        if dataset is not previous:
+            self.working_dataset_changed.emit(dataset)
         self._remove_layer(self.projection_layer)
         self._remove_layer(self.selection_layer)
         self.projection_layer = None
         self.selection_layer = None
         self.panel.clear_projection_button.setEnabled(False)
-        self._status(f"Crop applied: CZYX {dataset.standardized_shape}")
+        self._status("Working crop unchanged." if unchanged else f"Crop applied: CZYX {dataset.standardized_shape}")
         return True
 
     def reset_crop(self) -> bool:
         if self.project_state.original_dataset is None:
             self._status("No imported dataset is available to restore.")
+            return False
+        if (self.project_state.crop_provenance is not None
+                and not self.confirm_spatial_change("Reset Working Crop", "Restoring the uncropped image")):
             return False
         self.cancel_preview()
         if self.project_state.crop_provenance is not None:

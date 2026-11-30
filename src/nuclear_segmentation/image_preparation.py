@@ -154,6 +154,7 @@ def preparation_fingerprint(project_state, routes: dict[int, str], options: dict
     if project_state.roi_mask_yx is not None:
         roi_digest = mask_digest(project_state.roi_mask_yx)
     return {
+        "project_id": project_state.session_revision().project_id,
         "source_path": None if source is None else str(source.source_path),
         "series_index": None if source is None else int(source.series_index),
         "working_shape_czyx": None if working is None else list(working.standardized_shape),
@@ -166,7 +167,7 @@ def preparation_fingerprint(project_state, routes: dict[int, str], options: dict
         "valid_roi_sha256": roi_digest,
         "routes": {int(index): str(route) for index, route in routes.items()},
         "z_correction_options": {
-            int(index): deepcopy(project_state.z_correction_reports[index]["options"])
+            int(index): deepcopy(project_state.z_preview_report(index)["options"])
             for index, route in routes.items()
             if route in {"z_corrected", "z_corrected_normalized"}
             and index in project_state.z_correction_reports

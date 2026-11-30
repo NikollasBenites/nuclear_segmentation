@@ -1,11 +1,15 @@
 """Session-scoped label transactions. History stores changed voxels per commit."""
 from copy import deepcopy
 from datetime import datetime, timezone
+import logging
 
 import numpy as np
 
 from .guided_split import OPERATION, candidate_records, validate_live_seeds, validate_step
 from .manual_review import mask_signature
+
+
+logger = logging.getLogger(__name__)
 
 
 def effective_masks(result):
@@ -581,6 +585,7 @@ class GeometryEdit:
         elif state.active_session.pending_geometry_revision != revision:
             state.active_session.filter_controls = None
             state.active_session.intensity_controls = None
+        previous_measurement = state.active_session.measurement_revision
         state.clear_filtering_result(emit=False)
         state.scientific_roi_reviewed = False
         state.segmentation_result = stored
@@ -594,6 +599,11 @@ class GeometryEdit:
                 display["mode"] = "filtered"
         else:
             display["mode"] = "edited"
+        logger.info("Invalidation operation=%s initiating_session=%s session=%s "
+                    "geometry=%d->%d measurement=%d->%d results=measurements, filtering, density "
+                    "dependency=committed mask geometry changed recovery=recalculate measurements",
+                    operation, self.owner.session_id, self.owner.session_id,
+                    revision, revision + 1, previous_measurement, state.active_session.measurement_revision)
         state.scientific_roi_changed.emit(state.scientific_roi, False)
         state.filtering_result_changed.emit(None, False)
         state.quantification_result_changed.emit(None, False)

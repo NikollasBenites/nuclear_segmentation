@@ -269,7 +269,8 @@ def test_stale_segmentation_and_pending_settings_remain_stale(project, tmp_path,
     assert window.z_correction.calculate({0: panel.z_correction_panel.options_for(0)}, 0, True)
     _wait(app, lambda: not window.z_correction.busy)
     assert not window.project_state.segmentation_is_current
-    assert not window.project_state.z_correction_applied
+    assert window.project_state.z_correction_applied == {0}
+    assert set(window.project_state.z_correction_pending) == {0}
     panel.z_correction_panel.fields["percentile"].setValue(92)
     panel.normalization_upper.setValue(97)
     window.context_panel.segmentation_page.cellprob.setValue(.7)
@@ -281,7 +282,8 @@ def test_stale_segmentation_and_pending_settings_remain_stale(project, tmp_path,
     assert not warnings
     state = window.project_state
     assert not state.segmentation_is_current and not state.quantification_is_current
-    assert not state.z_correction_applied and not state.normalization_is_current
+    assert state.z_correction_applied == {0} and not state.normalization_is_current
+    assert set(state.z_correction_pending) == {0}
     np.testing.assert_array_equal(state.segmentation_result["masks"], masks)
     assert panel.z_correction_panel.options_for(0)["percentile"] == 92
     assert window.z_correction.preview_layers[0].metadata["z_correction_preview_status"] == "outdated"

@@ -357,12 +357,13 @@ def test_inactive_session_invalidation_and_project_lifecycle(window_pair):
     assert window.matching_display.layers == layers
     assert state.matching_pair.is_current(token)
 
-    # Renaming an inactive source channel invalidates that input through ProjectState.
+    # Renaming an inactive source keeps stable mask identity but changes measurement columns.
     state.update_channel(0, name="New source label")
-    assert not cyto.segmentation_is_current and state.active_session is unrelated
+    assert cyto.segmentation_is_current and not cyto.filtering_is_current
+    assert state.active_session is unrelated
     assert not window.matching_display.layers
-    assert "Segmentation outdated" in panel.compatibility.text()
-    assert "Segmentation outdated" in panel.summaries["cytoplasmic"].text()
+    assert "Measurements are outdated" in panel.compatibility.text()
+    assert "Measurements outdated" in panel.summaries["cytoplasmic"].text()
     window.set_workflow("proofreading")
     window.set_workflow("matching")
     assert not window.matching_display.layers and not panel.show_inputs.isEnabled()

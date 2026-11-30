@@ -30,6 +30,7 @@ class ProjectPanel(QWidget):
     availability_changed = Signal(bool)
     session_selected = Signal(str)
     session_creation_requested = Signal(str, str, int)
+    session_source_requested = Signal(str, int)
 
     def __init__(self, project_state, parent=None):
         super().__init__(parent)
@@ -60,6 +61,10 @@ class ProjectPanel(QWidget):
         self.new_session_button.clicked.connect(self._create_session)
         self.new_session_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         session_form.addRow(self.new_session_button)
+        self.session_source_button = QPushButton("Change Source Channel…")
+        self.session_source_button.clicked.connect(self._change_source)
+        self.session_source_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        session_form.addRow(self.session_source_button)
         self.rename_session_button = QPushButton("Rename Session…")
         self.rename_session_button.clicked.connect(self._rename_session)
         self.rename_session_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -147,6 +152,7 @@ class ProjectPanel(QWidget):
         project_state.active_session_changed.connect(self.refresh_sessions)
         project_state.channels_changed.connect(self.refresh_sessions)
         project_state.segmentation_result_changed.connect(self.refresh_sessions)
+        project_state.filtering_result_changed.connect(self.refresh_sessions)
         self.refresh_sessions()
 
     def refresh_sessions(self, *args) -> None:
@@ -159,13 +165,33 @@ class ProjectPanel(QWidget):
             self.session_combo.setCurrentIndex(self.session_combo.findData(state.active_session_id))
         session = state.active_session
         index = session.source_channel_index
-        if index is None:
-            index = state.active_channel_index
         channel = next((item.name for item in state.channels if item.index == index), "Unassigned")
         status = "Empty"
         if session.segmentation_result is not None:
-            status = "Current masks" if session.segmentation_is_current else "Outdated masks"
+            if not session.segmentation_is_current:
+                status = session.outdated_segmentation_status
+            elif session.measurement_invalidation_reason and not session.filtering_is_current:
+                status = f"Measurements outdated — {session.measurement_invalidation_reason}. Recalculate measurements."
+            else:
+                status = "Current masks"
         self.session_details.setText(f"{session.scientific_role.title()} · {channel} · {status}")
+
+    def _change_source(self):
+        state = self.project_state
+        session = state.active_session
+        channels = tuple(state.channels)
+        if not channels:
+            return
+        owner = state.session_revision()
+        index = next((i for i, c in enumerate(channels) if c.index == session.source_channel_index), 0)
+        note = "Source channel for " + session.display_name
+        if session.segmentation_result is not None:
+            note += "\nChanging it makes this session’s scientific results outdated and preserves its historical masks."
+        selected, accepted = QInputDialog.getItem(
+            self, "Change Session Source Channel", note, [c.name for c in channels], index, False
+        )
+        if accepted and owner == state.session_revision():
+            self.session_source_requested.emit(session.session_id, next(c.index for c in channels if c.name == selected))
 
     def _select_session(self) -> None:
         session_id = self.session_combo.currentData()

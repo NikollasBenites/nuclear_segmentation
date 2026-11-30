@@ -10,6 +10,7 @@ import numpy as np
 
 from .config import validate_config
 from .core import reconstruct_mntb_roi, validate_channel_configuration
+from .normalization import mask_digest
 from .z_correction import prepare_volumes, validate_options
 
 if TYPE_CHECKING:
@@ -57,8 +58,12 @@ def correction_route(options, route):
 
 def same_input_except_z_corrections(first, second):
     """Compare the complete remaining provenance, including any grid or ownership fields."""
-    return ({k: v for k, v in first.items() if k != "z_corrections"}
-            == {k: v for k, v in second.items() if k != "z_corrections"})
+    route_fields = {"z_corrections", "measurement_z_gain_sha256"}
+    # Older checkpoints did not record the inclusion-mask digest.
+    if "crop_mask_sha256" not in first or "crop_mask_sha256" not in second:
+        route_fields.add("crop_mask_sha256")
+    return ({k: v for k, v in first.items() if k not in route_fields}
+            == {k: v for k, v in second.items() if k not in route_fields})
 
 
 def measurement_config(state, executed):
@@ -68,12 +73,13 @@ def measurement_config(state, executed):
     primary = config["SEGMENTATION_CHANNEL"]
     source = next((c["index"] for c in config["CHANNELS"] if c["name"] == primary), None)
     current = state.legacy_z_corrections()
-    if (source != state.active_channel_index or names.get(source) != primary
+    if (source is None or source != state.active_channel_index
             or correction_route(config["Z_CORRECTIONS"].get(primary), "segmentation")
-            != correction_route(current.get(primary), "segmentation")):
+            != correction_route(current.get(names[source]), "segmentation")):
         raise ValueError("Segmentation input changed. Rerun segmentation before measuring.")
     for channel in config["CHANNELS"]:
         channel["name"] = names[channel["index"]]
+    config["SEGMENTATION_CHANNEL"] = names[source]
     config["Z_CORRECTIONS"] = current
     config["PERINUCLEAR_MARKERS"] = state.legacy_perinuclear_markers()
     return config
@@ -173,9 +179,9 @@ def validate_scientific_input(project_state, config: dict[str, Any], *, complete
         corrected = correction.get("segmentation", False)
         route = "z_corrected" if corrected else "working_original"
         if (report.get("channel_index") != project_state.active_channel_index
-                or report.get("channel_name") != primary
                 or report.get("input_source") != route
-                or (corrected and (report.get("z_correction_provenance") or {}).get("options") != correction)):
+                or (corrected and correction_route((report.get("z_correction_provenance") or {}).get("options"), "segmentation")
+                    != correction_route(correction, "segmentation"))):
             raise ValueError(f"Apply a normalization preview for {primary} using {route}.")
     if mode == "legacy_recorded" and project_state.active_session_id != "nuclear":
         raise ValueError("Select normalization for this session before running Cellpose.")
@@ -190,6 +196,15 @@ def capture_scientific_input(project_state, config: dict[str, Any], *, completed
     crop_mask = project_state.roi_mask_yx
     normalization = project_state.normalization_configuration or {}
     report = normalization.get("provenance") if normalization.get("mode") in {"percentile", "roi_fixed"} else None
+    provenance = scientific_input_provenance(project_state, validated)
+    executed = (completed_result or {}).get("input_provenance") or {}
+    if "segmentation_channel" in executed:
+        provenance["segmentation_channel"] = executed["segmentation_channel"]
+    if measurement:
+        provenance["measurement_z_gain_sha256"] = {
+            index: project_state.measurement_z_gain_sha256(index)
+            for index in project_state.active_session.measured_channels(project_state.channels)
+        }
     return ScientificInputSnapshot(
         owner=project_state.session_revision(),
         scientific_role=project_state.active_session.scientific_role,
@@ -199,7 +214,7 @@ def capture_scientific_input(project_state, config: dict[str, Any], *, completed
         crop_mask_yx=None if crop_mask is None else np.asarray(crop_mask, dtype=bool),
         corrected_measurements=project_state.corrected_measurement_volumes() if measurement else None,
         _config=validated,
-        _provenance=scientific_input_provenance(project_state, validated),
+        _provenance=provenance,
     )
 
 
@@ -259,6 +274,7 @@ def scientific_input_provenance(project_state, validated):
         "voxel_spacing_zyx_um": tuple(float(value) for value in project_state.voxel_spacing_zyx_um),
         "working_offset_yx": tuple(int(value) for value in project_state.working_offset_yx),
         "crop_type": None if crop is None else crop.selection_type,
+        **({"crop_mask_sha256": mask_digest(project_state.roi_mask_yx)} if crop else {}),
         "segmentation_channel": validated["SEGMENTATION_CHANNEL"],
         "z_corrections": deepcopy(validated["Z_CORRECTIONS"]),
         "cellpose_normalize": deepcopy(validated["CELLPOSE_NORMALIZE"]),

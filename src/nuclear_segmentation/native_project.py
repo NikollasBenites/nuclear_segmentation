@@ -143,6 +143,7 @@ def snapshot_state(state):
         "crop": asdict(state.crop_provenance) if state.crop_provenance else None,
         "state": {key: getattr(state, key) for key in SHARED_FIELDS},
         "association_state": association_checkpoint.snapshot(state.matching_pair),
+        "z_preview_state": {"version": 1, "replacements": state.z_correction_pending},
         "sessions": sessions,
         "active_session_id": state.active_session_id,
     }
@@ -516,6 +517,19 @@ def _validated_state(dataset, payload, version):
         if active_id not in sessions or "nuclear" not in sessions:
             raise ValueError("The checkpoint contains an unknown active or missing original session.")
 
+    for session in sessions.values():
+        if session.configured_channel_index is not None:
+            continue
+        if session.segmentation_result is None:
+            session.configured_channel_index = state.segmentation_channel_index
+        else:
+            session.configured_channel_index = session.executed_source_channel(indexes)
+            if session.configured_channel_index is None:
+                session.segmentation_is_current = False
+                session.segmentation_invalidation_reason = (
+                    "historical source channel is unresolved; select a source channel explicitly"
+                )
+
     # Shared historical preprocessing uses the original nuclear import provenance.
     state.restore_sessions(sessions, "nuclear")
     _validate_preprocessing(state, payload)
@@ -552,6 +566,7 @@ def restored_state(state):
     return {"working_dataset": state.working_dataset, "crop_provenance": state.crop_provenance,
             "channels": state.channels, "sessions": dict(state.sessions),
             "active_session_id": state.active_session_id,
+            "z_correction_pending": state.z_correction_pending,
             **{key: getattr(state, key) for key in SHARED_FIELDS}}
 
 
@@ -572,13 +587,27 @@ def _validate_preprocessing(state, payload):
         ):
             raise ValueError("The checkpoint contains incompatible normalization ROI geometry.")
     z_previews = payload["z_previews"]
+    lifecycle = payload.get("z_preview_state")
+    versioned = lifecycle is not None
+    if lifecycle is None:
+        lifecycle = {"version": 1, "replacements": {}}
+    if lifecycle.get("version") != 1 or not isinstance(lifecycle.get("replacements"), dict):
+        raise ValueError("Unsupported Z-correction preview state.")
+    pending = lifecycle["replacements"]
+    pending_pixels = lifecycle.get("pixels", {})
+    if not pending.keys() <= state.z_correction_applied & state.z_correction_reports.keys():
+        raise ValueError("A replacement preview has no previously applied Z correction.")
+    if not isinstance(pending_pixels, dict) or not pending_pixels.keys() <= pending.keys():
+        raise ValueError("The checkpoint contains unowned Z-correction replacement pixels.")
+    z_previews.update(pending_pixels)
     for index, array in z_previews.items():
         if index not in state.z_correction_reports or array.shape != working_shape[1:] or array.dtype.kind != "f":
             raise ValueError("The checkpoint contains incompatible Z-correction preview data.")
     channel_names = {channel.index: channel.name for channel in state.channels}
-    for index, report in tuple(state.z_correction_reports.items()):
+
+    def valid_report(index, report, options):
         expected = {
-            "options": state.z_correction_options.get(index),
+            "options": options,
             "working_shape_czyx": list(working_shape),
             "working_offset_yx": list(state.working_offset_yx),
             "voxel_spacing_zyx_um": list(state.voxel_spacing_zyx_um),
@@ -586,22 +615,40 @@ def _validate_preprocessing(state, payload):
             "series_index": original.series_index,
             "series_identifier": str(original.series_identifier),
         }
-        if (index not in channel_names or not state.z_report_matches_channel(report, index, channel_names[index])
-                or any(report.get(key) != value for key, value in expected.items())):
+        return (index in channel_names and state.z_report_matches_channel(report, index, channel_names[index])
+                and all(report.get(key) == value for key, value in expected.items()))
+
+    applied = state._applied_routes()
+    available = set()
+    for index, report in tuple(state.z_correction_reports.items()):
+        if not valid_report(index, report, state.z_correction_options.get(index)):
             state.z_correction_reports.pop(index)
             z_previews.pop(index, None)
-    legacy_reports = {
-        index for index, report in state.z_correction_reports.items()
-        if state.legacy_import and report.get("legacy_recorded")
-        and len(report["gain"]) == working_shape[1]
-        and report["options"] == state.legacy_import["configuration"]["z_corrections"].get(channel_names[index])
-    }
-    valid_applied = state.z_correction_applied.intersection(set(z_previews) | legacy_reports)
-    # Incomplete applied records cannot certify the channels that consumed them.
-    previous = {i: state.z_correction_options.get(i, {"segmentation": True, "measurement": True})
-                for i in state.z_correction_applied}
-    state.z_correction_applied = valid_applied
-    state._invalidate_changed_routes(previous, "checkpoint Z correction unavailable")
+            continue
+        gains = np.asarray(report.get("gain"), dtype=np.float32)
+        # Versioned checkpoints certify the applied volume with its plane gains.
+        # The optional layer array is presentation data and may be a replacement.
+        if (versioned and gains.shape == (working_shape[1],)
+                and np.isfinite(gains).all() and (gains > 0).all()):
+            available.add(index)
+        if index in pending:
+            preview = pending[index]
+            if valid_report(index, preview, validate_options(preview["options"])):
+                state.z_correction_pending[index] = preview
+            else:
+                z_previews.pop(index, None)
+        elif (not versioned and index in z_previews) or (
+            state.legacy_import and report.get("legacy_recorded")
+            and len(report["gain"]) == working_shape[1]
+            and report["options"] == state.legacy_import["configuration"]["z_corrections"].get(channel_names[index])
+        ):
+            available.add(index)
+    state.z_correction_applied.intersection_update(available)
+    for index in tuple(state.z_correction_pending):
+        if index not in state.z_correction_applied:
+            state.z_correction_reports[index] = state.z_correction_pending.pop(index)
+            state.z_correction_options[index] = state.z_correction_reports[index]["options"]
+    state._invalidate_changed_routes(applied, "checkpoint Z correction unavailable")
 
 
 def _validate_normalization(state, payload, *, check_preview):
@@ -629,6 +676,17 @@ def _validate_normalization(state, payload, *, check_preview):
             source = report.get("source", {})
             if source.get("path") == fingerprint["source"]["path"] and source.get("size") == fingerprint["source"]["size"]:
                 report["source"] = fingerprint["source"]
+            if report is applied:
+                # The executed ROI and its limits remain historical inputs after
+                # editing the reference ROI for a future preview.
+                fingerprint["roi_sha256"] = report.get("roi_sha256")
+                fingerprint["channel_name"] = report.get("channel_name")
+                old_z, new_z = report.get("z_correction_provenance"), fingerprint["z_correction_provenance"]
+                if old_z and new_z and (
+                    correction_route(dict(old_z["options"], segmentation=True), "segmentation")
+                    == correction_route(dict(new_z["options"], segmentation=True), "segmentation")
+                ):
+                    fingerprint["z_correction_provenance"] = dict(new_z, options=old_z["options"])
             valid = all(report.get(key) == val for key, val in fingerprint.items())
         except (KeyError, TypeError, ValueError):
             valid = False
@@ -676,10 +734,16 @@ def _validate_results(state):
         "segmentation_channel": state.segmentation_channel,
     }
 
+    crop_digest = None if state.crop_provenance is None else mask_digest(state.roi_mask_yx)
+
     def compatible(provenance):
-        return bool(provenance) and all(provenance.get(key) == value for key, value in grid.items())
+        return (bool(provenance) and all(provenance.get(key) == value for key, value in grid.items())
+                and provenance.get("crop_mask_sha256", crop_digest) == crop_digest)
 
     segmentation = state.segmentation_result
+    if (segmentation is not None and session.configured_channel_index is not None
+            and session.executed_source_channel(channel_names) == session.configured_channel_index):
+        grid["segmentation_channel"] = segmentation["input_provenance"]["segmentation_channel"]
     if session.pending_geometry_revision is not None and not (segmentation or {}).get("edit_history"):
         raise ValueError("A pending geometry revision requires committed edit history.")
     ids = set()
@@ -789,11 +853,12 @@ def _validate_results(state):
             and state.scientific_roi_provenance == dict(provenance, mask_shape=roi.shape)
             and np.array_equal(roi, measured_roi)
         )
-        state.scientific_roi_reviewed = bool(
-            state.scientific_roi_reviewed and filtering["roi_reviewed"] and matching_roi_grid
-            and session.roi_grid_compatible
-        )
-        filtering["roi_reviewed"] = state.scientific_roi_reviewed
+        if state.segmentation_is_current:
+            state.scientific_roi_reviewed = bool(
+                state.scientific_roi_reviewed and filtering["roi_reviewed"] and matching_roi_grid
+                and session.roi_grid_compatible
+            )
+            filtering["roi_reviewed"] = state.scientific_roi_reviewed
         measured = session.measured_channels(state.channels)
         corrections = state.legacy_z_corrections()
         measured_routes_match = "z_corrections" in provenance and all(
@@ -801,6 +866,10 @@ def _validate_results(state):
             == correction_route(corrections.get(channel.name), "measurement")
             for channel in state.channels if channel.index in measured
         )
+        if "measurement_z_gain_sha256" in provenance:
+            measured_routes_match &= provenance["measurement_z_gain_sha256"] == {
+                index: state.measurement_z_gain_sha256(index) for index in measured
+            }
         if state.filtering_is_current and state.segmentation_is_current and not measured_routes_match:
             session.measurement_invalidation_reason = "checkpoint measurement intensity routes changed"
         state.filtering_is_current = bool(
@@ -827,17 +896,17 @@ def _validate_results(state):
             filtering.setdefault("geometry_revision", session.geometry_revision)
     else:
         state.filtering_is_current = False
-        state.scientific_roi_reviewed = bool(
-            state.legacy_import and state.scientific_roi_reviewed and roi is not None
-            and state.legacy_import.get("roi_sha256") == mask_digest(roi)
-            and state.segmentation_is_current and state.scientific_roi_provenance
-            == dict(segmentation["input_provenance"], mask_shape=roi.shape)
-        )
-    if roi is not None and (roi.shape != working_shape[1:] or roi.dtype != bool):
+        if state.segmentation_is_current:
+            state.scientific_roi_reviewed = bool(
+                state.legacy_import and state.scientific_roi_reviewed and roi is not None
+                and state.legacy_import.get("roi_sha256") == mask_digest(roi)
+                and state.scientific_roi_provenance == dict(segmentation["input_provenance"], mask_shape=roi.shape)
+            )
+    if roi is not None and (roi.dtype != bool or roi.shape != (segmentation or {}).get("mask_shape")):
         state.scientific_roi = None
         state.scientific_roi_provenance = None
         state.scientific_roi_reviewed = False
-    if filtering and not session.roi_grid_compatible:
+    if filtering and state.segmentation_is_current and not session.roi_grid_compatible:
         # A transformed viewer layer cannot be accepted in the fixed scientific grid.
         state.scientific_roi_provenance = None
 

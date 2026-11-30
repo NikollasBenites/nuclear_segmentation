@@ -21,3 +21,18 @@ def approve_export_name(monkeypatch):
             return QDialog.Accepted
         return original(dialog)
     monkeypatch.setattr(QDialog, 'exec_', execute)
+
+
+@pytest.fixture(autouse=True)
+def approve_shared_spatial_change(monkeypatch):
+    from qtpy.QtWidgets import QMessageBox
+
+    original = QMessageBox.question
+
+    def answer(parent, title, *args):
+        if title in {"Apply Working Crop", "Reset Working Crop", "Apply Voxel Calibration",
+                     "Apply Shared Z Correction", "Reset Shared Z Correction"}:
+            return QMessageBox.StandardButton.Apply
+        return original(parent, title, *args)
+
+    monkeypatch.setattr(QMessageBox, "question", answer)

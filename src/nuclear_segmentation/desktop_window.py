@@ -163,6 +163,7 @@ class DesktopWindow(QMainWindow):
             self.context_panel.preprocessing_page,
             self,
         )
+        self.crop_workspace.confirm_spatial_change = self._confirm_spatial_change
         self.crop_workspace.working_dataset_changed.connect(
             self._display_working_dataset
         )
@@ -235,6 +236,7 @@ class DesktopWindow(QMainWindow):
         self.filtering.conflict_operations += (self.image_export,)
         self.image_export.bind_filtering(self.filtering)
         self.filtering.status_changed.connect(self.statusBar().showMessage)
+        self.z_correction.confirm_route_change = self._confirm_z_route_change
         self.project_state.scientific_channels_changed.connect(self.normalization.invalidate)
         self.project_state.calibration_changed.connect(
             lambda spacing, source: self.normalization.invalidate()
@@ -327,6 +329,7 @@ class DesktopWindow(QMainWindow):
         project_panel = self.context_panel.project_page
         project_panel.session_selected.connect(self._select_session)
         project_panel.session_creation_requested.connect(self._create_session)
+        project_panel.session_source_requested.connect(self._change_session_source)
         state = self.project_state
         state.active_session_about_to_change.connect(self._capture_session_controls)
         state.active_session_changed.connect(self._display_active_session)
@@ -666,11 +669,47 @@ class DesktopWindow(QMainWindow):
     def _update_active_layer_status(self, layer) -> None:
         self.layer_status.setText(f"Layer: {layer.name}" if layer is not None else "Layer: none")
 
+    def _confirm_shared_science(self, title, description, impact):
+        if not self._project_idle():
+            return False
+        state = self.project_state
+        owner = state.session_revision().project_id
+        details = "\n".join(impact) if impact else "There are no current scientific results to invalidate."
+        answer = QMessageBox.question(
+            self, title, f"{description}\n\n{details}\n\n"
+            "Current results listed above will become outdated. Historical masks, manual edits and "
+            "scientific provenance will be preserved. Apply this change?",
+            QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Apply and owner == state.session_revision().project_id
+
+    def _confirm_spatial_change(self, title, description):
+        return self._confirm_shared_science(
+            title, f"{description} affects the entire project, including inactive segmentation sessions.",
+            self.project_state.shared_spatial_impact(),
+        )
+
+    def _confirm_z_route_change(self, indexes, reset):
+        impacts = self.project_state.z_correction_impact(indexes, reset=reset)
+        if not impacts:
+            return self._project_idle()
+        title = "Reset Shared Z Correction" if reset else "Apply Shared Z Correction"
+        return self._confirm_shared_science(
+            title, "Z correction changes a shared channel input used by these sessions.", impacts,
+        )
+
     def _apply_manual_calibration(self, spacing) -> None:
         if not self.project_state.dataset_ready:
             self.statusBar().showMessage("Load a dataset before applying calibration", 5000)
             return
         try:
+            spacing = self.project_state.validated_spacing(spacing)
+            if spacing == self.project_state.voxel_spacing_zyx_um:
+                self.statusBar().showMessage("Voxel calibration unchanged", 5000)
+                return
+            if not self._confirm_spatial_change("Apply Voxel Calibration", "Changing voxel calibration"):
+                return
             self.project_state.set_calibration(spacing)
         except (TypeError, ValueError) as error:
             self.context_panel.project_page.expand_section("calibration")
@@ -840,11 +879,15 @@ class DesktopWindow(QMainWindow):
             z_selected=z_panel.selected_indexes(),
             z_include_zeros=z_panel.include_zeros.isChecked(),
             z_previews={index: layer.data for index, layer in self.z_correction.preview_layers.items()
-                        if index in state.z_correction_reports},
+                        if index in state.z_correction_reports and index not in state.z_correction_pending},
             normalization_settings=prep.normalization_settings(),
             normalization_pixels=(self.normalization.preview_layer.data
                                   if self.normalization.preview_layer is not None else None),
         )
+        snapshot["z_preview_state"]["pixels"] = {
+            index: layer.data for index, layer in self.z_correction.preview_layers.items()
+            if index in state.z_correction_pending
+        }
         kind = "package" if portable else "save"
         return self._start_project_job(kind, folder, partial(save_project, folder, snapshot, active, portable=portable), after)
 
@@ -1036,7 +1079,7 @@ class DesktopWindow(QMainWindow):
             if payload["z_previews"]:
                 self.z_correction._set_previews(payload["z_previews"], z_panel.current_index())
                 for index, layer in self.z_correction.preview_layers.items():
-                    if index in state.z_correction_applied:
+                    if index in state.z_correction_applied and index not in state.z_correction_pending:
                         layer.metadata["z_correction_applied"] = True
                         layer.name = f"Z-corrected applied · {state.channels[index].name}"
                     self.z_correction.invalidate_channel(index)
@@ -1104,6 +1147,15 @@ class DesktopWindow(QMainWindow):
         )
         self._select_session(session.session_id)
 
+    def _change_session_source(self, session_id, index):
+        if self._project_idle() and session_id == self.project_state.active_session_id:
+            if self.project_state.active_channel_index == index:
+                return
+            self.project_state.set_session_source_channel(session_id, index)
+            combo = self.context_panel.preprocessing_page.normalization_channel_combo
+            combo.setCurrentIndex(combo.findData(index))
+            self.context_panel.segmentation_page.refresh()
+
     def _capture_session_controls(self):
         session = self.project_state.active_session
         review = self.context_panel.mask_review_page
@@ -1113,14 +1165,7 @@ class DesktopWindow(QMainWindow):
         if session.filtering_result is not None:
             session.filter_controls = review.filter_settings()
             session.intensity_controls = review.intensity_control_settings()
-            if self.filtering.roi_layer is not None:
-                try:
-                    self.filtering.validate_roi_layer()
-                except ValueError:
-                    session.roi_grid_compatible = False
-                else:
-                    session.roi_grid_compatible = True
-        review._filter_timer.stop()
+        review.cancel_scheduled_filters()
 
     def _display_active_session(self):
         state = self.project_state
@@ -1170,8 +1215,9 @@ class DesktopWindow(QMainWindow):
                 self.filtering._create_roi_layer(state.scientific_roi, state.scientific_roi_reviewed)
             self.mask_display.sync(restore_selection=True)
             self._load_initial_sampling()
-            review._filter_timer.stop()
-            state.scientific_roi_changed.emit(state.scientific_roi, state.scientific_roi_reviewed)
+            review.cancel_scheduled_filters()
+            if state.segmentation_is_current:
+                state.scientific_roi_changed.emit(state.scientific_roi, state.scientific_roi_reviewed)
             state.quantification_result_changed.emit(state.quantification_result, state.quantification_is_current)
             self.context_panel.quantification_page.show_restored_result()
         finally:
@@ -1604,7 +1650,7 @@ class DesktopWindow(QMainWindow):
 
     def _sampling_edited(self, boundary):
         state = self.project_state
-        if not state.dataset_ready or state.active_session.scientific_role != "nuclear":
+        if state.restoring_project or not state.dataset_ready or state.active_session.scientific_role != "nuclear":
             return
         if state.filtering_result is not None:
             if self.context_panel.mask_review_page.filter_settings() != state.filtering_result["settings"]:

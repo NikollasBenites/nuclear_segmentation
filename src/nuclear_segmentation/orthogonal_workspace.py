@@ -181,7 +181,7 @@ class OrthogonalWorkspace(QWidget):
                 for channel in state.channels:
                     i = channel.index
                     self.source.addItem(f"Working · {channel.name}", ("working", i))
-                    report = state.z_correction_reports.get(i, {})
+                    report = state.z_preview_report(i) or {}
                     if np.shape(report.get("gain")) == (data.standardized_shape[1],):
                         self.source.addItem(f"Z-corrected · {channel.name}", ("corrected", i))
                     if not prepared.outdated and i in prepared.prepared_channels:
@@ -366,14 +366,14 @@ class OrthogonalWorkspace(QWidget):
             extent = tuple(value for a in (h, v) for value in
                            ((origin[a] - .5) * spacing[a], (origin[a] + shape[a] - .5) * spacing[a]))
             fixed = next(a for a in range(3) if a not in axes)
-            source_key = (id(data), choice, pos[fixed], id(state.z_correction_reports.get(channel)),
+            source_key = (id(data), choice, pos[fixed], id(state.z_preview_report(channel)),
                           id(self.window.image_preparation.prepared_channels.get(channel)))
             # Reset the view limits only when the calibrated grid changes.
             grid_key = (id(data), extent)
             if self._images.get(axis) != source_key:
                 pixels = section(volume, axes, pos)
                 if kind == "corrected":
-                    gain = np.asarray(state.z_correction_reports[channel]["gain"], dtype=np.float32)
+                    gain = np.asarray(state.z_preview_report(channel)["gain"], dtype=np.float32)
                     pixels = pixels.astype(np.float32) * (gain[:, None] if v == 0 else gain[pos[0]])
                 if not axis.images:
                     axis.imshow(pixels, origin="lower", interpolation="nearest", extent=extent, cmap="gray")
@@ -443,7 +443,8 @@ class OrthogonalWorkspace(QWidget):
         result = self._measurements()
         layer = self._review_layer()
         selected = self.selection.label_for_layer(layer)
-        roi = state.scientific_roi if state.scientific_roi_reviewed and state.active_session.roi_grid_compatible else None
+        roi = (state.scientific_roi if state.segmentation_is_current and state.scientific_roi_reviewed
+               and state.active_session.roi_grid_compatible else None)
         if roi is not None and roi.shape != tuple(shape):
             roi = None
         geo_key = (None if geometry is None else (geometry.first, geometry.last, geometry.spacing,

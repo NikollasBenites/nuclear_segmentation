@@ -4,12 +4,14 @@ from __future__ import annotations
 from copy import deepcopy
 from pathlib import Path
 from time import perf_counter
+from types import SimpleNamespace
 
 import numpy as np
 from qtpy.QtCore import QObject, QSignalBlocker, QThread, Signal, Slot
 
 from .normalization import compare_percentiles, mask_digest, normalize_preview
 from .projection_crop import generate_xy_projection, polygon_roi_mask
+from .scientific_input import correction_route
 from .z_correction import correct_z
 
 
@@ -278,14 +280,26 @@ class NormalizationWorker(QObject):
 
     def __init__(self, project_state, options, parent=None):
         super().__init__(parent)
-        self.project_state = project_state
+        self.inputs = SimpleNamespace(
+            original_dataset=project_state.original_dataset,
+            working_dataset=project_state.working_dataset,
+            channels=tuple(project_state.channels),
+            voxel_spacing_zyx_um=project_state.voxel_spacing_zyx_um,
+            working_offset_yx=project_state.working_offset_yx,
+            crop_provenance=project_state.crop_provenance,
+            roi_mask_yx=project_state.roi_mask_yx,
+            normalization_roi_mask_yx=project_state.normalization_roi_mask_yx,
+            z_correction_applied=frozenset(project_state.z_correction_applied),
+            z_correction_options=deepcopy(project_state.z_correction_options),
+            z_correction_reports=deepcopy(project_state.z_correction_reports),
+        )
         self.options = dict(options)
 
     @Slot()
     def run(self):
         started = perf_counter()
         try:
-            report, preview = calculate_normalization(self.project_state, self.options)
+            report, preview = calculate_normalization(self.inputs, self.options)
         except Exception as error:
             self.failed.emit(str(error))
         else:
@@ -334,6 +348,7 @@ class NormalizationController(QObject):
         self._worker = None
         self._roi_thread = None
         self._roi_worker = None
+        self._job_owner = self._roi_owner = None
         panel.normalization_calculate_requested.connect(self.calculate)
         panel.normalization_apply_requested.connect(self.apply)
         panel.normalization_reset_requested.connect(self.reset)
@@ -344,6 +359,7 @@ class NormalizationController(QObject):
         panel.normalization_roi_visibility_requested.connect(self.set_roi_visible)
         panel.normalization_roi_reuse_crop_requested.connect(self.reuse_crop_roi)
         project_state.z_correction_changed.connect(self._z_correction_changed)
+        project_state.channels_changed.connect(self._refresh_channel_alias)
 
     @property
     def busy(self) -> bool:
@@ -362,6 +378,7 @@ class NormalizationController(QObject):
         if dataset is None:
             self._status("Load a project image before drawing a normalization ROI.")
             return False
+        self._roi_owner = self.project_state.session_revision()
         worker = NormalizationRoiProjectionWorker(
             dataset.data_czyx[options["channel_index"]], options["channel_index"]
         )
@@ -381,6 +398,8 @@ class NormalizationController(QObject):
         return True
 
     def _show_roi_projection(self, projection, channel_index: int) -> None:
+        if self._roi_owner != self.project_state.session_revision():
+            return
         self._remove_roi_layers()
         if self.project_state.normalization_roi_mask_yx is not None:
             self.project_state.clear_normalization_roi()
@@ -429,6 +448,7 @@ class NormalizationController(QObject):
         )
 
     def _roi_projection_finished(self) -> None:
+        self._roi_owner = None
         self._roi_thread = None
         self._roi_worker = None
 
@@ -645,7 +665,12 @@ class NormalizationController(QObject):
         try:
             normalization_fingerprint(self.project_state, options)
             if options.get("input_source") == "z_corrected":
-                self.panel.z_correction_panel.calculated_options_for(options["channel_index"])
+                index = options["channel_index"]
+                applied = self.project_state.z_correction_options[index]
+                pending = self.panel.z_correction_panel.options_for(index)
+                if applied != pending:
+                    raise ValueError("Apply the selected Z-correction settings before using them for normalization. "
+                                     "The previous correction remains applied.")
         except ValueError as error:
             self._status(str(error))
             return False
@@ -653,6 +678,7 @@ class NormalizationController(QObject):
         self._report = None
         self.panel.normalization_calculate_button.setEnabled(False)
         self._status("Calculating normalization statistics…")
+        self._job_owner = self.project_state.session_revision()
         worker = NormalizationWorker(self.project_state, options)
         thread = QThread(self)
         worker.moveToThread(thread)
@@ -669,6 +695,9 @@ class NormalizationController(QObject):
         return True
 
     def _show_preview(self, report, preview, elapsed: float, *, restoring=False) -> None:
+        if not restoring and self._job_owner != self.project_state.session_revision():
+            self._calculation_failed("The project or normalization session changed during calculation.")
+            return
         try:
             current = normalization_fingerprint(
                 self.project_state, _options_from_report(report)
@@ -752,6 +781,7 @@ class NormalizationController(QObject):
         self._status(f"Normalization preview failed: {message}")
 
     def _calculation_finished(self) -> None:
+        self._job_owner = None
         self._thread = None
         self._worker = None
         self.panel.normalization_calculate_button.setEnabled(
@@ -801,6 +831,20 @@ class NormalizationController(QObject):
                 "Normalization settings changed. Recalculate the preview before applying."
             )
 
+    def _refresh_channel_alias(self, channels):
+        if self._report is None:
+            return
+        index = self._report["channel_index"]
+        name = next((channel.name for channel in channels if channel.index == index), None)
+        if name == self._report["channel_name"]:
+            return
+        self.remove_preview()
+        self._report = self._fingerprint = None
+        state = self.project_state
+        state.normalization_preview = None
+        state.normalization_changed.emit(state.normalization_configuration, state.normalization_is_current)
+        self._status("Channel renamed. Recalculate to update the normalization preview.")
+
     def _z_correction_changed(self, *args) -> None:
         report = self._report or (
             (self.project_state.normalization_configuration or {}).get("provenance")
@@ -808,8 +852,10 @@ class NormalizationController(QObject):
         if report and report.get("input_source") == "z_corrected":
             index = report["channel_index"]
             recorded = (report.get("z_correction_provenance") or {}).get("options")
+            options = self.project_state.z_correction_options.get(index)
             if (index not in self.project_state.z_correction_applied
-                    or self.project_state.z_correction_options.get(index) != recorded):
+                    or correction_route(dict(options or {}, segmentation=True), "segmentation")
+                    != correction_route(dict(recorded or {}, segmentation=True), "segmentation")):
                 self.invalidate()
 
     def reset(self) -> None:
@@ -885,3 +931,4 @@ class NormalizationController(QObject):
         self.project_state.z_correction_changed.disconnect(
             self._z_correction_changed
         )
+        self.project_state.channels_changed.disconnect(self._refresh_channel_alias)

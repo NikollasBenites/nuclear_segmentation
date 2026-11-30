@@ -113,7 +113,7 @@ class ImagePreparationController(QObject):
                     raise ValueError(f"Unknown channel index: {index}")
                 plan = {"route": route}
                 if route in {"z_corrected", "z_corrected_normalized"}:
-                    report = self.project_state.z_correction_reports.get(index)
+                    report = self.project_state.z_preview_report(index)
                     if report is None:
                         raise ValueError(
                             f"Calculate a current Z correction for channel {index} first."

@@ -195,17 +195,23 @@ def test_channel_configuration_sync_validation_and_pixel_immutability(qapp, tmp_
     window._update_channel_configuration(1, "role", "segmentation")
     assert second.visible
     assert second.colormap.name == "green"
-    assert window.project_state.segmentation_channel == "VGLUT2"
+    assert window.project_state.segmentation_channel == "Nuclear-reference"
     assert [channel.role for channel in window.project_state.channels] == [
         "measurement",
         "segmentation",
     ]
     window._update_channel_configuration(1, "role", "reference")
-    assert window.project_state.segmentation_channel == "VGLUT2"
+    assert window.project_state.segmentation_channel == "Nuclear-reference"
     assert window.project_state.channels[1].role == "segmentation"
+    assert window.project_state.segmentation_channel_index == 1
+    assert window.project_state.create_session("Marker session").source_channel_index == 1
     records = window.project_state.analysis_channel_records()
+    assert records[0]["role"] == "segmentation"
     assert records[1]["index"] == 1
-    assert records[1]["role"] == "segmentation"
+    assert records[1]["role"] == "measurement"
+    window.project_state.set_session_source_channel("nuclear", 1)
+    assert window.project_state.segmentation_channel == "VGLUT2"
+    assert window.project_state.analysis_channel_records()[1]["role"] == "segmentation"
 
     window.context_panel.project_page.spacing_fields[0].setText("4.0")
     window.context_panel.project_page.spacing_fields[1].setText("0.6")

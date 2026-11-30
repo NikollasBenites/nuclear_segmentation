@@ -270,7 +270,7 @@ class QuantificationPanel(QWidget):
         segmentation = state.segmentation_result
         filtering = state.filtering_result
         if segmentation is None or not state.segmentation_is_current:
-            state.clear_quantification_result()
+            state.invalidate_quantification()
             self._clear("Quantification unavailable: a current segmentation is required.")
             return
         self.summary_values["total"].setText(f"{int(segmentation.get('edited_object_count', segmentation['object_count'])):,}")

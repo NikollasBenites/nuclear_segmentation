@@ -150,6 +150,7 @@ def _config(state, original, verified):
     state.channels = [replace(channel, name=item["name"], role=item["role"])
                       for channel, item in zip(state.channels, channels, strict=True)]
     state.segmentation_channel_index = next(c.index for c in state.channels if c.name == primary)
+    state.nuclear_session.configured_channel_index = state.segmentation_channel_index
     indexes = {c.name: c.index for c in state.channels}
     marker_records = original.get("perinuclear_markers", [])
     if "map2_association" in original and "perinuclear_markers" not in original:

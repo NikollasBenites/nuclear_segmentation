@@ -97,7 +97,8 @@ class MaskReviewPanel(QWidget):
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
         self._filter_timer.setInterval(120)
-        self._filter_timer.timeout.connect(self.filters_changed)
+        self._filter_owner = None
+        self._filter_timer.timeout.connect(self._apply_scheduled_filters)
         self.marker_rows = []
         self.pages = {key: QWidget() for key in ("filtering", "roi_counting")}
         self.proofreading_page = QWidget()
@@ -351,7 +352,7 @@ class MaskReviewPanel(QWidget):
 
     def _finish_sampling_drag(self):
         if self.project_state.filtering_result is not None:
-            self._filter_timer.start()
+            self._start_filter_timer()
 
     def _sampling_edited(self, *_, boundary=False):
         self.filters_pending = self.project_state.filtering_result is not None
@@ -547,11 +548,30 @@ class MaskReviewPanel(QWidget):
             if ("intensity" in key or "positive_fraction" in key) and hasattr(value, "__float__"): lines.append(f"{key}: {float(value):.4g}")
         self.measurements.setText("\n".join(lines))
 
+    def cancel_scheduled_filters(self):
+        self._filter_timer.stop()
+        self._filter_owner = None
+
+    def _start_filter_timer(self):
+        if not self.project_state.restoring_project:
+            self._filter_owner = self.project_state.session_revision()
+            self._filter_timer.start()
+
+    def _apply_scheduled_filters(self):
+        if self._filter_owner is None:
+            return
+        if (not self.project_state.restoring_project
+                and self._filter_owner == self.project_state.session_revision()):
+            self._filter_owner = None
+            self.filters_changed.emit()
+
     def _schedule_filters(self, *args):
+        if self.project_state.restoring_project:
+            return
         self.filters_pending = True
         self.counting_error.hide()
         if not any(f.slider.isSliderDown() for f in (self.first_tissue_z, self.last_tissue_z, self.z_guard_um)):
-            self._filter_timer.start()
+            self._start_filter_timer()
         self.filters_edited.emit()
 
     def _intensity_master_changed(self, *args):

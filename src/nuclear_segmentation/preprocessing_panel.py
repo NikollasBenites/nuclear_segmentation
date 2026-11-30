@@ -278,7 +278,7 @@ class PreprocessingPanel(QWidget):
             if index >= 0:
                 self.channel_combo.setCurrentIndex(index)
         if normalization_selected is None:
-            normalization_selected = self.project_state.segmentation_channel_index
+            normalization_selected = self.project_state.active_channel_index
         index = self.normalization_channel_combo.findData(normalization_selected)
         if index >= 0:
             self.normalization_channel_combo.setCurrentIndex(index)

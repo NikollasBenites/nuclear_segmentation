@@ -139,7 +139,7 @@ def test_input_channel_crop_preprocessing_and_array_immutability(qapp, tmp_path,
 
     window.project_state.update_channel(0, name="Nuclear stain")
     assert panel.input_values["channel"].text() == "Index 0: Nuclear stain"
-    window.project_state.update_channel(1, role="segmentation")
+    window.project_state.set_session_source_channel("nuclear", 1)
     assert panel.input_values["channel"].text() == "Index 1: Marker"
     assert panel.scientific_config()["SEGMENTATION_CHANNEL"] == "Marker"
 
@@ -168,7 +168,7 @@ def test_input_channel_crop_preprocessing_and_array_immutability(qapp, tmp_path,
     )
     assert "Percentile" in panel.input_values["normalization"].text()
     assert "applied" in panel.input_values["normalization"].text()
-    index = window.project_state.segmentation_channel_index
+    index = window.project_state.active_channel_index
     report = {"options": dict(Z_DEFAULTS)}
     window.project_state.set_z_correction_preview(index, Z_DEFAULTS, report)
     assert "Preview calculated" in panel.input_values["z_correction"].text()

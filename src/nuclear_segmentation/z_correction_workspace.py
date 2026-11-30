@@ -151,9 +151,11 @@ class ZCorrectionController(QObject):
         self._thread = None
         self._worker = None
         self._job_fingerprint = None
+        self.confirm_route_change = lambda indexes, reset: True
         panel.calculate_requested.connect(self.calculate)
         panel.apply_requested.connect(self.apply)
         panel.reset_selected_requested.connect(self.reset_selected)
+        panel.discard_preview_requested.connect(self.discard_previews)
         panel.reset_all_requested.connect(self.reset_all)
         panel.profiles_requested.connect(self.show_profiles)
         panel.settings_changed.connect(self.invalidate_channel)
@@ -236,7 +238,7 @@ class ZCorrectionController(QObject):
         self._set_previews(previews, preview_index)
         outdated = []
         for index in reports:
-            if report := self.project_state.z_correction_reports.get(index):
+            if report := self.project_state.z_preview_report(index):
                 if report["options"] != self.panel.options_for(index):
                     outdated.append(index)
             self.invalidate_channel(index)
@@ -257,7 +259,7 @@ class ZCorrectionController(QObject):
         offset_y, offset_x = self.project_state.working_offset_yx
         for channel_index, data in previews.items():
             channel = self._channel(channel_index)
-            report = self.project_state.z_correction_reports[int(channel_index)]
+            report = self.project_state.z_preview_report(int(channel_index))
             layer = self.preview_layers.get(int(channel_index))
             if layer is None or layer not in self.viewer.layers:
                 layer = self.viewer.add_image(
@@ -323,11 +325,13 @@ class ZCorrectionController(QObject):
         try:
             for index in indexes:
                 expected = self.panel.options_for(index)
-                report = self.project_state.z_correction_reports.get(index)
+                report = self.project_state.z_preview_report(index)
                 if report is None or report["options"] != expected:
                     raise ValueError(
                         f"Recalculate current settings for {self._channel(index).name}."
                     )
+            if not self.confirm_route_change(indexes, False):
+                return False
             self.project_state.apply_z_corrections(indexes)
         except ValueError as error:
             self._status(str(error))
@@ -350,12 +354,13 @@ class ZCorrectionController(QObject):
 
     def invalidate_channel(self, channel_index: int) -> None:
         index = int(channel_index)
-        report = self.project_state.z_correction_reports.get(index)
+        report = self.project_state.z_preview_report(index)
         if report is None:
             return
         current = self.panel.options_for(index)
         matches = report["options"] == current
-        applied = index in self.project_state.z_correction_applied
+        applied = (index in self.project_state.z_correction_applied
+                   and index not in self.project_state.z_correction_pending)
         self.panel.set_channel_state(
             index,
             "Applied" if matches and applied
@@ -364,6 +369,7 @@ class ZCorrectionController(QObject):
         )
         layer = self.preview_layers.get(index)
         if layer is not None and layer in self.viewer.layers:
+            layer.metadata["z_correction_applied"] = applied
             layer.metadata["z_correction_preview_status"] = (
                 "current" if matches else "outdated"
             )
@@ -390,8 +396,26 @@ class ZCorrectionController(QObject):
         self.panel.results.set_results("Z-correction results are outdated.")
         self.panel.clear_profiles()
 
+    def discard_previews(self, channel_indexes):
+        if self.busy:
+            return
+        indexes = [int(index) for index in channel_indexes
+                   if index in self.project_state.z_correction_pending
+                   or index not in self.project_state.z_correction_applied]
+        self.project_state.discard_z_correction_previews(indexes)
+        for index in indexes:
+            self.remove_preview(index)
+            if index in self.project_state.z_correction_applied:
+                self.invalidate_channel(index)
+            else:
+                self.panel.set_channel_state(index, "No correction")
+        self._refresh_results()
+        self._status("Selected previews discarded. Applied Z corrections remain in use.")
+
     def reset_selected(self, channel_indexes) -> None:
         indexes = [int(index) for index in channel_indexes]
+        if not self.confirm_route_change(indexes, True):
+            return
         self.project_state.reset_z_corrections(indexes)
         self.panel.reset_channel_controls(indexes)
         for index in indexes:
@@ -402,6 +426,8 @@ class ZCorrectionController(QObject):
         self._refresh_results()
 
     def reset_all(self) -> None:
+        if not self.confirm_route_change(self.project_state.z_correction_applied, True):
+            return
         self.remove_preview()
         self.project_state.reset_all_z_corrections()
         self.panel.reset_controls()
@@ -409,7 +435,7 @@ class ZCorrectionController(QObject):
 
     def show_results(self, channel_index: int) -> None:
         index = int(channel_index)
-        report = self.project_state.z_correction_reports.get(index)
+        report = self.project_state.z_preview_report(index)
         if report is None:
             self.panel.set_results(
                 index, f"{self._channel(index).name}: no current correction report."
@@ -422,7 +448,8 @@ class ZCorrectionController(QObject):
         )
         smooth = np.asarray(report["smoothed_profile"], dtype=float)
         gain = np.asarray(report["gain"], dtype=float)
-        applied = index in self.project_state.z_correction_applied
+        applied = (index in self.project_state.z_correction_applied
+                   and index not in self.project_state.z_correction_pending)
         current = report["options"] == self.panel.options_for(index)
         text = "\n".join(
             (
@@ -439,7 +466,9 @@ class ZCorrectionController(QObject):
                  f"Processing duration: {report['processing_seconds']:.3f} s\n"
                  f"Diagnostic sampling: {report['diagnostic_scope']}\n"
                  f"Preview status: {'current' if current else 'outdated settings'}"),
-                f"Applied configuration: {'yes' if applied else 'no'}",
+                ("Applied configuration: previous correction remains in use"
+                 if index in self.project_state.z_correction_pending
+                 else f"Applied configuration: {'yes' if applied else 'no'}"),
                 "Segmentation routing: "
                 + (
                     "corrected when designated primary"
@@ -478,7 +507,7 @@ class ZCorrectionController(QObject):
 
     def show_profiles(self, channel_index: int, include_zeros: bool) -> bool:
         index = int(channel_index)
-        report = self.project_state.z_correction_reports.get(index)
+        report = self.project_state.z_preview_report(index)
         if report is None or report.get("legacy_recorded"):
             self._status("Calculate this channel before opening Z profiles.")
             return False
@@ -527,6 +556,8 @@ class ZCorrectionController(QObject):
         if self.project_state.roi_mask_yx is not None:
             crop_digest = mask_digest(self.project_state.roi_mask_yx)
         return {
+            "project_id": self.project_state.session_revision().project_id,
+            "spacing": self.project_state.voxel_spacing_zyx_um,
             "source_path": None if source is None else str(source.source_path),
             "series_index": None if source is None else int(source.series_index),
             "working_shape": None if working is None else list(working.standardized_shape),

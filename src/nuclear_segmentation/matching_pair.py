@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 from typing import TYPE_CHECKING
 from weakref import ref
 
@@ -14,6 +15,9 @@ from .scientific_input import same_input_except_z_corrections
 
 if TYPE_CHECKING:
     from .project_state import ProjectState, SessionRevision
+
+
+logger = logging.getLogger(__name__)
 
 
 MATCHING_ROLES = ("nuclear", "cytoplasmic")
@@ -231,11 +235,17 @@ class MatchingPairContext:
             return
         snapshot, checks = self.inspect()
         if self.job is not None and self.job.snapshot != snapshot:
+            logger.info("Matching calculation discarded initiating_session=%s pair=%s "
+                        "dependency=captured population or measurements changed recovery=run matching again",
+                        self._state.active_session_id, self._ids)
             self.job = None
         if self._result is None:
             return
         grid, *inputs = self._result.statistics.population_identity
         if not self._owns_project() or grid != self.grid():
+            logger.info("Matching outdated initiating_session=%s pair=%s dependency=project grid changed "
+                        "previous=%s current=%s recovery=recalculate both populations and run matching",
+                        self._state.active_session_id, self._ids, grid, self.grid())
             self._result = None
             return
         for role, identity in zip(MATCHING_ROLES, inputs, strict=True):
@@ -244,6 +254,14 @@ class MatchingPairContext:
             if (owner.session_id != self.session_id(role) or owner.session_id not in self._state.sessions
                     or owner != self._state.session_revision(owner.session_id)
                     or (check is not None and check.population_identity != identity)):
+                previous_project, previous_session = owner.project_id, owner.session_id
+                current_owner = (self._state.session_revision(previous_session)
+                                 if previous_session in self._state.sessions else None)
+                logger.info("Matching outdated initiating_session=%s pair=%s affected_session=%s "
+                            "dependency=%s population changed project=%s previous=%s current=%s "
+                            "recovery=review measurements and run matching",
+                            self._state.active_session_id, self._ids, previous_session, role,
+                            previous_project, owner, current_owner)
                 self._result = None
                 return
 
@@ -334,13 +352,14 @@ class MatchingPairContext:
             return InputCheck("Filtering or segmentation belongs to a different revision. Recalculate measurements.")
 
         index = session.source_channel_index
-        if index is None:
-            index = state.segmentation_channel_index
         channel = next((c for c in state.channels if c.index == index), None)
         provenance = segmentation.get("input_provenance")
         measurement = filtering.get("measurement_provenance")
-        if (channel is None or not grid.agrees_with(provenance, channel.name)
-                or not grid.agrees_with(measurement, channel.name)):
+        executed_name = (provenance or {}).get("segmentation_channel")
+        if (channel is None or (executed_name != channel.name and
+                                session.executed_source_channel({index}) != index)
+                or not grid.agrees_with(provenance, executed_name)
+                or not grid.agrees_with(measurement, executed_name)):
             return InputCheck("Acquisition or calibrated grid is incompatible. Rerun segmentation and measurements on the current image.")
         if (filtering.get("input_segmentation_provenance") != provenance
                 or not same_input_except_z_corrections(provenance, measurement)

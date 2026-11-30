@@ -27,7 +27,7 @@ class ChannelConfigurationPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
-            ("Index", "Name", "Role", "Colormap", "Visible")
+            ("Index", "Name", "Project Role", "Colormap", "Visible")
         )
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(
@@ -56,7 +56,10 @@ class ChannelConfigurationPanel(QWidget):
             self.table.setItem(row, 0, index_item)
             self.table.setItem(row, 1, name_item)
             role = QComboBox()
-            role.addItems(ROLES)
+            for key in ROLES:
+                role.addItem(key)
+            role.setToolTip("The segmentation role sets the default source for future sessions. "
+                            "Change an existing session’s source in Segmentation Sessions.")
             role.setCurrentText(channel.role)
             role.currentTextChanged.connect(
                 lambda value, channel_index=channel.index: self._combo_changed(

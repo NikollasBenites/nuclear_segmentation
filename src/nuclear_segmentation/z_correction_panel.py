@@ -33,6 +33,7 @@ class ZCorrectionPanel(QWidget):
     apply_requested = Signal(object)
     reset_selected_requested = Signal(object)
     reset_all_requested = Signal()
+    discard_preview_requested = Signal(object)
     profiles_requested = Signal(int, bool)
     settings_changed = Signal(int)
     inspected_channel_changed = Signal(int)
@@ -120,12 +121,15 @@ class ZCorrectionPanel(QWidget):
         self.reset_selected_button.setToolTip("Reset the selected channels’ Z corrections.")
         self.reset_all_button = QPushButton("Reset All")
         self.reset_all_button.setToolTip("Reset Z corrections for every channel.")
+        self.discard_preview_button = QPushButton("Discard Selected Previews")
+        self.discard_preview_button.setToolTip("Discard calculated previews and keep applied corrections.")
         self.profiles_button = QPushButton("Show Z Profiles")
         actions.addWidget(self.calculate_button, 0, 0, 1, 2)
         actions.addWidget(self.apply_button, 1, 0, 1, 2)
         actions.addWidget(self.reset_selected_button, 2, 0)
         actions.addWidget(self.reset_all_button, 2, 1)
-        actions.addWidget(self.profiles_button, 3, 0, 1, 2)
+        actions.addWidget(self.discard_preview_button, 3, 0, 1, 2)
+        actions.addWidget(self.profiles_button, 4, 0, 1, 2)
         layout.addLayout(actions)
         self.status = QLabel("Load a project image to configure Z correction.")
         self.status.setWordWrap(True)
@@ -187,6 +191,9 @@ class ZCorrectionPanel(QWidget):
             lambda: self.reset_selected_requested.emit(self.selected_indexes())
         )
         self.reset_all_button.clicked.connect(self.reset_all_requested)
+        self.discard_preview_button.clicked.connect(
+            lambda: self.discard_preview_requested.emit(self.selected_indexes())
+        )
         self.profiles_button.clicked.connect(self._request_profiles)
         self.results_channel_combo.currentIndexChanged.connect(
             self._results_channel_changed
@@ -243,6 +250,7 @@ class ZCorrectionPanel(QWidget):
             self.apply_button,
             self.reset_selected_button,
             self.reset_all_button,
+            self.discard_preview_button,
             self.profiles_button,
         ):
             button.setEnabled(enabled)
@@ -264,7 +272,7 @@ class ZCorrectionPanel(QWidget):
         return validate_options(self._settings.get(int(index), {}))
 
     def calculated_options_for(self, index):
-        report = self.project_state.z_correction_reports.get(index)
+        report = self.project_state.z_preview_report(index)
         if report is None or report["options"] != self.options_for(index):
             raise ValueError(f"Calculate a Z correction with the selected settings for channel {index} first.")
         return report["options"]

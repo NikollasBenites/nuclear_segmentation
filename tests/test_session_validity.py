@@ -185,6 +185,7 @@ def test_measurement_only_change_reuses_masks_review_and_checkpoint(project, tmp
 
     snapshot = _read_snapshot(folder)
     snapshot["z_previews"].clear()
+    snapshot.pop("z_preview_state")  # Old checkpoints certified applied corrections with saved previews.
     incomplete = tmp_path / "incomplete applied correction"
     native_project.save_project(incomplete, snapshot)
     open_saved(window, app, incomplete)
@@ -265,7 +266,8 @@ def test_default_channel_change_preserves_explicit_sources(project):
         run_and_measure(window, app)
     previous = revisions(cyto)
     state.update_channel(1, role="segmentation")
-    assert not nuclear.segmentation_is_current
+    assert nuclear.segmentation_is_current and nuclear.filtering_is_current
+    assert nuclear.configured_channel_index == 0
     assert revisions(cyto) == previous and cyto.filtering_is_current
     state.update_channel(0, name="DNA")
     assert cyto.segmentation_is_current and not cyto.filtering_is_current
