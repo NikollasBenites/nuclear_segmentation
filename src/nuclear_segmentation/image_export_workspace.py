@@ -19,7 +19,7 @@ from .config import validate_config
 from .core import calibrated_label_tiff, safe_filename, safe_key, software_versions
 from .filtering import calculate_perinuclear_filter_keep
 from .geometry_edit import effective_masks
-from . import compartment_metrics, matched_quantification
+from . import compartment_metrics, export_profiles, matched_quantification
 from .image_export import export_images
 from .manual_review import ManualReview
 from .normalization import mask_digest
@@ -54,7 +54,10 @@ def _write_scientific_package(namespace):
     namespace["manual_review"] = review
     try:
         snapshot = export.pop("compartment_snapshot", None)
+        assets = export.pop("asset_snapshot", None)
         execute_stage(namespace, "export")
+        if assets is not None:
+            export_profiles.write_assets(destination, assets)
         if snapshot is not None:
             compartment_metrics.write(destination, snapshot)
         if "matched" in export["outputs"]:
@@ -331,6 +334,8 @@ class ImageExportController(QObject):
             },
         }
         selected = desktop_export["outputs"]
+        if set(selected).intersection(export_profiles.ASSETS):
+            desktop_export["asset_snapshot"] = export_profiles.assets(self, selected)
         if "occupancy" in selected or "intensity" in selected:
             desktop_export["compartment_snapshot"] = compartment_metrics.capture(
                 state, occupancy="occupancy" in selected, intensity="intensity" in selected)
@@ -515,7 +520,8 @@ class ImageExportController(QObject):
     def _succeeded(self, path) -> None:
         details = self._pending or {}
         if details.get("scientific"):
-            components = ", ".join(SCIENTIFIC_OUTPUTS.get(key, "Matched quantification") for key in details["outputs"])
+            names = SCIENTIFIC_OUTPUTS | export_profiles.ASSETS | {key: field.text() for key, field in self.panel.compartment_options.items()}
+            components = ", ".join(names.get(key, "Matched quantification") for key in details["outputs"])
             self.panel.set_results(
                 f"Destination: {path}\nComponents: {components}, scientific provenance JSON",
                 scientific_folder=path,

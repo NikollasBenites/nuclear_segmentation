@@ -598,7 +598,9 @@ class DesktopWindow(QMainWindow):
         self.workspace_menu.addAction(self.reset_layout_action)
         tools_menu = self.menuBar().addMenu("Tools")
         tools_menu.addAction("Preferences…", self.interface.preferences)
-        from . import processing_presets
+        from . import processing_presets, export_profiles
+        tools_menu.addAction("Save Scientific Export Profile…", partial(export_profiles.dialog, self, True))
+        tools_menu.addAction("Preview Scientific Export Profile…", partial(export_profiles.dialog, self, False))
         tools_menu.addAction("Save Scientific Processing Preset…", partial(processing_presets.dialog, self, True))
         tools_menu.addAction("Preview Scientific Processing Preset…", partial(processing_presets.dialog, self, False))
         help_menu = self.menuBar().addMenu("Help")
