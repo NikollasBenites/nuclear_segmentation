@@ -5,7 +5,7 @@ from copy import deepcopy
 
 import numpy as np
 from qtpy.QtCore import Qt, Signal
-from qtpy.QtWidgets import QFormLayout, QLabel, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QFormLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import matched_quantification
 from .collapsible_section import CollapsibleSection
@@ -143,6 +143,9 @@ class QuantificationPanel(QWidget):
         root.setContentsMargins(0, 8, 0, 0)
         self.status = self._label("Quantification unavailable: calculate measurements.")
         root.addWidget(self.status)
+        self.inspect = QPushButton("Inspect counting volume…")
+        self.inspect.clicked.connect(self.open_inspector)
+        root.addWidget(self.inspect)
 
         self.summary_values = self._section(root, "quantification_summary", "Quantification Summary", (
             ("total", "Total segmentation masks"),
@@ -283,6 +286,16 @@ class QuantificationPanel(QWidget):
             return
         state.set_quantification_result(result)
         self._display(result)
+
+    def open_inspector(self):
+        from .counting_inspector import CountingInspector
+        try:
+            dialog = CountingInspector(self.project_state, self)
+        except ValueError as error:
+            self.status.setText(str(error))
+            return
+        dialog.exec()
+        dialog.deleteLater()
 
     def show_restored_result(self):
         state = self.project_state
