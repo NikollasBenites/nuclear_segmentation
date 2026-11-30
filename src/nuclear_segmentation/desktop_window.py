@@ -347,6 +347,11 @@ class DesktopWindow(QMainWindow):
         root_layout.addWidget(self.navigation.stage_bar)
         self.results = ResultsWorkspace(self)
         review = self.context_panel.mask_review_page
+        review.sampling_edited.connect(self._sampling_edited)
+        state.changed.connect(self._load_initial_sampling)
+        state.filtering_result_changed.connect(self._load_initial_sampling)
+        state.calibration_changed.connect(self._load_initial_sampling)
+        self.context_panel.segmentation_page.configuration_changed.connect(self._load_initial_sampling)
         review.boundary_requested.connect(self._assign_viewer_plane)
         review.boundary_changed.connect(self._follow_tissue_boundary)
         self.z_correction.preview_ready.connect(self._show_z_results)
@@ -1162,6 +1167,7 @@ class DesktopWindow(QMainWindow):
             elif state.scientific_roi is not None and state.segmentation_is_current:
                 self.filtering._create_roi_layer(state.scientific_roi, state.scientific_roi_reviewed)
             self.mask_display.sync(restore_selection=True)
+            self._load_initial_sampling()
             review._filter_timer.stop()
             state.scientific_roi_changed.emit(state.scientific_roi, state.scientific_roi_reviewed)
             state.quantification_result_changed.emit(state.quantification_result, state.quantification_is_current)
@@ -1579,6 +1585,24 @@ class DesktopWindow(QMainWindow):
         self.project_state.set_import_status(f"Import failed: {message}")
         self.statusBar().showMessage(f"Image import failed: {message}", 8000)
 
+    def _load_initial_sampling(self, *_):
+        state = self.project_state
+        if not state.dataset_ready or state.filtering_result is not None:
+            return
+        seg = self.context_panel.segmentation_page
+        review = self.context_panel.mask_review_page
+        review.set_sampling(state.working_dataset.standardized_shape[1], state.voxel_spacing_zyx_um[0],
+                            seg.initial_sampling())
+        review.pages["roi_counting"].setEnabled(state.active_session.scientific_role == "nuclear")
+
+    def _sampling_edited(self):
+        state = self.project_state
+        if not state.dataset_ready or state.active_session.scientific_role != "nuclear":
+            return
+        if state.filtering_result is None:
+            self.context_panel.segmentation_page.set_initial_sampling(self.context_panel.mask_review_page.filter_settings())
+            self._mark_project_dirty()
+
     def _assign_viewer_plane(self, boundary):
         state = self.project_state
         dims = self.embedding.viewer.dims
@@ -1684,7 +1708,10 @@ class DesktopWindow(QMainWindow):
         if self.graph_window.isVisible() and key not in {"quality_control", "matching"}:
             self.graph_window.close()
         first_visit = key not in self.results.last_tab
-        self.results.set_stage(key)
+        counting = key == "mask_review" and self.navigation.current_subpage == "roi_counting"
+        self.results.set_stage(key, "Orthogonal Views" if counting else "")
+        if counting and self.project_state.dataset_ready:
+            self.toggle_results_action.setChecked(True)
         if key == "quality_control" or (key == "matching" and first_visit):
             self.toggle_results_action.setChecked(True)
         self._refresh_progress()
@@ -1982,6 +2009,7 @@ class DesktopWindow(QMainWindow):
             self.context_panel.mask_review_page.dispose()
             self.context_panel.quantification_page.dispose()
             self.graph_window.close()
+            self.results.orthogonal.dispose()
             self.results.graphs.dispose()
             self.results.comparison_graphs.dispose()
             self.layer_panel.dispose()

@@ -5,6 +5,7 @@ from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLa
                             QStylePainter, QTableView, QTabWidget, QToolButton,
                             QVBoxLayout, QWidget)
 
+from .orthogonal_workspace import OrthogonalWorkspace
 from .live_plots import ProjectLivePlots
 from .matching_plots import VOLUME_ECDF
 
@@ -167,6 +168,18 @@ class ResultsWorkspace(QTabWidget):
             for column in range(model.columnCount()):
                 title = model.headerData(column, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
                 table.setColumnWidth(column, max(86, table.fontMetrics().horizontalAdvance(title) + 30))
+        self.orthogonal_page = QWidget()
+        dock = QVBoxLayout(self.orthogonal_page)
+        dock.setContentsMargins(0, 0, 0, 0)
+        self.orthogonal = OrthogonalWorkspace(window)
+        dock.addWidget(self.orthogonal)
+        self.section_window = QDialog(window)
+        self.section_window.setWindowTitle("NuCytoSeg — Orthogonal Views")
+        self.section_window.resize(850, 480)
+        QVBoxLayout(self.section_window)
+        self.orthogonal.detach_button.clicked.connect(self.toggle_sections)
+        self.section_window.finished.connect(self.dock_sections)
+        page("orthogonal", "Orthogonal Views", self.orthogonal_page, "preprocessing mask_review")
         self.currentChanged.connect(self._remember)
         for signal in (state.changed, state.active_session_changed, state.filtering_result_changed,
                        state.quantification_result_changed, state.scientific_roi_changed):
@@ -207,6 +220,20 @@ class ResultsWorkspace(QTabWidget):
         self.stage = stage
         self._remember(self.currentIndex())
         self.refresh()
+
+    def toggle_sections(self):
+        if self.section_window.isVisible():
+            self.section_window.close()
+        else:
+            self.section_window.layout().addWidget(self.orthogonal)
+            self.orthogonal.detach_button.setText("Redock")
+            self.section_window.show()
+            self.orthogonal.show()
+
+    def dock_sections(self, *_):
+        self.orthogonal_page.layout().addWidget(self.orthogonal)
+        self.orthogonal.detach_button.setText("Detach")
+        self.orthogonal.show()
 
     def dock_graph(self):
         if self.graph_pair.parentWidget() is not self.graph_page:

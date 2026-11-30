@@ -336,6 +336,14 @@ class SegmentationPanel(QWidget):
             field.setEnabled(is_3d)
         self.refresh()
 
+    def initial_sampling(self):
+        return {k: self._defaults["INITIAL_" + k.upper()]
+                for k in ("first_tissue_z", "last_tissue_z", "z_guard_um", "z_guard_mode")}
+
+    def set_initial_sampling(self, settings):
+        for key in self.initial_sampling():
+            self._defaults["INITIAL_" + key.upper()] = settings[key]
+
     def pending_config(self):
         state = self.project_state
         config = deepcopy(self._defaults)

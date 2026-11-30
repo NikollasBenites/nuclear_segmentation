@@ -233,7 +233,13 @@ class FilteringController(QObject):
     def _measurement_config(self):
         result = self.state.segmentation_result or {}
         executed = result.get("scientific_config")
-        return measurement_config(self.state, executed if executed is not None else self.config_provider())
+        config = measurement_config(self.state, executed if executed is not None else self.config_provider())
+        if executed and self.state.filtering_result is None and not self.state.geometry_pending:
+            pending = self.config_provider()
+            if pending.get("INITIAL_LAST_TISSUE_Z") is not None:
+                for key in ("FIRST_TISSUE_Z", "LAST_TISSUE_Z", "Z_GUARD_MODE", "Z_GUARD_UM"):
+                    config["INITIAL_" + key] = pending["INITIAL_" + key]
+        return config
     @staticmethod
     def _roi_provenance(result):
         provenance = deepcopy(result.get("measurement_provenance", {}))
