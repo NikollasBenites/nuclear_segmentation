@@ -56,7 +56,7 @@ from .segmentation_execution import SegmentationController
 from .filtering_workspace import FilteringController
 from .viewer_toolbar import ViewerToolbar
 from .geometry_panel import GeometryPanel
-from .results_workspace import GraphWindow, ResultsWorkspace
+from .results_workspace import GraphWindow, ResultsPreviewButton, ResultsWorkspace
 from .workflow_progress import statuses
 from .workflow_navigation import WorkflowNavigation
 from .ui_icons import icon
@@ -125,9 +125,10 @@ class DesktopWindow(QMainWindow):
         viewer_layout.addWidget(self.embedding, 1)
         edge = QHBoxLayout()
         self.navigation_edge_button = QToolButton()
-        self.results_collapse_button = QToolButton()
+        self.results_collapse_button = ResultsPreviewButton()
+        self.results_collapse_button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.context_collapse_button = QToolButton()
-        for button, title in ((self.navigation_edge_button, "Tools"), (self.results_collapse_button, "Results"),
+        for button, title in ((self.navigation_edge_button, "Tools"), (self.results_collapse_button, "Results / Preview"),
                               (self.context_collapse_button, "Parameters")):
             button.setProperty("panelEdge", True)
             button.setText(title)
@@ -345,6 +346,7 @@ class DesktopWindow(QMainWindow):
         root_layout.addWidget(self._build_application_header())
         root_layout.addWidget(self.navigation.stage_bar)
         self.results = ResultsWorkspace(self)
+        self.z_correction.preview_ready.connect(self._show_z_results)
         self.vertical_splitter = QSplitter(Qt.Orientation.Vertical)
         self.vertical_splitter.addWidget(self.splitter)
         self.vertical_splitter.addWidget(self.results)
@@ -384,6 +386,11 @@ class DesktopWindow(QMainWindow):
             self.restore_layout()
         if show_welcome and not load_demo:
             self.screens.setCurrentWidget(self.welcome)
+
+    def _show_z_results(self):
+        if self.navigation.current_workflow == "preprocessing" and self.navigation.current_subpage == "z_correction":
+            self.results.setCurrentWidget(self.results.pages["z_correction"])
+            self.toggle_results_action.setChecked(True)
 
     def _show_matching_graphs(self):
         for plot in (self.results.graphs, self.results.comparison_graphs):
@@ -571,7 +578,7 @@ class DesktopWindow(QMainWindow):
         self.toggle_context_action.setShortcut("Ctrl+Shift+R")
         self.toggle_context_action.toggled.connect(self._toggle_context)
 
-        self.toggle_results_action = QAction("Results", self)
+        self.toggle_results_action = QAction("Results / Preview", self)
         self.toggle_results_action.setCheckable(True)
         self.toggle_results_action.setShortcut("Ctrl+Shift+B")
         self.toggle_results_action.toggled.connect(self._toggle_results)
@@ -1689,7 +1696,7 @@ class DesktopWindow(QMainWindow):
             (self.context_collapse_button, self.toggle_context_action.isChecked(),
              "parameters", arrows.RightArrow, arrows.LeftArrow),
             (self.results_collapse_button, self.toggle_results_action.isChecked(),
-             "results", arrows.DownArrow, arrows.UpArrow),
+             "results / preview", arrows.DownArrow, arrows.UpArrow),
         ):
             label = ("Collapse " if visible else "Expand ") + name
             button.setArrowType(hide if visible else show)

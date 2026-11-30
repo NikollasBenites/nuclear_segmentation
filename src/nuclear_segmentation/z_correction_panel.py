@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import QSignalBlocker, Qt, Signal
 from qtpy.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -15,6 +15,7 @@ from qtpy.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -147,21 +148,23 @@ class ZCorrectionPanel(QWidget):
         )
         from matplotlib.figure import Figure
 
-        self.profile_figure = Figure(figsize=(5.0, 7.5))
+        self.profiles = QWidget()
+        plots = QVBoxLayout(self.profiles)
+        plots.setContentsMargins(0, 0, 0, 0)
+        self.profile_figure = Figure(figsize=(8, 4), layout="constrained")
         self.profile_canvas = FigureCanvasQTAgg(self.profile_figure)
-        self.profile_canvas.setMinimumHeight(620)
-        self.profile_toolbar = NavigationToolbar2QT(self.profile_canvas, self.results)
+        self.profile_canvas.setMinimumSize(400, 260)
+        self.profile_canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self.profile_toolbar = NavigationToolbar2QT(self.profile_canvas, self.profiles)
         self.profile_toolbar.setMinimumWidth(0)
         self.profile_note = QLabel(
-            "The horizontal axis uses calibrated Z positions. Artificial "
-            "polygon-crop fill is excluded."
+            "The horizontal axis uses calibrated Z positions. Artificial polygon-crop fill is excluded."
         )
         self.profile_note.setWordWrap(True)
-        self.results.insert_widget(2, self.profile_toolbar)
-        self.results.insert_widget(3, self.profile_canvas)
-        self.results.insert_widget(4, self.profile_note)
+        plots.addWidget(self.profile_toolbar)
+        plots.addWidget(self.profile_canvas, 1)
+        plots.addWidget(self.profile_note)
         self.clear_profiles()
-        outer.addWidget(self.results)
         outer.addStretch(1)
 
         self.select_all_button.clicked.connect(self.channel_list.selectAll)
@@ -341,7 +344,8 @@ class ZCorrectionPanel(QWidget):
     def set_results(self, channel_index: int, text: str) -> None:
         position = self.results_channel_combo.findData(int(channel_index))
         if position >= 0:
-            self.results_channel_combo.setCurrentIndex(position)
+            with QSignalBlocker(self.results_channel_combo):
+                self.results_channel_combo.setCurrentIndex(position)
         self.results.set_results(text)
 
     def set_profiles(self, channel_name: str, report: dict, spacing_z: float) -> None:
@@ -349,7 +353,7 @@ class ZCorrectionPanel(QWidget):
         import numpy as np
 
         self.profile_figure.clear()
-        axes = self.profile_figure.subplots(4, 1, sharex=True)
+        axes = self.profile_figure.subplots(2, 2, sharex=True).ravel()
         z = np.arange(len(report["gain"]), dtype=float) * float(spacing_z)
         profiles = report["intensity_profiles"]
         axes[0].plot(z, profiles["original"]["p99"], label="Original")
@@ -363,24 +367,23 @@ class ZCorrectionPanel(QWidget):
         axes[2].set_ylabel(f"P{report['options']['percentile']:g}")
         axes[3].plot(z, report["gain"], label="Multiplicative gain")
         axes[3].set_ylabel("Gain")
+        axes[2].set_xlabel("Z position (µm)")
         axes[3].set_xlabel("Z position (µm)")
         for axis in axes:
             axis.grid(alpha=0.25)
             axis.legend(fontsize="small")
         self.profile_figure.suptitle(
-            f"{channel_name}\n{report['diagnostic_scope']}; P99 diagnostics "
-            "are distinct from the correction reference percentile",
+            f"{channel_name}\n{report['diagnostic_scope']}\n"
+            "P99 diagnostics are distinct from the correction reference percentile",
             fontsize="medium",
         )
-        self.profile_figure.tight_layout()
-        for widget in (self.profile_toolbar, self.profile_canvas, self.profile_note):
-            widget.show()
+        self.profiles.show()
+        self.profile_toolbar.update()
         self.profile_canvas.draw_idle()
 
     def clear_profiles(self) -> None:
         self.profile_figure.clear()
-        for widget in (self.profile_toolbar, self.profile_canvas, self.profile_note):
-            widget.hide()
+        self.profiles.hide()
 
     def reset_controls(self) -> None:
         self._settings = {

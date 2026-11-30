@@ -139,7 +139,7 @@ def test_scientific_dropdowns_fit_panel_and_long_popup_options(window, tmp_path,
     preparation = export.image_preparation_panel
     groups = (
         ("preprocessing", "crop_roi", (projection.channel_combo, projection.method_combo)),
-        ("preprocessing", "z_correction", (z_panel.inspect_combo, z_panel.results_channel_combo)),
+        ("preprocessing", "z_correction", (z_panel.inspect_combo,)),
         ("preprocessing", "normalization", (projection.normalization_channel_combo, projection.normalization_mode_combo)),
         ("mask_review", "filtering", (review.marker_rows[0].channel,)),
         ("export", "multichannel_images", (preparation.inspect_combo, preparation.scope_combo, export.pixel_type_combo)),
@@ -181,6 +181,18 @@ def test_scientific_dropdowns_fit_panel_and_long_popup_options(window, tmp_path,
         QToolTip.hideText()
         assert combo.currentData() == data
 
+    window.set_workflow("preprocessing")
+    window.toggle_results_action.setChecked(True)
+    window.results.setCurrentWidget(window.results.pages["z_correction"])
+    QTest.qWait(30)
+    combo = z_panel.results_channel_combo
+    option = QStyleOptionComboBox()
+    combo.initStyleOption(option)
+    edit = combo.style().subControlRect(
+        QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, combo,
+    )
+    assert edit.width() >= combo.fontMetrics().horizontalAdvance(combo.currentText())
+
 
 def test_z_correction_sections_collapse_to_headers_and_expand_in_place(window):
     window.set_workflow("preprocessing")
@@ -190,6 +202,9 @@ def test_z_correction_sections_collapse_to_headers_and_expand_in_place(window):
     panel = context.preprocessing_page.z_correction_panel
     correction = panel.layout().itemAt(0).widget()
     results = panel.results
+    window.toggle_results_action.setChecked(True)
+    tab = window.results.pages["z_correction"]
+    window.results.setCurrentWidget(tab)
     QTest.qWait(30)
     for section in (correction, results):
         assert section.height() > section.header.height()
@@ -198,8 +213,8 @@ def test_z_correction_sections_collapse_to_headers_and_expand_in_place(window):
     assert not correction.expanded and not results.expanded
     assert all(section.height() == section.header.height() for section in (correction, results))
     assert correction.y() == 0
-    assert results.y() == correction.height() + panel.layout().spacing()
-    assert results.geometry().bottom() < scroll.viewport().height() - 1
+    assert tab.isAncestorOf(results) and not panel.isAncestorOf(results)
+    assert results.geometry().bottom() < tab.viewport().height()
     assert scroll.verticalScrollBar().maximum() == 0
     results.header.click()
     QTest.qWait(30)

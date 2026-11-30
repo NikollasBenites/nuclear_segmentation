@@ -219,6 +219,9 @@ def test_multichannel_z_ui_apply_routing_profiles_reset_and_close(
     qapp, tmp_path, monkeypatch
 ):
     window, source, original = _open_window(qapp, tmp_path)
+    window.show()
+    window.set_workflow("preprocessing")
+    window.navigation.set_subpage("z_correction", emit=True)
     panel = window.context_panel.preprocessing_page.z_correction_panel
     panel.channel_list.selectAll()
     panel.inspect_combo.setCurrentIndex(panel.inspect_combo.findData(1))
@@ -241,6 +244,10 @@ def test_multichannel_z_ui_apply_routing_profiles_reset_and_close(
         ]
     ) == 3
     assert set(window.z_correction.preview_layers) == {0, 1, 2}
+    tab = window.results.pages["z_correction"]
+    assert window.results.currentWidget() is tab and tab.isVisible()
+    assert tab.isAncestorOf(panel.results_channel_combo) and tab.isAncestorOf(panel.results.copy_button)
+    assert panel.profile_canvas.isVisibleTo(tab) and tab.isAncestorOf(panel.profile_canvas)
     assert "Reference percentile: 98" in panel.results.text.toPlainText()
     import nuclear_segmentation.z_correction_workspace as z_workspace
 
@@ -276,7 +283,17 @@ def test_multichannel_z_ui_apply_routing_profiles_reset_and_close(
     panel.results.set_expanded(False)
     assert not panel.results.expanded
     panel.results.set_expanded(True)
-    assert window.z_correction.show_profiles(1, True)
+    panel.results_channel_combo.setCurrentIndex(panel.results_channel_combo.findData(0))
+    assert "Channel: DAPI" in panel.results.text.toPlainText()
+    window.toggle_results_action.setChecked(False)
+    panel.include_zeros.setChecked(False)
+    panel.profiles_button.click()
+    assert window.results.isHidden()
+    panel.include_zeros.setChecked(True)
+    panel.profiles_button.click()
+    assert window.results.currentWidget() is tab and tab.isVisible()
+    assert panel.results_channel_combo.currentData() == 1
+    assert "Channel: MAP2" in panel.results.text.toPlainText()
     assert len(panel.profile_figure.axes) == 4
     assert not panel.profile_canvas.isHidden()
     qapp.processEvents()
@@ -353,6 +370,7 @@ def test_multichannel_z_ui_apply_routing_profiles_reset_and_close(
     window._display_working_dataset(working)
     window.z_correction.invalidate_all()
     assert not window.project_state.z_correction_reports
+    assert not panel.profile_figure.axes and not panel.profile_canvas.isVisible()
     assert 0 in window.project_state.z_correction_options
     window.z_correction.reset_all()
     assert not window.project_state.z_correction_reports

@@ -91,13 +91,11 @@ Outdated status. Reports include parameters, Z-plane count, observed and
 smoothed reference summaries, actual gain range, duration, diagnostic sampling
 scope, preview/application state, and routing.
 
-The channel selector, report text, and embedded Matplotlib viewer all live
-inside the Z-Correction Results collapsible section. The viewer contains:
-
-- original and corrected P99 versus calibrated Z position;
-- original and corrected mean versus calibrated Z position;
-- observed correction percentile and smoothed reference;
-- multiplicative gain.
+Under Preprocessing, **Calculate and Preview** and **Show Z Profiles** open the
+**Z correction** tab in the lower **Results / Preview** panel. Use the results
+channel selector to view that channel’s report alongside four plots in a two-by-two
+grid. The plots compare original and corrected P99, compare original and corrected
+mean, show the observed and smoothed reference profiles, and show multiplicative gain.
 
 P99 diagnostics are explicitly distinguished from a non-99 correction
 reference. The include-zero option affects only diagnostics. Artificial crop

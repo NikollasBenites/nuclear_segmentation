@@ -138,6 +138,7 @@ class ZCorrectionWorker(QObject):
 class ZCorrectionController(QObject):
     status_changed = Signal(str)
     correction_applied = Signal()
+    preview_ready = Signal()
 
     def __init__(self, viewer, project_state, panel, parent=None):
         super().__init__(parent)
@@ -240,6 +241,7 @@ class ZCorrectionController(QObject):
                     outdated.append(index)
             self.invalidate_channel(index)
         self.show_results(preview_index)
+        self.preview_ready.emit()
         if outdated:
             self._status(
                 "Z-correction calculation finished, but settings changed during "
@@ -386,6 +388,7 @@ class ZCorrectionController(QObject):
             if channel.index in self.project_state.z_correction_options:
                 self.panel.set_channel_state(channel.index, "Outdated after grid change")
         self.panel.results.set_results("Z-correction results are outdated.")
+        self.panel.clear_profiles()
 
     def reset_selected(self, channel_indexes) -> None:
         indexes = [int(index) for index in channel_indexes]
@@ -408,8 +411,8 @@ class ZCorrectionController(QObject):
         index = int(channel_index)
         report = self.project_state.z_correction_reports.get(index)
         if report is None:
-            self.panel.results.set_results(
-                f"{self._channel(index).name}: no current correction report."
+            self.panel.set_results(
+                index, f"{self._channel(index).name}: no current correction report."
             )
             self.panel.clear_profiles()
             return
@@ -484,12 +487,9 @@ class ZCorrectionController(QObject):
                 "The diagnostic zero-pixel option changed. Recalculate before plotting."
             )
             return False
-        self.panel.set_profiles(
-            self._channel(index).name,
-            report,
-            self.project_state.voxel_spacing_zyx_um[0],
-        )
+        self.show_results(index)
         self.panel.results.set_expanded(True)
+        self.preview_ready.emit()
         return True
 
     def remove_preview(self, channel_index: int | None = None) -> None:

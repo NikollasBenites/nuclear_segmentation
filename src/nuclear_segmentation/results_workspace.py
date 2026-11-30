@@ -1,7 +1,8 @@
 """Persistent views of controller-owned results in the horizontal inspection area."""
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, Qt
-from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QListView,
-                            QPlainTextEdit, QScrollArea, QSizePolicy, QTableView, QTabWidget,
+from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLayout, QListView,
+                            QPlainTextEdit, QScrollArea, QSizePolicy, QStyle, QStyleOptionToolButton,
+                            QStylePainter, QTableView, QTabWidget, QToolButton,
                             QVBoxLayout, QWidget)
 
 from .live_plots import ProjectLivePlots
@@ -49,6 +50,26 @@ class MeasurementModel(QAbstractTableModel):
         self.endResetModel()
 
 
+class ResultsPreviewButton(QToolButton):
+    """Keep the panel toggle legible when both sidebars narrow the viewer."""
+
+    def minimumSizeHint(self):
+        size = self.sizeHint()
+        metrics = self.fontMetrics()
+        size.setWidth(size.width() - metrics.horizontalAdvance(self.text()) + metrics.horizontalAdvance("Results"))
+        return size
+
+    def paintEvent(self, event):
+        if self.width() >= self.sizeHint().width():
+            super().paintEvent(event)
+            return
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.text = "Results"
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option)
+
+
 class GraphWindow(QDialog):
     def closeEvent(self, event):
         super().closeEvent(event)
@@ -59,7 +80,7 @@ class GraphWindow(QDialog):
 class ResultsWorkspace(QTabWidget):
     def __init__(self, window):
         super().__init__()
-        self.setAccessibleName("Results and data inspection")
+        self.setAccessibleName("Results / Preview")
         self.setMinimumHeight(80)
         self.window = window
         self.pages = {}
@@ -127,6 +148,18 @@ class ResultsWorkspace(QTabWidget):
             view.setReadOnly(True)
             view.setDocument(editor.document())
             page(key, title, view, stages)
+
+        z_panel = context.preprocessing_page.z_correction_panel
+        z_page = QScrollArea()
+        z_page.setWidgetResizable(True)
+        z_page.setFrameShape(QFrame.Shape.NoFrame)
+        z_content = QWidget()
+        z_columns = QHBoxLayout(z_content)
+        z_panel.results.layout().setSizeConstraint(QLayout.SizeConstraint.SetMinAndMaxSize)
+        z_columns.addWidget(z_panel.results, 1)
+        z_columns.addWidget(z_panel.profiles, 2)
+        z_page.setWidget(z_content)
+        page("z_correction", "Z correction", z_page, "preprocessing")
 
         for table in (matching.table, matching.explorer.objects, matching.explorer.candidates,
                       matching.candidate_explorer.objects, matching.candidate_explorer.candidates):
