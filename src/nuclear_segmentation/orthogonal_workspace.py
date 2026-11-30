@@ -1,15 +1,16 @@
 """Nonmodal, calibrated fluorescence sections of the active working grid."""
-from contextlib import ExitStack
 
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from qtpy.QtCore import Qt, QSignalBlocker, QTimer
-from qtpy.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QMenu, QPushButton,
+from qtpy.QtCore import QSignalBlocker, QTimer
+from qtpy.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QPushButton,
                             QSizePolicy, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from .counting_inspector import SECTIONS, section
 from .geometry_edit import effective_masks
+from .sampling_scene import SamplingScene
+from .sampling_geometry import COLORS, annotate, overview, sampling_preview
 from .ui_layout import fit_combo_text
 
 
@@ -20,12 +21,18 @@ class OrthogonalWorkspace(QWidget):
         self.state = window.project_state
         self.review = window.context_panel.mask_review_page
         self.viewer = window.embedding.viewer
+        self.scene = SamplingScene(window)
         self.grid = None
         self._session = None
         self._positions = {}
         self._syncing = False
         self.views = {}
         self.options = {}
+        self._images = {}
+        self._annotations = {}
+        self._geometry_key = None
+        self._overview = None
+        self._overview_key = None
         self.figure = Figure(layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.canvas.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
@@ -55,6 +62,15 @@ class OrthogonalWorkspace(QWidget):
         self.options_button.setMenu(self.menu)
         bar.addWidget(self.options_button)
         self._option("xy", "Show XY section", False)
+        self._option("3d", "3D sampling overview", False)
+        for key, title in (("tissue", "Tissue boundaries"), ("guard", "Guard regions"),
+                           ("effective", "Effective limits"), ("roi", "Reviewed ROI"),
+                           ("retained", "Retained masks"), ("excluded", "Excluded masks"),
+                           ("crosshair", "Crosshairs")):
+            self._option(key, title)
+        self.menu.addSeparator()
+        self.plane_indicator = self._option("indicator", "Sampling overlay in main viewer", False)
+        self.plane_indicator.toggled.connect(window._update_z_status)
         self.menu.addSeparator()
         for key in ("first", "last"):
             action = self.menu.addAction(f"Set {key} tissue Z from crosshair")
@@ -71,6 +87,9 @@ class OrthogonalWorkspace(QWidget):
         self.source.currentIndexChanged.connect(self.schedule)
         self.canvas.mpl_connect("button_press_event", self.pick)
         self.viewer.dims.events.current_step.connect(self._viewer_moved)
+        self.viewer.dims.events.ndisplay.connect(self._scene_changed)
+        self.viewer.dims.events.order.connect(self._scene_changed)
+        self.viewer.mouse_drag_callbacks.append(self._main_pick)
         for signal in (self.state.active_session_changed, self.state.changed,
                        self.state.channels_changed, self.state.calibration_changed,
                        self.state.z_correction_changed, window.image_preparation.prepared_changed,
@@ -127,6 +146,22 @@ class OrthogonalWorkspace(QWidget):
                 self.source.setCurrentIndex(max(0, self.source.findData(selection)))
         self.schedule()
 
+    def _scene_changed(self, *_):
+        geometry = sampling_preview(self.window)[0] if self.plane_indicator.isChecked() else None
+        self.scene.update(geometry)
+
+    def _main_pick(self, viewer, event):
+        if (not self.isVisible() or self.grid is None or viewer.dims.ndisplay != 2 or
+                event.button != 1 or event.modifiers or
+                getattr(viewer.layers.selection.active, "mode", "pan_zoom") != "pan_zoom"):
+            return
+        yield
+        if event.type == "mouse_release":
+            for field, value, dz in zip(self.fields, event.position[-3:], self.state.voxel_spacing_zyx_um):
+                with QSignalBlocker(field):
+                    field.setValue(round(value / dz))
+            self.schedule()
+
     def _viewer_moved(self, event=None):
         dims = self.viewer.dims
         if self._syncing or self.grid is None or dims.ndim < 3:
@@ -166,6 +201,8 @@ class OrthogonalWorkspace(QWidget):
             self.review.assign_boundary(key, self.fields[0].value())
 
     def schedule(self, *_):
+        if hasattr(self, "plane_indicator"):
+            self._scene_changed()
         if self.isVisible() and hasattr(self, "timer"):
             self.timer.start(0)
 
@@ -194,28 +231,39 @@ class OrthogonalWorkspace(QWidget):
         if np.any(pos < 0) or np.any(pos >= shape):
             return
         names = tuple(SECTIONS) if self.options["xy"].isChecked() else ("XZ", "YZ")
-        if tuple(self.views.values()) != tuple(SECTIONS[n] for n in names):
+        cloud = self.options["3d"].isChecked()
+        if tuple(self.views.values()) != tuple(SECTIONS[n] for n in names) or cloud != bool(self._overview):
             self.figure.clear()
-            self.views = {self.figure.add_subplot(1, len(names), i): SECTIONS[name]
+            self._images.clear()
+            self._annotations.clear()
+            self._geometry_key = self._overview_key = None
+            columns = len(names) + int(cloud)
+            self._overview = self.figure.add_subplot(1, columns, columns, projection="3d") if cloud else None
+            self.views = {self.figure.add_subplot(1, columns, i): SECTIONS[name]
                           for i, name in enumerate(names, 1)}
         for (axis, axes), name in zip(self.views.items(), names):
             v, h = axes
             extent = tuple(value for a in (h, v) for value in
                            ((origin[a] - .5) * spacing[a], (origin[a] + shape[a] - .5) * spacing[a]))
-            pixels = section(volume, axes, pos)
-            if kind == "corrected":
-                gain = np.asarray(state.z_correction_reports[channel]["gain"], dtype=np.float32)
-                pixels = pixels.astype(np.float32) * (gain[:, None] if v == 0 else gain[pos[0]])
-            if not axis.images:
-                axis.imshow(pixels, origin="lower", interpolation="nearest", extent=extent, cmap="gray")
-                axis.axhline(0, color="white", lw=.8, ls=":")
-                axis.axvline(0, color="white", lw=.8, ls=":")
-                axis.set(title=name, xlabel=f"{'ZYX'[h]} (µm)", ylabel=f"{'ZYX'[v]} (µm)")
-            else:
-                image = axis.images[0]
-                image.set_data(pixels)
-                image.set_extent(extent)
-                image.autoscale()
+            fixed = next(a for a in range(3) if a not in axes)
+            source_key = (id(data), choice, pos[fixed], id(state.z_correction_reports.get(channel)),
+                          id(self.window.image_preparation.prepared_channels.get(channel)))
+            if self._images.get(axis) != source_key:
+                pixels = section(volume, axes, pos)
+                if kind == "corrected":
+                    gain = np.asarray(state.z_correction_reports[channel]["gain"], dtype=np.float32)
+                    pixels = pixels.astype(np.float32) * (gain[:, None] if v == 0 else gain[pos[0]])
+                if not axis.images:
+                    axis.imshow(pixels, origin="lower", interpolation="nearest", extent=extent, cmap="gray")
+                    axis.axhline(0, color=COLORS["crosshair"], lw=.8, ls=":", zorder=4)
+                    axis.axvline(0, color=COLORS["crosshair"], lw=.8, ls=":", zorder=4)
+                    axis.set(title=name, xlabel=f"{'ZYX'[h]} (µm)", ylabel=f"{'ZYX'[v]} (µm)")
+                else:
+                    image = axis.images[0]
+                    image.set_data(pixels)
+                    image.set_extent(extent)
+                    image.autoscale()
+                self._images[axis] = source_key
             axis.lines[0].set_ydata([coords[v] * spacing[v]] * 2)
             axis.lines[1].set_xdata([coords[h] * spacing[h]] * 2)
             axis.set_xlim(extent[:2])
@@ -224,9 +272,82 @@ class OrthogonalWorkspace(QWidget):
         self.canvas.draw_idle()
 
     def update_overlays(self, pos, spacing, origin, shape):
+        state = self.state
+        geometry, status = sampling_preview(self.window)
+        visible = {key: action.isChecked() for key, action in self.options.items()}
+        result = state.filtering_result
+        eligible = (result is not None and state.filtering_is_current and state.segmentation_is_current
+                    and self.review.filter_settings() == result["settings"]
+                    and tuple(result["raw_mask_shape"]) == tuple(shape))
+        labels = effective_masks(state.segmentation_result) if eligible else None
+        roi = state.scientific_roi if state.scientific_roi_reviewed and state.active_session.roi_grid_compatible else None
+        if roi is not None and roi.shape != tuple(shape):
+            roi = None
+        geo_key = (None if geometry is None else (geometry.first, geometry.last, geometry.spacing,
+                   geometry.effective.tobytes()), visible["tissue"], visible["guard"], visible["effective"])
+        for axis, axes in self.views.items():
+            for line in axis.lines[:2]:
+                line.set_visible(visible["crosshair"])
+            if axes[0] == 0 and geo_key != self._geometry_key:
+                for artist in self._annotations.get(axis, ()):
+                    artist.remove()
+                self._annotations[axis] = annotate(axis, geometry, horizontal=True, tissue=visible["tissue"],
+                                                   guards=visible["guard"], effective=visible["effective"])
+            fixed = next(a for a in range(3) if a not in axes)
+            overlay_key = (id(result), id(roi), eligible, pos[fixed], visible["roi"], visible["excluded"],
+                           visible["retained"], tuple(origin), tuple(shape))
+            if self._images.get((axis, "overlay")) != overlay_key:
+                size = tuple(shape[list(axes)])
+                rgba = np.zeros((*size, 4), dtype=np.uint8)
+                if roi is not None and visible["roi"]:
+                    rgba[section(roi, axes, pos)] = (129, 143, 209, 65)
+                if eligible and (visible["excluded"] or visible["retained"]):
+                    retained = section(result["filtered_masks"], axes, pos) != 0
+                    if visible["retained"]:
+                        rgba[retained] = (66, 203, 120, 130)
+                    if visible["excluded"]:
+                        excluded = (section(labels, axes, pos) != 0) & ~retained
+                        rgba[excluded] = (225, 107, 153, 125)
+                        rows, cols = np.ogrid[:size[0], :size[1]]
+                        rgba[excluded & ((rows + cols) % 4 == 0), 3] = 40
+                extent = axis.images[0].get_extent()
+                if len(axis.images) == 1:
+                    axis.imshow(rgba, extent=extent, origin="lower", interpolation="nearest", zorder=2)
+                else:
+                    axis.images[1].set_data(rgba)
+                    axis.images[1].set_extent(extent)
+                self._images[axis, "overlay"] = overlay_key
+        self._geometry_key = geo_key
+        overview_key = (geo_key, id(roi), visible["roi"], tuple(origin), tuple(shape), tuple(spacing))
+        if self._overview and self._overview_key != overview_key:
+            self._overview.clear()
+            overview(self._overview, geometry, roi if visible["roi"] else None, shape, origin, spacing,
+                     tissue=visible["tissue"], guards=visible["guard"], effective=visible["effective"])
+            self._overview_key = overview_key
         physical = (pos + origin) * spacing
-        self.status.setText("Z / Y / X (µm)   " + " / ".join(f"{x:g}" for x in physical))
+        details = [status, "Z/Y/X (µm) " + " / ".join(f"{x:g}" for x in physical)]
+        if geometry:
+            details.append(geometry.plane_description(pos[0]))
+            if not geometry.effective.any():
+                details.append("Empty effective volume")
+        if eligible:
+            label = int(labels[tuple(pos)])
+            if label:
+                classification = "retained" if result["filtered_masks"][tuple(pos)] else "excluded"
+                details.append(f"ID {label} · {classification}")
+            q = state.quantification_result
+            if state.quantification_is_current and q and q["density_status"] == "valid":
+                details.append(f"{q['retained_nuclei_per_mm3']:g} nuclei/mm³")
+        elif self.window.filtering.busy:
+            details.append("Calculating measurements…")
+        elif result is None:
+            details.append("Measurements unavailable")
+        self.status.setText("   |   ".join(details))
 
     def dispose(self):
         self.timer.stop()
+        self.scene.close()
+        self.viewer.mouse_drag_callbacks.remove(self._main_pick)
+        self.viewer.dims.events.ndisplay.disconnect(self._scene_changed)
+        self.viewer.dims.events.order.disconnect(self._scene_changed)
         self.viewer.dims.events.current_step.disconnect(self._viewer_moved)

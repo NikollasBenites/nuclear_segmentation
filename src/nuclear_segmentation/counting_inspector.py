@@ -6,6 +6,7 @@ from qtpy.QtCore import QSignalBlocker
 from qtpy.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QSpinBox, QVBoxLayout
 
 from .geometry_edit import effective_masks
+from .sampling_geometry import SamplingGeometry, annotate, overview
 
 # Vertical and horizontal array dimensions for each displayed section.
 SECTIONS = {"XY": (1, 2), "XZ": (0, 2), "YZ": (0, 1)}
@@ -39,6 +40,7 @@ class CountingInspector(QDialog):
         self.image = state.working_dataset.data_czyx[channel]
         self.spacing = np.asarray(q["voxel_spacing_zyx_um"])
         self.offset = np.array((0, *state.working_offset_yx))
+        self.geometry = SamplingGeometry.from_settings(q, self.roi.shape[0], self.spacing[0])
         self.planes = np.asarray(q["effective_sampling_planes"], dtype=bool)
         root = QVBoxLayout(self)
         tools = QHBoxLayout()
@@ -109,24 +111,13 @@ class CountingInspector(QDialog):
             overlay[keep] = (65, 235, 95, 180)
             axis.imshow(overlay, **options)
             if v == 0:
-                for z in (self.q["first_tissue_z"] - .5, self.q["last_tissue_z"] + .5):
-                    axis.axhline(z * self.spacing[0], color="orange", lw=1)
+                annotate(axis, self.geometry, horizontal=True)
             axis.axhline(physical[v], color="white", lw=.7)
             axis.axvline(physical[h], color="white", lw=.7)
             axis.set(title=name, xlabel=f"{'ZYX'[h]} (µm)", ylabel=f"{'ZYX'[v]} (µm)")
         if self.cloud.isChecked():
             ax = self.figure.add_subplot(224, projection="3d")
-            steps = np.maximum(1, np.ceil(np.array(self.roi.shape) / 36).astype(int))
-            sampled = self.roi[tuple(slice(None, None, step) for step in steps)]
-            coords = np.transpose(np.nonzero(sampled & self.planes[::steps[0], None, None]))
-            xyz = ((coords * steps + self.offset) * self.spacing).T[::-1]
-            ax.scatter(*xyz, s=2, alpha=.25)
-            lengths = np.array(self.roi.shape) * self.spacing
-            starts = (self.offset - .5) * self.spacing
-            for setter, a in zip((ax.set_xlim, ax.set_ylim, ax.set_zlim), (2, 1, 0)):
-                setter(starts[a], starts[a] + lengths[a])
-            ax.set_box_aspect(lengths[::-1])
-            ax.set(title="Sampled ROI overview", xlabel="X (µm)", ylabel="Y (µm)", zlabel="Z (µm)")
+            overview(ax, self.geometry, self.roi, self.roi.shape, self.offset, self.spacing)
         obj = int(self.labels[pos])
         detail = "Background"
         if obj:

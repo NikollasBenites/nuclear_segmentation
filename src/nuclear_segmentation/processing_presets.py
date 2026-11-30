@@ -116,6 +116,7 @@ def apply(window, data):
     state, ctx = window.project_state, window.context_panel
     seg, prep = ctx.segmentation_page, ctx.preprocessing_page
     seg.restore_settings(seg.pending_config() | data["segmentation"] | data["next_analysis"])
+    window._load_initial_sampling()
     if previous["normalization"] != data["normalization"]:
         prep.restore_normalization_settings(data["normalization"])
         prep.normalization_settings_changed.emit()

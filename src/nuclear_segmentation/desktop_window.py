@@ -1434,6 +1434,9 @@ class DesktopWindow(QMainWindow):
         viewer.layers.selection.active = added[0] if added else None
         viewer.canvas.overlays.scale_bar.visible = True
         self.project_directory = self._project_revision = self._project_version = None
+        seg = self.context_panel.segmentation_page
+        seg.set_initial_sampling({k: self._default_session_settings["INITIAL_" + k.upper()]
+                                  for k in seg.initial_sampling()})
         self.project_state.set_dataset(dataset)
         self._connect_channel_layers(added)
         self._pending_import_path = None
@@ -1599,9 +1602,12 @@ class DesktopWindow(QMainWindow):
         state = self.project_state
         if not state.dataset_ready or state.active_session.scientific_role != "nuclear":
             return
+        if state.filtering_result is not None:
+            self.context_panel.quantification_page._clear("Sampling settings changed · awaiting filtering.")
         if state.filtering_result is None:
             self.context_panel.segmentation_page.set_initial_sampling(self.context_panel.mask_review_page.filter_settings())
             self._mark_project_dirty()
+        self._update_z_status()
 
     def _assign_viewer_plane(self, boundary):
         state = self.project_state
@@ -1618,7 +1624,16 @@ class DesktopWindow(QMainWindow):
 
     def _update_z_status(self, event=None) -> None:
         steps = self.embedding.viewer.dims.current_step
-        self.z_status.setText(f"Z: {steps[0]}" if steps else "Z: —")
+        text = f"Z: {steps[0]}" if steps else "Z: —"
+        results = getattr(self, "results", None)
+        if results and results.orthogonal.plane_indicator.isChecked():
+            from .sampling_geometry import sampling_preview
+            geometry, _ = sampling_preview(self)
+            if geometry and len(steps) >= 3:
+                z = round(self.embedding.viewer.dims.point[-3] / geometry.spacing)
+                if 0 <= z < len(geometry.tissue):
+                    text = f"Z {z} · {geometry.plane_description(z)}"
+        self.z_status.setText(text)
 
     def _mask_selection_changed(self, layer, mask_id) -> None:
         self.selected_mask_panel.set_selection(layer, mask_id)
