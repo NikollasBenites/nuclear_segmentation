@@ -22,6 +22,16 @@ Use these specific observations when recording each platform's results.
 | J. Exchange and NGFF | Open working and prepared NGFF 0.4 stores in an independent reader. Compare CZYX/ZYX axes, channel order, crop translation, scaling, odd-sized levels and exact level-zero high IDs. For syGlass, use a supported installed release, load the paired fluorescence and mask, confirm orientation/landmarks, save an unchanged TIFF and then one known one-voxel edit. Compare both with the manifest. Try a high-ID TIFF exchange and check its range diagnostic. Record external software/version and any unavailable steps. |
 | K. Responsiveness and closing | Record elapsed time, peak RSS and peak disk use for a representative large stack during open, inspection, export and packaging. Check repaint, keyboard access, unsaved prompts, stale jobs and clean shutdown. Reopen the last complete project and compare its scientific records. |
 
+### L. Interactive sampling and typography
+
+1. Open a calibrated anisotropic stack before segmentation. In Preprocessing open Orthogonal Views. Pick XZ and YZ, show XY, and type acquisition coordinates after an offset crop. Check the physical position and mouse/keyboard navigation in the embedded viewer. Change fluorescence source and compare the selected analysis and measurement channels.
+2. Open Mask Review → ROI & Counting at 1024 × 680 and at the usual working size. Move each slider, use arrow keys, type an exact plane, set each boundary from the viewer and try crossing the other boundary. Toggle Follow boundary position. Verify Z, zoom, XY and orientation in 2D and rotated 3D. Compare body text, headings, tick labels and legends in Light and Dark, Basic and Advanced.
+3. Drag the guard-depth slider and enter an exact fractional µm value. Exercise none, first, last and both, including zero depth and a depth just below and at one plane spacing. Compare the orange/violet centres, amber excluded voxels and teal edges with the reference effective-plane vector. With an empty effective volume verify the density status.
+4. Set pending boundaries, save, quit, reopen and switch between two sessions. Run segmentation and measurements, accept an irregular ROI, then compare the density, guard exclusion and retained IDs with the reference. During a drag verify previous density and eligibility are withdrawn. After release verify the calculated result. Check included and excluded objects, their IDs, striped fills and independent visibility controls.
+5. Toggle main-viewer sampling in 2D and 3D. Rotate, pick masks and exercise protected brush editing with the overlay visible. Check the three-section view, sampled ROI overview, channels, crop translation and boundary positions. Collapse Tools and Results, expand results, detach, redock, enter and leave Focus Mode and restore the previous dimensions and crosshair.
+6. On a stack with a correction, inspect all four diagnostics before and after changing the boundaries. Check the selected channel, zoom, pending labels, calibrated Z axes and guard visibility. Inspect the QC Z profile in the lower panel and detached window. Compare original and corrected intensity curves and gain with the reference.
+7. Record first-draw and interaction timings on a representative local stack. Measure a crosshair move, channel switch, mask visibility change, continuous boundary drag, filter completion, expansion and detachment. Record the stack size, voxel spacing, memory high-water mark, GPU, monitor scale, screenshots and the tested revision.
+
 ## Native macOS checklist
 
 | Session item | Result / evidence |
@@ -31,6 +41,7 @@ Use these specific observations when recording each platform's results.
 | F–G. 2D/3D picks, decisions, protected editing and saved Undo | Pending |
 | H–I. Presets, export, legacy/native checkpoints, relink and portable move | Pending |
 | J–K. NGFF, installed syGlass exchange where available, resource measurements and shutdown | Pending |
+| L1–L7. Complete the sampling workflow on Retina and an external monitor. Move the window between displays and compare control dimensions, font readability, picking, saved settings and native performance. | Pending |
 | Use VoiceOver to identify and operate the collapsed arrows, coordinate controls and modal dialogs. Check ⌘ shortcuts and system menu while the graph window owns focus. | Pending |
 | Move the application between Retina and an external display, change scale, disconnect the display and restart. Check pane dimensions, visible focus and mouse picking. Record Intel/Apple Silicon and CPU/MPS result. | Pending |
 | Open a portable project produced on Windows. Compare acquisition digest, geometry, physical units, IDs and reviewed outcomes with the sender's record. | Pending |
@@ -60,6 +71,7 @@ Tester, tested revision, build/environment, evidence paths, issue references and
 | F–G. 2D/3D picks, decisions, protected editing and saved Undo | Pending |
 | H–I. Presets, export, legacy/native checkpoints, relink and portable move | Pending |
 | J–K. NGFF, installed syGlass exchange where available, resource measurements and shutdown | Pending |
+| L1–L7. Complete the sampling workflow at 100% and 150% scaling, including a change of monitor, native OpenGL, keyboard operation and native project reopen. | Pending |
 | Use Narrator, Tab/Space and Ctrl shortcuts in the main, graph and modal windows. Repeat mouse picks, panel restoration and focus at 100% and 150%, across mixed-DPI displays and after monitor removal. | Pending |
 | Test Unicode and long paths, cross-drive external sources, file dialogs, concurrent locks, atomic replacement and permissions errors. Record GPU driver, OpenGL renderer, CPU/CUDA result and installed syGlass file association. | Pending |
 | Open a portable project produced on macOS. Compare acquisition digest, geometry, physical units, IDs and reviewed outcomes with the sender's record. | Pending |

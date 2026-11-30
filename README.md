@@ -4,6 +4,8 @@ Run `nucytoseg` to open the PyQt6 workspace. Choose **New Project** to open the 
 
 ### Integrated Phase 3 workflow
 
+- Open **Mask Review → ROI & Counting** on a calibrated stack. In **Orthogonal Views**, click XZ or YZ to position the crosshair. Assign the first and last tissue planes, or edit their integer sliders in Counting Settings. Set the guard side and depth to see the effective voxel edges. The same tab is available in Preprocessing before segmentation. After measurement and ROI review, the workspace displays current mask classifications and nuclear density. [Interactive sampling guide and screenshots](PHASE_3D_INTERACTIVE_SAMPLING.md)
+
 - Restore the tools, results or context panel with its arrow below the viewer. Each panel has one on-screen arrow. The View menu and keyboard shortcuts operate the same controls. Collapsing the Layers section keeps its header aligned with the other viewer tools and preserves each layer’s visibility. Focus Mode restores the preceding workspace. [Compact sidebar and project controls](docs/phase-3/compact-viewer-tools.png)
 - In **Quantification**, accept the nuclear counting ROI in **Mask Review → ROI & Counting**, then open **Inspect counting volume**. Navigate three calibrated sections or enable the 3D overview. Inspect compartment measurements for retained nuclear marker intensities and, after selecting a compatible measured pair, cytoplasmic volume fraction.
 - Under **Tools**, save a processing preset or export profile as JSON. Preview the changes before applying them. The processing preset supplies pending controls for an explicitly executed analysis.

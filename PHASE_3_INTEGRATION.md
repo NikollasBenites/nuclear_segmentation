@@ -1,5 +1,10 @@
 # NuCytoSeg Phase 3 completion report
 
+## Interactive sampling
+
+Phase 3D adds live orthogonal fluorescence inspection to Preprocessing and ROI & Counting. The working grid, filtering controller, ROI review and density functions supply the scientific state. The native Qt type scale is shared by the shell and the compact parameter panel. The implementation report records the regression gate, scientific comparisons and rendered Linux evidence. [Phase 3D handoff](PHASE_3D_INTERACTIVE_SAMPLING.md)
+
+
 The supported Phase 3 work is ready for consolidated native validation. The local panel controls, orthogonal counting workspace, two descriptive measurements, processing presets, portable checkpoints, export profiles and NGFF pyramids are implemented. The two scientific definitions awaiting approval, coarse-resolution brush geometry and native syGlass binding are listed with their evidence below. [Native macOS and Windows checklists](PHASE_3_NATIVE_VALIDATION.md)
 
 ## Revisions and implementation record
