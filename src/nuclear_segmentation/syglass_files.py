@@ -1,0 +1,80 @@
+"""File exchange with an external syGlass installation."""
+import json
+from pathlib import Path
+
+import numpy as np
+import tifffile
+from qtpy.QtCore import QUrl
+from qtpy.QtGui import QDesktopServices
+from qtpy.QtWidgets import QFileDialog, QMessageBox
+
+from .core import calibrated_label_tiff, file_sha256
+from .image_export import export_images
+
+MASK = "syglass_reference_mask.tif"
+MANIFEST = "syglass_exchange.json"
+
+
+def write_exchange(folder, original, labels, grid):
+    if labels.dtype.kind not in "ui" or int(labels.min()) < 0 or int(labels.max()) > 65535:
+        raise ValueError("The syGlass TIFF route requires IDs in 0…65535. Use exact-ID export for this mask.")
+    spacing = grid["spacing_zyx_um"]
+    calibrated_label_tiff(folder / MASK, labels, spacing, require_uint16=True)
+    export_images(folder / "syglass_fluorescence", original, grid["channels"], spacing,
+                  pixel_type="uint16", file_format="ome")
+    record = dict(format="NuCytoSeg syGlass TIFF exchange", version=1, grid=grid, shape_zyx=list(labels.shape),
+                  mask=MASK, mask_sha256=file_sha256(folder / MASK),
+                  fluorescence="syglass_fluorescence.ome.tif",
+                  instructions="Import fluorescence and reference mask on the same XYZ grid. Preserve integer IDs "
+                               "and export a full-resolution grayscale ZYX mask. Keep the originals for comparison.")
+    with (folder / MANIFEST).open("x", encoding="utf-8") as stream:
+        json.dump(record, stream, indent=2, allow_nan=False)
+
+
+def compare(manifest, returned):
+    manifest = Path(manifest)
+    record = json.loads(manifest.read_text(encoding="utf-8"))
+    if (record.get("format") != "NuCytoSeg syGlass TIFF exchange" or record.get("version") != 1
+            or record.get("mask") != MASK):
+        raise ValueError("Select the syGlass exchange manifest from the original export.")
+    reference = manifest.parent / MASK
+    if file_sha256(reference) != record["mask_sha256"]:
+        raise ValueError("The reference TIFF differs from the exported mask.")
+    shape = tuple(record["shape_zyx"])
+    original_ids, returned_ids = set(), set()
+    changed = 0
+    with tifffile.TiffFile(reference) as first, tifffile.TiffFile(returned) as second:
+        for image in (first, second):
+            series = image.series[0]
+            if (len(image.series) != 1 or series.dtype.kind not in "ui"
+                    or series.shape not in (shape, shape[1:] if shape[0] == 1 else shape)
+                    or series.axes not in ("ZYX", "QYX", "IYX", "YX")
+                    or len(series.pages) != shape[0]):
+                raise ValueError("Expected one integer full-resolution grayscale stack on the reference ZYX grid.")
+        for a, b in zip(first.series[0].pages, second.series[0].pages, strict=True):
+            before, after = a.asarray(), b.asarray()
+            if int(after.min()) < 0:
+                raise ValueError("Returned labels must be nonnegative integers.")
+            changed += int(np.count_nonzero(before != after))
+            original_ids.update(map(int, np.unique(before)))
+            returned_ids.update(map(int, np.unique(after)))
+    return dict(changed_voxels=changed, added_ids=sorted(returned_ids - original_ids - {0}),
+                removed_ids=sorted(original_ids - returned_ids - {0}))
+
+
+def choose_comparison(window):
+    from functools import partial
+    if not window._project_idle():
+        return
+    manifest, _ = QFileDialog.getOpenFileName(window, "Select original exchange manifest", "", "JSON (*.json)")
+    if not manifest:
+        return
+    returned, _ = QFileDialog.getOpenFileName(window, "Select returned full-resolution mask", "", "TIFF (*.tif *.tiff)")
+    if returned:
+        window._start_project_job("compare", Path(manifest).parent, partial(compare, manifest, returned))
+
+
+def launch(window):
+    path, _ = QFileDialog.getOpenFileName(window, "Open an existing syGlass project externally", "", "syGlass (*.syg)")
+    if path and not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
+        QMessageBox.warning(window, "syGlass", "The OS could not open this project. Check the installed file association.")

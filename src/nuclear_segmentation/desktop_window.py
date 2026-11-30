@@ -598,7 +598,9 @@ class DesktopWindow(QMainWindow):
         self.workspace_menu.addAction(self.reset_layout_action)
         tools_menu = self.menuBar().addMenu("Tools")
         tools_menu.addAction("Preferences…", self.interface.preferences)
-        from . import processing_presets, export_profiles
+        from . import processing_presets, export_profiles, syglass_files
+        tools_menu.addAction("Compare Returned syGlass Mask…", partial(syglass_files.choose_comparison, self))
+        tools_menu.addAction("Open External syGlass Project…", partial(syglass_files.launch, self))
         tools_menu.addAction("Save Scientific Export Profile…", partial(export_profiles.dialog, self, True))
         tools_menu.addAction("Preview Scientific Export Profile…", partial(export_profiles.dialog, self, False))
         tools_menu.addAction("Save Scientific Processing Preset…", partial(processing_presets.dialog, self, True))
@@ -867,7 +869,7 @@ class DesktopWindow(QMainWindow):
         worker.failed.connect(self._project_io_failed)
         worker.missing_source.connect(self._project_source_missing)
         progress = QProgressDialog({
-            "package": "Copying acquisition and checkpoint…", "save": "Saving project…", "open": "Opening project…", "legacy": "Verifying legacy analysis…",
+            "compare": "Comparing label planes…", "package": "Copying acquisition and checkpoint…", "save": "Saving project…", "open": "Opening project…", "legacy": "Verifying legacy analysis…",
         }[kind], "", 0, 0, self)
         progress.setCancelButton(None)
         progress.setWindowTitle("NuCytoSeg Project")
@@ -907,6 +909,14 @@ class DesktopWindow(QMainWindow):
             return
         result = job.get("result")
         if result is None:
+            return
+        if job["kind"] == "compare":
+            notice = QMessageBox(self)
+            notice.setWindowTitle("Returned mask comparison")
+            notice.setText(f"{result['changed_voxels']:,} changed voxels · {len(result['added_ids'])} added IDs · "
+                           f"{len(result['removed_ids'])} removed IDs. Confirm orientation and calibration in syGlass.")
+            notice.setDetailedText(f"Added IDs: {result['added_ids']}\nRemoved IDs: {result['removed_ids']}")
+            notice.exec()
             return
         if job["kind"] == "package":
             self.statusBar().showMessage(f"Portable project saved · {folder}", 6000)

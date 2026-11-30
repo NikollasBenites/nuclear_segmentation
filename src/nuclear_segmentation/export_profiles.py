@@ -8,7 +8,7 @@ import tifffile
 from .image_export import export_images
 from .settings_documents import transfer
 
-ASSETS = {"ngff": "OME-Zarr image and label pyramids", "original": "Original working fluorescence", "prepared": "Prepared fluorescence",
+ASSETS = {"syglass": "syGlass TIFF exchange", "ngff": "OME-Zarr image and label pyramids", "original": "Original working fluorescence", "prepared": "Prepared fluorescence",
           "nuclear_labels": "Exact-ID retained nuclear mask", "cytoplasmic_labels": "Exact-ID retained cytoplasmic mask"}
 
 
@@ -75,7 +75,7 @@ def assets(controller, selected):
                   source=str(state.original_dataset.source_path), series=grid.series_index, time=grid.time_index,
                   channels=[c.name for c in state.channels])
     masks = {}
-    if "nuclear_labels" in selected or "ngff" in selected:
+    if {"nuclear_labels", "ngff", "syglass"}.intersection(selected):
         masks["nuclear"] = state.filtering_result["filtered_masks"]
     if "cytoplasmic_labels" in selected:
         pair = state.matching_pair.capture()
@@ -98,7 +98,7 @@ def assets(controller, selected):
         prepared = ([prep.prepared_channels[i] for i in order], [names[i] for i in order],
                     [deepcopy(prep.provenance[i]) for i in order], panel.format_combo.currentData(),
                     panel.pixel_type_combo.currentData())
-    original = state.working_dataset.data_czyx if "original" in selected or "ngff" in selected else None
+    original = state.working_dataset.data_czyx if {"original", "ngff", "syglass"}.intersection(selected) else None
     return record, original, masks, prepared, selected
 
 
@@ -109,6 +109,9 @@ def write_assets(destination, snapshot):
         tifffile.imwrite(destination / name, pixels, photometric="minisblack", metadata={"axes": axes},
                          resolution=(1 / spacing[2], 1 / spacing[1]), resolutionunit="MICROMETER")
         return dict(file=name, axes=axes, shape=list(pixels.shape), dtype=str(pixels.dtype))
+    if "syglass" in selected:
+        from .syglass_files import write_exchange
+        write_exchange(destination, original, masks["nuclear"], record)
     if "ngff" in selected:
         from .ngff_export import write_store
         offset = record["translation_zyx_um"]
