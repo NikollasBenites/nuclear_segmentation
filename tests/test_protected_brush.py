@@ -235,3 +235,19 @@ def test_rendered_canvas_clips_before_history_and_texture(qapp, tmp_path):
             panel.discard()
         window.close()
         qapp.processEvents()
+
+
+def test_pyramid_reference_cannot_receive_transaction_strokes(review_window):
+    from nuclear_segmentation.preview_history import PreviewStrokes
+    window, masks = review_window
+    panel = window.geometry_panel
+    reference = window.embedding.viewer.add_labels([masks, masks[:, ::2, ::2]], multiscale=True)
+    reference.editable = False
+    panel.start()
+    before = panel.edit.preview.copy()
+    with pytest.raises(ValueError, match="full-resolution"):
+        PreviewStrokes(reference, panel.edit, lambda: True, lambda *_: None)
+    np.testing.assert_array_equal(panel.edit.preview, before)
+    assert panel.layer.data is panel.edit.preview and not panel.layer.multiscale
+    assert not reference.editable and not panel.edit.steps
+    panel.discard()

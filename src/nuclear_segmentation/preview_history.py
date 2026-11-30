@@ -22,6 +22,8 @@ class PreviewStrokes:
     grouped stroke atoms and the read-only reset are internal to napari 0.10.
     """
     def __init__(self, layer, edit, owns_preview, notify):
+        if layer.multiscale or layer.data is not edit.preview:
+            raise ValueError("Brush editing requires the transaction's full-resolution preview.")
         self.layer = layer
         self.edit = edit
         self.changed_voxels = 0
