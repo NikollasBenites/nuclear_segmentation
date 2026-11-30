@@ -161,16 +161,11 @@ class ImagePreparationPanel(QWidget):
         self.route_combo.clear()
         if index is not None:
             index = int(index)
-            available = ["original", "normalized"]
-            if index in self.project_state.z_correction_reports:
-                available[1:1] = ["z_corrected"]
-                available.append("z_corrected_normalized")
             current = self._routes.get(index, "original")
-            if current not in available:
-                current = "original"
-                self._routes[index] = current
-            for route in available:
-                self.route_combo.addItem(ROUTE_LABELS[route], route)
+            for route, label in ROUTE_LABELS.items():
+                if route.startswith("z_corrected") and index not in self.project_state.z_correction_reports:
+                    label += " (requires calculated correction)"
+                self.route_combo.addItem(label, route)
             position = self.route_combo.findData(current)
             if position >= 0:
                 self.route_combo.setCurrentIndex(position)

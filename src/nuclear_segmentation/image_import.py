@@ -9,7 +9,7 @@ import numpy as np
 import tifffile
 from qtpy.QtCore import QObject, Signal, Slot
 
-from .core import file_sha256, load_tiff_czyx, read_voxel_spacing_um
+from .core import exact_tiff_metadata, file_sha256, load_tiff_czyx, read_voxel_spacing_um
 from .project_state import ChannelDescriptor, ImportedDataset
 
 
@@ -87,7 +87,8 @@ def inspect_tiff(path) -> TiffInspection:
             raise ValueError("The TIFF contains no readable image series.")
         series = tif.series[0]
         ome_xml = tif.ome_metadata
-        names = _ome_channel_names(ome_xml)
+        exact = exact_tiff_metadata(tif)
+        names = tuple(exact["channels"]) if exact else _ome_channel_names(ome_xml)
         source_format = "OME-TIFF" if ome_xml else "TIFF"
         reported_axes = str(series.axes)
         reported_shape = tuple(int(value) for value in series.shape)

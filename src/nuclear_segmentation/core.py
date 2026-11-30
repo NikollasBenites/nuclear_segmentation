@@ -157,6 +157,33 @@ def imagej_voxel_spacing_um(tif):
     return z_um, y_um, x_um
 
 
+EXACT_TIFF_FORMAT = "NuCytoSeg exact TIFF v1"
+
+
+def exact_tiff_metadata(tif):
+    """Read the versioned tifffile-shaped description for non-OME pixel types."""
+    if not tif.shaped_metadata:
+        return None
+    description = tif.shaped_metadata[0] or {}
+    record = description.get("nucytoseg")
+    if not isinstance(record, dict) or record.get("format") != EXACT_TIFF_FORMAT:
+        return None
+    series = tif.series[0]
+    if series.axes not in ("CZYX", "ZYX"):
+        raise ValueError("Invalid exact TIFF axes.")
+    channels = record.get("channels")
+    count = series.shape[0] if series.axes == "CZYX" else 1
+    if not isinstance(channels, list) or len(channels) != count or not all(isinstance(n, str) for n in channels):
+        raise ValueError("Invalid exact TIFF channels.")
+    for key in ("spacing_zyx_um", "translation_zyx_um"):
+        values = record.get(key)
+        if (not isinstance(values, list) or len(values) != 3
+                or not all(type(v) in (int, float) and np.isfinite(v) for v in values)
+                or (key == "spacing_zyx_um" and min(values) <= 0)):
+            raise ValueError(f"Invalid exact TIFF {key}.")
+    return record
+
+
 def read_voxel_spacing_um(path, manual_override=None):
     with tifffile.TiffFile(path) as tif:
         spacing = ome_voxel_spacing_um(tif.ome_metadata)
@@ -164,6 +191,10 @@ def read_voxel_spacing_um(path, manual_override=None):
         if spacing is None:
             spacing = imagej_voxel_spacing_um(tif)
             source = "ImageJ/Fiji TIFF metadata"
+        if spacing is None:
+            record = exact_tiff_metadata(tif)
+            if record:
+                spacing, source = record["spacing_zyx_um"], EXACT_TIFF_FORMAT
 
     if spacing is None:
         if manual_override is None:

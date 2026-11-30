@@ -5,6 +5,22 @@ import numpy as np
 import tifffile
 
 
+def validate_tiff_layout(arrays, names, file_format, pixel_type):
+    if not len(arrays) or len(arrays) != len(names) or len(set(names)) != len(names):
+        raise ValueError('Select image channels with unique names.')
+    shape = arrays[0].shape
+    if len(shape) != 3 or any(n == 0 for n in shape) or any(a.shape != shape for a in arrays):
+        raise ValueError('All selected images must have the same ZYX shape.')
+    large = len(arrays) * int(np.prod(shape)) * np.dtype(pixel_type).itemsize > 2**32 - 2**25
+    if file_format == 'imagej' and large:
+        raise ValueError('ImageJ TIFF export is limited to approximately 4 GB. '
+                         'Select OME-TIFF (BigTIFF) or export fewer channels.')
+    if pixel_type == "uint16" and any(a.dtype.kind in "if" and a.min() < 0 for a in arrays):
+        raise ValueError("Rescaled uint16 export requires nonnegative intensities. "
+                         "Use float32 for images with negative values.")
+    return large
+
+
 def export_images(path, arrays, names, spacing, provenance=None, protected_paths=(),
                   *, file_format='ome', pixel_type='float32'):
     if file_format not in ('ome', 'imagej'):
@@ -33,11 +49,8 @@ def export_images(path, arrays, names, spacing, provenance=None, protected_paths
     if path.exists() or sidecar.exists():
         raise ValueError('Choose a new filename; an export or its JSON already exists.')
     arrays = [np.asarray(a) for a in arrays]
-    if not arrays or len(arrays) != len(names) or len(set(names)) != len(names):
-        raise ValueError('Select image channels with unique names.')
+    large = validate_tiff_layout(arrays, names, file_format, pixel_type)
     shape = arrays[0].shape
-    if len(shape) != 3 or any(n == 0 for n in shape) or any(a.shape != shape for a in arrays):
-        raise ValueError('All selected images must have the same ZYX shape.')
     spacing = np.asarray(spacing, dtype=float)
     if spacing.shape != (3,) or not np.isfinite(spacing).all() or np.any(spacing <= 0):
         raise ValueError('Expected positive Z, Y, X calibration in micrometers.')
@@ -47,10 +60,6 @@ def export_images(path, arrays, names, spacing, provenance=None, protected_paths
     maxima = []
     if pixel_type == 'uint16':
         # One zero-anchored scale per channel across the entire Z volume.
-        # Negative inputs are rejected instead of silently clipping them.
-        if any(np.min(a) < 0 for a in arrays):
-            raise ValueError('Rescaled uint16 export requires nonnegative intensities. '
-                             'Use float32 for images with negative values.')
         maxima = [float(np.max(a)) for a in arrays]
         conversion = dict(
             method='per_channel_zero_to_volume_max',
@@ -66,10 +75,6 @@ def export_images(path, arrays, names, spacing, provenance=None, protected_paths
                 PhysicalSizeZ=float(spacing[0]), PhysicalSizeY=float(spacing[1]),
                 PhysicalSizeX=float(spacing[2]), PhysicalSizeZUnit='µm',
                 PhysicalSizeYUnit='µm', PhysicalSizeXUnit='µm')
-    large = len(arrays) * int(np.prod(shape)) * dtype.itemsize > 2**32 - 2**25
-    if file_format == 'imagej' and large:
-        raise ValueError('ImageJ TIFF export is limited to approximately 4 GB. '
-                         'Select OME-TIFF (BigTIFF) or export fewer channels.')
     output_shape = (len(arrays), *shape)
     options = dict(ome=True, bigtiff=large)
     axes = 'CZYX'

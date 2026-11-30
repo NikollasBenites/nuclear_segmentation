@@ -727,3 +727,71 @@ def test_proofreading_page_and_old_layout_migration(window):
     assert window.geometry_panel.merge_section.expanded
     window.set_workflow("mask_review")
     assert navigation.current_subpage == "filtering"
+
+
+def test_resized_panels_survive_collapse_focus_and_restart(window, qapp, settings):
+    window.resize(1440, 900)
+    window.toggle_results_action.setChecked(True)
+    qapp.processEvents()
+    window.splitter.setSizes([334, 693, 405])
+    window.vertical_splitter.setSizes([555, 239])
+    qapp.processEvents()
+    sides = window.splitter.sizes()
+    bottom = window.vertical_splitter.sizes()
+    for _ in range(2):
+        for button in (window.navigation_edge_button, window.context_collapse_button,
+                       window.results_collapse_button):
+            button.click()
+            qapp.processEvents()
+            button.click()
+            qapp.processEvents()
+            assert window.splitter.sizes() == sides
+            assert window.vertical_splitter.sizes() == bottom
+    window.navigation_edge_button.click()
+    qapp.processEvents()
+    mixed = window.splitter.sizes()
+    window.focus_action.setChecked(True)
+    window.focus_action.setChecked(False)
+    qapp.processEvents()
+    assert window.splitter.sizes() == mixed and window.vertical_splitter.sizes() == bottom
+    window.context_collapse_button.click()
+    window.results_collapse_button.click()
+    window.close()
+    reopened = DesktopWindow(load_demo=True, qt_viewer_factory=FakeQtViewer, settings=settings)
+    try:
+        reopened.show()
+        qapp.processEvents()
+        for button in (reopened.navigation_edge_button, reopened.context_collapse_button,
+                       reopened.results_collapse_button):
+            assert button.isVisible() and button.accessibleName().startswith("Expand")
+            button.click()
+            qapp.processEvents()
+        assert reopened.splitter.sizes()[::2] == sides[::2]
+        assert reopened.vertical_splitter.sizes()[1] == bottom[1]
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize("visible,collapsed", [(True, True), (False, False), (False, True), (True, False)])
+def test_phase3a_panel_visibility_and_width_migration(window, qapp, settings, visible, collapsed):
+    window.resize(1200, 770)
+    qapp.processEvents()
+    window.save_layout()
+    prefix = "workspace/v1/current/"
+    for name in ("expanded_left", "expanded_right"):
+        settings.remove(prefix + name)
+    left = (44 if collapsed else 274) if visible else 0
+    right = 381
+    handle = window.splitter.handleWidth()
+    center = window.splitter.width() - left - right - (2 if visible else 1) * handle
+    settings.setValue(prefix + "splitter_sizes", [left, center, right])
+    settings.setValue(prefix + "navigation_visible", visible)
+    settings.setValue(prefix + "navigation_collapsed", collapsed)
+    assert window.restore_layout()
+    qapp.processEvents()
+    assert window.navigation.isVisible() == (visible and not collapsed)
+    assert window.splitter.sizes()[2] == right
+    if window.navigation.isHidden():
+        window.navigation_edge_button.click()
+        qapp.processEvents()
+    assert window.splitter.sizes()[0] == (left if visible and not collapsed else 235)

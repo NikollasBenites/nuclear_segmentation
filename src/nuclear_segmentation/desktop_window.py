@@ -183,6 +183,7 @@ class DesktopWindow(QMainWindow):
             self.project_state,
             self.context_panel.export_page.image_preparation_panel,
             self,
+            correction_panel=self.context_panel.preprocessing_page.z_correction_panel,
         )
         self.image_preparation.status_changed.connect(self.statusBar().showMessage)
         self.image_export = ImageExportController(
@@ -727,7 +728,7 @@ class DesktopWindow(QMainWindow):
             return False
         if self._import_thread is not None or any(controller.busy for controller in (
             self.crop_workspace, self.normalization, self.z_correction, self.image_preparation,
-            self.image_export, self.segmentation, self.filtering,
+            self.image_export, self.segmentation, self.filtering, self.matching_display.execution,
         )):
             self.statusBar().showMessage("Wait for the active operation to finish.", 5000)
             return False
@@ -1127,28 +1128,7 @@ class DesktopWindow(QMainWindow):
             state.restoring_project = was_restoring
 
     def close_project(self, *, confirm: bool = True) -> bool:
-        if self.geometry_panel.busy:
-            return False
-        if self._import_thread is not None:
-            self.statusBar().showMessage(
-                "Wait for the active image import to finish before closing the project.",
-                6000,
-            )
-            return False
-        if (
-            self.crop_workspace.busy
-            or self.normalization.busy
-            or self.z_correction.busy
-            or self.image_preparation.busy
-            or self.image_export.busy
-            or self.segmentation.busy
-            or self.filtering.busy
-        ):
-            self.statusBar().showMessage(
-                "Wait for the active preprocessing calculation to finish before "
-                "closing the project.",
-                6000,
-            )
+        if not self._project_idle():
             return False
         if not self._project_has_user_data() and self._pending_import_path is None:
             return False

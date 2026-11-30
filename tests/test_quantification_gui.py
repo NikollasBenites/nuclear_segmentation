@@ -615,8 +615,8 @@ def test_scientific_export_rejects_unsupported_labels(scientific_export, qapp, t
     window, measure = scientific_export
     measure(max_id=65536)
     destination = tmp_path / "unsupported"
-    assert window.image_export.export_scientific(destination)
-    _wait(qapp, lambda: not window.image_export.busy)
+    assert not window.image_export.export_scientific(destination)
+    assert not window.image_export.busy
     assert "0 to 65,535" in window.context_panel.export_page.scientific_status.text()
     assert not destination.exists()
 

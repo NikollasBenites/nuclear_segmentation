@@ -20,12 +20,24 @@ from .core import calibrated_label_tiff, safe_filename, safe_key, software_versi
 from .filtering import calculate_perinuclear_filter_keep
 from .geometry_edit import effective_masks
 from . import compartment_metrics, export_profiles, matched_quantification
-from .image_export import export_images
+from .image_export import export_images, validate_tiff_layout
 from .manual_review import ManualReview
 from .normalization import mask_digest
 from .runtime import execute_stage
 from .scientific_input import measurement_config
 from .stages.export import SCIENTIFIC_OUTPUTS, _choose_export_destination, _export_folder_error
+
+
+def _validate_scientific_tiffs(namespace):
+    export = namespace["desktop_export"]
+    if "tiff" in export["outputs"]:
+        # The ImageJ encoder used for this package requires uint16 label IDs.
+        if any(array.dtype.kind not in "iu" or array.min() < 0 or array.max() > np.iinfo(np.uint16).max
+               for array in (namespace["masks"], namespace["original_cellpose_masks"])):
+            raise ValueError("Scientific TIFF export requires integer label IDs from 0 to 65,535.")
+        names = [safe_filename(name).casefold() for name in export["settings"]["perinuclear_filters"]]
+        if len(names) != len(set(names)) or "perinuclear_marker" in names:
+            raise ValueError("Marker names would produce conflicting TIFF filenames.")
 
 
 def _write_scientific_package(namespace):
@@ -35,15 +47,7 @@ def _write_scientific_package(namespace):
     error = _export_folder_error(destination.parent, destination.name)
     if error:
         raise ValueError(error)
-    if "tiff" in export["outputs"]:
-        # The ImageJ encoder used for this package requires uint16 label IDs.
-        if any(array.dtype.kind not in "iu" or array.min() < 0 or array.max() > np.iinfo(np.uint16).max
-               for array in (masks, namespace["original_cellpose_masks"])):
-            raise ValueError("Scientific TIFF export requires integer label IDs from 0 to 65,535.")
-        names = [safe_filename(name).casefold() for name in export["settings"]["perinuclear_filters"]]
-        if len(names) != len(set(names)) or "perinuclear_marker" in names:
-            raise ValueError("Marker names would produce conflicting TIFF filenames.")
-
+    _validate_scientific_tiffs(namespace)
     properties = namespace["filter_properties"]
     saved = namespace.pop("saved_manual_review", None)
     review = ManualReview(masks, properties.index, saved)
@@ -219,6 +223,7 @@ class ImageExportController(QObject):
     def export_scientific(self, destination) -> bool:
         try:
             namespace = self._scientific_namespace(Path(destination))
+            _validate_scientific_tiffs(namespace)
         except (ValueError, TypeError, KeyError) as error:
             self._scientific_status(f"Scientific export unavailable: {error}")
             return False
@@ -465,6 +470,11 @@ class ImageExportController(QObject):
         by_index = {channel.index: channel for channel in self.project_state.channels}
         arrays = [self.preparation.prepared_channels[index] for index in order]
         names = [by_index[index].name for index in order]
+        try:
+            validate_tiff_layout(arrays, names, file_format, pixel_type)
+        except ValueError as error:
+            self._status(str(error))
+            return False
         requested_at = datetime.now(timezone.utc).isoformat()
         provenance = []
         for position, index in enumerate(order):

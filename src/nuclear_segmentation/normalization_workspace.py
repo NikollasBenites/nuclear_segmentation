@@ -644,6 +644,8 @@ class NormalizationController(QObject):
             return False
         try:
             normalization_fingerprint(self.project_state, options)
+            if options.get("input_source") == "z_corrected":
+                self.panel.z_correction_panel.calculated_options_for(options["channel_index"])
         except ValueError as error:
             self._status(str(error))
             return False
@@ -853,6 +855,10 @@ class NormalizationController(QObject):
         self._remove_roi_layers()
         self._report = None
         self._fingerprint = None
+        # A replacement acquisition starts without a pending corrected source.
+        self.panel.normalization_input_combo.setCurrentIndex(
+            self.panel.normalization_input_combo.findData("working_original")
+        )
         self.panel.reset_normalization_controls()
         self.panel.set_normalization_results("No results calculated.")
 

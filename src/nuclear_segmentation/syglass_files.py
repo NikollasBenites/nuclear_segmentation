@@ -15,9 +15,13 @@ MASK = "syglass_reference_mask.tif"
 MANIFEST = "syglass_exchange.json"
 
 
-def write_exchange(folder, original, labels, grid):
+def validate_exchange_labels(labels):
     if labels.dtype.kind not in "ui" or int(labels.min()) < 0 or int(labels.max()) > 65535:
         raise ValueError("The syGlass TIFF route requires IDs in 0…65535. Use exact-ID export for this mask.")
+
+
+def write_exchange(folder, original, labels, grid):
+    validate_exchange_labels(labels)
     spacing = grid["spacing_zyx_um"]
     calibrated_label_tiff(folder / MASK, labels, spacing, require_uint16=True)
     export_images(folder / "syglass_fluorescence", original, grid["channels"], spacing,

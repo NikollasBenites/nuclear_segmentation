@@ -35,6 +35,20 @@ Use these specific observations when recording each platform's results.
 | Move the application between Retina and an external display, change scale, disconnect the display and restart. Check pane dimensions, visible focus and mouse picking. Record Intel/Apple Silicon and CPU/MPS result. | Pending |
 | Open a portable project produced on Windows. Compare acquisition digest, geometry, physical units, IDs and reviewed outcomes with the sender's record. | Pending |
 
+### macOS pre-validation audit checks
+
+Use disposable copies of the baseline specimens. Record the commit, reader versions, measured values, screenshots and checkpoint digests beside each result.
+
+| Check | Action and expected evidence | Native result |
+| --- | --- | --- |
+| AUD-01 · exact TIFF | Export an offset crop with unequal Z, Y and X spacing, two named channels and a uint32 retained ID above 65535. Move the TIFFs away from the sidecar. In an independent OME reader inspect the three physical sizes and units, channel order and per-plane positions. Compare pixels and IDs with the working arrays. Reopen in NuCytoSeg and verify calibration is filled automatically. Repeat with a uint64 value above 2⁶³, inspecting the TIFF ImageDescription and reopening in NuCytoSeg. Compare crop/source/series/time and label ownership with the archived sidecar. | Pending |
+| AUD-02 · preview and rejection | With reviewed results open, load a 2D preset with stitch threshold 0.00001. Verify rejection before Apply and compare pending and executed settings with their prior values. Repeat with 0.0001, inspect the diff, cancel, then apply. Check the exact pending threshold and existing masks and decisions. | Pending |
+| AUD-03 · pending corrected routes | Load the saved corrected-input preset into a new compatible acquisition. Save it again and compare its values. Try normalization and preparation before correction, then calculate Z correction and try both again. Preparation requires a calculated report. Normalization requires an applied correction. Verify the executed channel, correction options and output provenance. | Pending |
+| AUD-04 · Matching | Start automatic Matching on a reviewed pair with a saved checkpoint. While it runs, try New, Open, Close Project, Save and ⌘Q. Check that the active project stays open and the checkpoint digest and review records survive. After completion verify the owning pair, then save and reopen. | Pending |
+| AUD-05 · restored dimensions | Record manually resized left/right widths and results height. Toggle each local control twice. Enter and leave Focus Mode from a mixed layout. Quit with all three panels collapsed and restart on the same display. Compare expanded dimensions, slice, zoom, layers and selected ID. Repeat with a copy of Phase 3A settings containing the old compact rail or hidden navigation. A legacy hidden/compact panel without a saved expanded width uses the default. | Pending |
+| AUD-06 · export availability | In a test installation without the Zarr extra, select NGFF. Check the installation diagnostic, absence of a worker and an untouched destination. Try syGlass and legacy TIFF with an out-of-range ID. Check that the exact-ID output still succeeds. Repeat NGFF in an installation with the extra. | Pending |
+| Canceled or failed replacement | Cancel Save As, interrupt a save on a disposable checkpoint, import a corrupt TIFF and cancel a LIF series choice. Open a project with an unavailable or wrong-fingerprint replacement source. Compare current masks, decisions, path and checkpoint digest after each attempt. Reopen the last valid checkpoint with its original acquisition. | Pending |
+
 Tester, tested revision, build/environment, evidence paths, issue references and sign-off: pending.
 
 ## Native Windows checklist

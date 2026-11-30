@@ -150,9 +150,12 @@ def test_multichannel_preparation_preview_provenance_cleanup_and_display_isolati
     window, original = _window(qapp, tmp_path)
     panel = window.context_panel.export_page.image_preparation_panel
     options = {**DEFAULTS, "sigma_planes": 0.0}
-    corrected, z_report = correct_z(original[2], options)
-    z_report["options"] = options
-    window.project_state.set_z_correction_preview(2, options, z_report)
+    correction_panel = window.context_panel.preprocessing_page.z_correction_panel
+    correction_panel.inspect_combo.setCurrentIndex(correction_panel.inspect_combo.findData(2))
+    correction_panel.fields["sigma_planes"].setValue(options["sigma_planes"])
+    corrected, _ = correct_z(original[2], options)
+    assert window.z_correction.calculate({2: options}, 2, False)
+    _wait(qapp, lambda: not window.z_correction.busy)
     panel.channel_list.selectAll()
     panel._routes = {0: "original", 1: "normalized", 2: "z_corrected_normalized"}
     assert window.image_preparation.prepare(panel.selected_routes(), panel.options())

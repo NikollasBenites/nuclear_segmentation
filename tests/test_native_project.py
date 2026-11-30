@@ -987,3 +987,50 @@ def test_new_project_cancellation_and_save_continue_with_chosen_image(project, t
     QTest.mouseClick(window.close_project_button, Qt.MouseButton.LeftButton)
     assert window.screens.currentWidget() is window.welcome and not state.dataset_ready
     assert not window.close_project_button.isEnabled() and not warnings
+
+
+def test_aborted_replacements_keep_science_and_checkpoint(project, tmp_path, monkeypatch):
+    from nuclear_segmentation.series_browser import ImageSeriesBrowser
+    from test_lif_import import fake_factory
+
+    window, app, source, _, warnings = project
+    state = window.project_state
+    masks = _segment(window)
+    folder = tmp_path / "last-valid"
+    save(window, app, folder)
+    checkpoint = (folder / native_project.CHECKPOINT).read_bytes()
+    result = state.segmentation_result
+    review = deepcopy(result["manual_review"])
+    revision = state.session_revision()
+    def assert_preserved():
+        assert state.session_revision() == revision and window.project_directory == folder
+        assert state.segmentation_result is result and result["manual_review"] == review
+        np.testing.assert_array_equal(result["masks"], masks)
+        assert (folder / native_project.CHECKPOINT).read_bytes() == checkpoint
+
+    # Cancel Save As before its continuation can replace the current project.
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: ("", ""))
+    assert not window.save_project(save_as=True, after=lambda: pytest.fail("canceled save continued"))
+    assert_preserved()
+
+    corrupt = tmp_path / "bad.tif"
+    corrupt.write_bytes(b"truncated TIFF")
+    assert not window.prepare_image_import(corrupt, confirm_replacement=False)
+    assert "Import failed" in state.import_status
+    assert_preserved()
+
+    lif = tmp_path / "experiment.lif"
+    lif.write_bytes(b"test LIF series catalog")
+    window._bioimage_factory = fake_factory
+    monkeypatch.setattr(ImageSeriesBrowser, "exec", lambda self: QDialog.DialogCode.Rejected)
+    assert window.prepare_image_import(lif, confirm_replacement=False)
+    _wait(app, lambda: window._import_thread is None)
+    assert "selection cancelled" in state.import_status
+    assert_preserved()
+    for replacement, message in ((tmp_path / "unavailable.tif", "does not exist"), (corrupt, "SHA-256")):
+        open_saved(window, app, folder, replacement=replacement, confirm=False)
+        assert message in warnings[-1]
+        assert_preserved()
+    open_saved(window, app, folder, confirm=False)
+    np.testing.assert_array_equal(state.segmentation_result["masks"], masks)
+    assert state.segmentation_result["manual_review"] == review

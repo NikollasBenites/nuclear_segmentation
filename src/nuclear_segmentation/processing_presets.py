@@ -34,6 +34,13 @@ def capture(window):
                 matching={k: getattr(matching, k) for k in ("match_min", "second_max", "minimum_total_overlap_fraction")})
 
 
+def _check_number(field, key, value):
+    if (type(value) not in (int, float) or not field.minimum() <= value <= field.maximum()
+            or float(f"{value:.{field.decimals()}f}") != value):
+        raise ValueError(f"{key} must be within {field.minimum():g}…{field.maximum():g} "
+                         f"and representable with {field.decimals()} decimal places.")
+
+
 def validate(window, data):
     formatted(data)  # Reject NaN and infinity before changing a control.
     current = capture(window)
@@ -44,13 +51,33 @@ def validate(window, data):
             raise ValueError(f"Incomplete or unrecognized {key} settings.")
     if len(data["z_correction"]) != len(current["channels"]):
         raise ValueError("Missing channel correction settings.")
+    ctx = window.context_panel
+    seg, prep = ctx.segmentation_page, ctx.preprocessing_page
+    images = ctx.export_page.image_preparation_panel
     for options in data["z_correction"]:
+        if set(options) != set(current["z_correction"][0]):
+            raise ValueError("Incomplete channel correction settings.")
+        for key, field in prep.z_correction_panel.fields.items():
+            _check_number(field, key, options[key])
         validate_options(options)
     _validate_segmentation_controls(data["segmentation"])
     cfg = window.context_panel.segmentation_page.pending_config() | data["segmentation"] | data["next_analysis"]
+    for key, field in (("CELLPROB_THRESHOLD", seg.cellprob), ("CELLPOSE_STITCH_THRESHOLD", seg.stitch),
+                       ("CELLPOSE_RESCALE", seg.rescale), ("DIAMETER_PIXELS", seg.diameter)):
+        if cfg[key] is not None:
+            _check_number(field, key, cfg[key])
+    for field, value in zip(seg.flow_smooth, cfg["FLOW3D_SMOOTH"], strict=True):
+        _check_number(field, "FLOW3D_SMOOTH", value)
+    model = cfg["MODEL_NAME"]
+    if not model or model != model.strip() or len(model.encode("utf-16-le")) // 2 > seg.model_name.maxLength():
+        raise ValueError("Enter a model name that fits the control without trimming.")
     validate_config(cfg)
-    if not cfg["MODEL_NAME"].strip() or not all(0 <= v <= 1000 for v in cfg["FLOW3D_SMOOTH"]):
-        raise ValueError("Invalid model name or smoothing range.")
+    for key in ("INITIAL_MIN_VOLUME_UM3", "INITIAL_MIN_SPHERICITY", "INITIAL_Z_GUARD_UM",
+                "NOMINAL_SECTION_THICKNESS_UM"):
+        if key == "INITIAL_MIN_VOLUME_UM3" and cfg[key] is None:
+            continue
+        if type(cfg[key]) not in (int, float):
+            raise ValueError(f"{key} must be numeric.")
     first, last = cfg["INITIAL_FIRST_TISSUE_Z"], cfg["INITIAL_LAST_TISSUE_Z"]
     depth = window.project_state.working_dataset.standardized_shape[1]
     if (type(first) != int or not 0 <= first < depth or
@@ -63,19 +90,23 @@ def validate(window, data):
     _validate_normalization_controls(norm, range(len(current["channels"])))
     if norm["lower"] >= norm["upper"]:
         raise ValueError("Normalization percentiles must increase.")
-    if norm["input_source"] == "z_corrected" and norm["channel_index"] not in window.project_state.z_correction_applied:
-        raise ValueError("Apply the specified channel correction before selecting this normalization source.")
+    if type(norm["channel_index"]) != int:
+        raise ValueError("Expected an integer normalization channel.")
+    for key, field in (("lower", prep.normalization_lower), ("upper", prep.normalization_upper)):
+        _check_number(field, key, norm[key])
+    for key, field in (("lower", images.lower), ("upper", images.upper)):
+        _check_number(field, key, data["preparation"][key])
+    if not isinstance(data["preparation_routes"], dict):
+        raise ValueError("Expected preparation routes by channel.")
     for index, route in data["preparation_routes"].items():
         if index not in {str(c.index) for c in window.project_state.channels} or route not in (
                 "original", "normalized", "z_corrected", "z_corrected_normalized"):
             raise ValueError("Unknown preparation channel or route.")
-        if route.startswith("z_corrected") and int(index) not in window.project_state.z_correction_reports:
-            raise ValueError("Calculate the channel's correction before selecting its preparation route.")
+    if type(data["preparation"]["clip"]) != bool:
+        raise ValueError("Preparation clipping must be true or false.")
     validate_preparation_options(data["preparation"])
-    for key, low, high in (("CELLPROB_THRESHOLD", -1000, 1000), ("CELLPOSE_RESCALE", .000001, 1000),
-                           ("DIAMETER_PIXELS", .000001, 1000000)):
-        if cfg[key] is not None and not low <= cfg[key] <= high:
-            raise ValueError(f"{key} is outside the editable range.")
+    if any(type(v) not in (int, float) for v in data["matching"].values()):
+        raise ValueError("Expected numeric matching fractions.")
     MatchingSettings(**data["matching"])
 
 
@@ -129,6 +160,6 @@ def template(window):
 
 
 def dialog(window, save):
-    if window._project_idle() and not window.matching_display.execution.busy:
+    if window._project_idle():
         transfer(window, "scientific processing preset", save, lambda: template(window) if save else capture(window),
                  lambda data: validate(window, data), lambda data: apply(window, data))

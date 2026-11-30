@@ -5,7 +5,9 @@ import json
 from qtpy.QtCore import Qt
 import tifffile
 
-from .image_export import export_images
+from .core import EXACT_TIFF_FORMAT, require_ome_zarr_packages
+from .image_export import export_images, validate_tiff_layout
+from .syglass_files import validate_exchange_labels
 from .settings_documents import transfer
 
 ASSETS = {"syglass": "syGlass TIFF exchange", "ngff": "OME-Zarr image and label pyramids", "original": "Original working fluorescence", "prepared": "Prepared fluorescence",
@@ -99,16 +101,51 @@ def assets(controller, selected):
                     [deepcopy(prep.provenance[i]) for i in order], panel.format_combo.currentData(),
                     panel.pixel_type_combo.currentData())
     original = state.working_dataset.data_czyx if {"original", "ngff", "syglass"}.intersection(selected) else None
+    if "ngff" in selected:
+        try:
+            require_ome_zarr_packages()
+        except (ImportError, RuntimeError) as error:
+            raise ValueError("OME-Zarr export requires the zarr extra. Install "
+                             "nuclear-segmentation-app[zarr] and restart NuCytoSeg.") from error
+    if "syglass" in selected:
+        validate_exchange_labels(masks["nuclear"])
+        validate_tiff_layout(original, record["channels"], "ome", "uint16")
+    if prepared is not None:
+        arrays, names, _, fmt, dtype = prepared
+        validate_tiff_layout(arrays, names, fmt, dtype)
     return record, original, masks, prepared, selected
+
+
+def _write_exact_tiff(path, pixels, axes, record):
+    spacing = record["spacing_zyx_um"]
+    origin = record["translation_zyx_um"]
+    names = record["channels"] if axes == "CZYX" else [path.stem]
+    ome = pixels.dtype.name in {"bool", "int8", "uint8", "int16", "uint16", "int32", "uint32",
+                                "float32", "float64", "complex64", "complex128"}
+    metadata = {"axes": axes}
+    if ome:
+        depth = pixels.shape[-3]
+        planes = {}
+        for axis, step, start in zip("ZYX", spacing, origin, strict=True):
+            metadata["PhysicalSize" + axis] = step
+            metadata["PhysicalSize" + axis + "Unit"] = "µm"
+            positions = [start + z * step if axis == "Z" else start for z in range(depth)]
+            planes["Position" + axis] = positions * len(names)
+            planes["Position" + axis + "Unit"] = ["µm"] * (depth * len(names))
+        metadata.update(Channel={"Name": names}, Plane=planes)
+    else:
+        metadata["nucytoseg"] = dict(format=EXACT_TIFF_FORMAT, spacing_zyx_um=spacing,
+                                     translation_zyx_um=origin, channels=names)
+    tifffile.imwrite(path, pixels, ome=ome, photometric="minisblack", metadata=metadata,
+                     bigtiff=pixels.nbytes > 2**32 - 2**25,
+                     resolution=(1 / spacing[2], 1 / spacing[1]), resolutionunit="MICROMETER")
+    return dict(file=path.name, axes=axes, shape=list(pixels.shape), dtype=str(pixels.dtype),
+                format="OME-TIFF" if ome else EXACT_TIFF_FORMAT)
 
 
 def write_assets(destination, snapshot):
     record, original, masks, prepared, selected = snapshot
     spacing = record["spacing_zyx_um"]
-    def write_tiff(name, pixels, axes):
-        tifffile.imwrite(destination / name, pixels, photometric="minisblack", metadata={"axes": axes},
-                         resolution=(1 / spacing[2], 1 / spacing[1]), resolutionunit="MICROMETER")
-        return dict(file=name, axes=axes, shape=list(pixels.shape), dtype=str(pixels.dtype))
     if "syglass" in selected:
         from .syglass_files import write_exchange
         write_exchange(destination, original, masks["nuclear"], record)
@@ -122,10 +159,10 @@ def write_assets(destination, snapshot):
             write_store(destination / "prepared.ome.zarr", arrays, names, spacing, offset, {},
                         dict(record, channels=names, intensity_source="prepared before TIFF conversion", preparation=provenance))
     if "original" in selected:
-        record["original_working"] = write_tiff("original_working.tif", original, "CZYX")
+        record["original_working"] = _write_exact_tiff(destination / "original_working.tif", original, "CZYX", record)
     for role, pixels in masks.items():
         if role + "_labels" in selected:
-            record["label_sources"][role].update(write_tiff(role + "_retained.tif", pixels, "ZYX"))
+            record["label_sources"][role].update(_write_exact_tiff(destination / (role + "_retained.tif"), pixels, "ZYX", record))
     if prepared is not None:
         arrays, names, provenance, fmt, dtype = prepared
         export_images(destination / "prepared", arrays, names, spacing, provenance, file_format=fmt, pixel_type=dtype)

@@ -79,8 +79,8 @@ class ZCorrectionPanel(QWidget):
             ("max_gain", "Maximum gain", 0.001, 100.0),
         ):
             field = QDoubleSpinBox()
-            field.setRange(minimum, maximum)
             field.setDecimals(3)
+            field.setRange(minimum, maximum)
             field.setValue(DEFAULTS[key])
             field.valueChanged.connect(self._save_current_settings)
             self.fields[key] = field
@@ -251,6 +251,12 @@ class ZCorrectionPanel(QWidget):
 
     def options_for(self, index: int) -> dict:
         return validate_options(self._settings.get(int(index), {}))
+
+    def calculated_options_for(self, index):
+        report = self.project_state.z_correction_reports.get(index)
+        if report is None or report["options"] != self.options_for(index):
+            raise ValueError(f"Calculate a Z correction with the selected settings for channel {index} first.")
+        return report["options"]
 
     def _save_current_settings(self, *args) -> None:
         if self._loading:

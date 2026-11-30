@@ -103,3 +103,53 @@ def test_reviewed_qc_in_existing_window(project):
         assert plots.figure.axes == [plots.axes]
         assert (plots.axes.get_xlim(), plots.axes.get_ylim()) == separate_limits[0]
         assert window.project_state.matching_pair.current_result is result
+
+
+def test_running_matching_guards_project_operations_and_reviewed_checkpoint(project, tmp_path, monkeypatch):
+    from threading import Event
+    from qtpy.QtWidgets import QFileDialog
+    from nuclear_segmentation import matching_execution, native_project
+    from test_native_project import _wait
+
+    window, app, _, _, warnings = project
+    state = window.project_state
+    nuclear, cyto = inspection_pair(window)
+    choose_in_panel(window, nuclear, cyto)
+    pair = state.matching_pair
+    result = run_job(pair)
+    pair.review.decide(result, 7, "Unmatched", comment="review before repeat")
+    folder = tmp_path / "reviewed"
+    save(window, app, folder)
+    checkpoint_bytes = (folder / native_project.CHECKPOINT).read_bytes()
+    history = deepcopy(pair.review.events)
+    labels = nuclear.segmentation_result["masks"].copy()
+    revision = state.session_revision()
+
+    started, release = Event(), Event()
+    classify = matching_execution.classify_population
+    def delayed(*args):
+        started.set()
+        assert release.wait(15)
+        return classify(*args)
+    monkeypatch.setattr(matching_execution, "classify_population", delayed)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: pytest.fail("opened file dialog while matching"))
+    worker = window.matching_display.execution
+    worker.start()
+    try:
+        _wait(app, started.is_set)
+        assert not window.new_project()
+        assert not window.open_project(folder, confirm=False)
+        assert not window.close_project(confirm=False)
+        assert not window.save_project()
+        assert not window.close()
+        assert state.session_revision() == revision and window.project_directory == folder
+    finally:
+        release.set()
+        _wait(app, lambda: not worker.busy)
+    assert pair.current_result.nuclei == result.nuclei
+    assert pair.review.events == history and pair.review.status(pair.current_result, 7) == "Unmatched"
+    assert (nuclear.segmentation_result["masks"] == labels).all()
+    assert (folder / native_project.CHECKPOINT).read_bytes() == checkpoint_bytes
+    open_saved(window, app, folder, confirm=False)
+    assert state.matching_pair.review.status(state.matching_pair.current_result, 7) == "Unmatched"
+    assert not warnings

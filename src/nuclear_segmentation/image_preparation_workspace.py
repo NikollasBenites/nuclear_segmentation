@@ -59,11 +59,12 @@ class ImagePreparationController(QObject):
     status_changed = Signal(str)
     prepared_changed = Signal(object)
 
-    def __init__(self, viewer, project_state, panel, parent=None):
+    def __init__(self, viewer, project_state, panel, parent=None, *, correction_panel=None):
         super().__init__(parent)
         self.viewer = viewer
         self.project_state = project_state
         self.panel = panel
+        self.correction_panel = correction_panel
         self.prepared_channels: dict[int, np.ndarray] = {}
         self.provenance: dict[int, dict] = {}
         self.preview_layers = {}
@@ -117,7 +118,9 @@ class ImagePreparationController(QObject):
                         raise ValueError(
                             f"Calculate a current Z correction for channel {index} first."
                         )
-                    plan["z_options"] = deepcopy(report["options"])
+                    options_used = (self.correction_panel.calculated_options_for(index)
+                                    if self.correction_panel is not None else report["options"])
+                    plan["z_options"] = deepcopy(options_used)
                 plans[index] = plan
             fingerprint = preparation_fingerprint(self.project_state, routes, options)
         except ValueError as error:

@@ -353,11 +353,10 @@ class PreprocessingPanel(QWidget):
         self.normalization_input_combo.addItem(
             "Original working image", "working_original"
         )
-        if corrected:
-            self.normalization_input_combo.addItem(
-                "Z-corrected image (applied)", "z_corrected"
-            )
-        wanted = previous
+        if channel_index is not None:
+            label = "Z-corrected image (applied)" if corrected else "Z-corrected image (requires applied correction)"
+            self.normalization_input_combo.addItem(label, "z_corrected")
+        wanted = previous if previous_channel == channel_index else "working_original"
         newly_effective = corrected and (
             not previously_corrected or previous_channel != int(channel_index)
         )

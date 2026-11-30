@@ -174,7 +174,9 @@ def test_running_worker_rejects_obsolete_completion(window_pair, qapp, monkeypat
             publish(state, cyto, x=3, window=window)
         elif change == "project_close":
             assert not window.close()
-            assert window.close_project(confirm=False)
+            assert not window.close_project(confirm=False)
+            # Also exercise the publication guard independently of the UI guard.
+            state.clear_project()
         else:
             assert window._apply_imported_dataset(replace(dataset, time_index=1))
     finally:

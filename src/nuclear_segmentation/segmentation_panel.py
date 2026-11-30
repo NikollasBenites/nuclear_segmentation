@@ -115,7 +115,7 @@ class SegmentationPanel(QWidget):
         self.rescale = self._double(0.000001, 1000, 1, 6)
         self.rescale.setEnabled(False)
         self.diameter_enabled = QCheckBox("Use explicit diameter")
-        self.diameter = self._double(0.000001, 1_000_000, 30)
+        self.diameter = self._double(0.001, 1_000_000, 30)
         self.diameter.setEnabled(False)
         form.addRow("Batch size", self.batch_size)
         form.addRow("3D flow smoothing (Z, Y, X)", flow_widget)
@@ -323,8 +323,8 @@ class SegmentationPanel(QWidget):
     @staticmethod
     def _double(minimum, maximum, value, decimals=3):
         field = QDoubleSpinBox()
-        field.setRange(float(minimum), float(maximum))
         field.setDecimals(int(decimals))
+        field.setRange(float(minimum), float(maximum))
         field.setValue(float(value))
         field.setKeyboardTracking(False)
         return field
