@@ -19,7 +19,7 @@ class SelectedMaskPanel(QFrame):
 
         header = QHBoxLayout()
         marker = QLabel()
-        marker.setPixmap(icon("select", accent=True).pixmap(QSize(20, 20)))
+        marker.setPixmap(icon("select", accent=True).pixmap(QSize(25, 25)))
         marker.setToolTip("Selected mask")
         title = QLabel("Selected Mask")
         title.setObjectName("panelTitle")

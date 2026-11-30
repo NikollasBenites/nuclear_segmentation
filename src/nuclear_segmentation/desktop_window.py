@@ -6,9 +6,10 @@ from functools import partial
 from pathlib import Path
 import logging
 
-from qtpy.QtCore import QSignalBlocker, Qt, QThread, QTimer
+from qtpy.QtCore import QSize, QSignalBlocker, Qt, QThread, QTimer
 from qtpy.QtGui import QAction, QKeySequence
 from qtpy.QtWidgets import (
+    QWIDGETSIZE_MAX,
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -60,6 +61,7 @@ from .workflow_progress import statuses
 from .workflow_navigation import WorkflowNavigation
 from .ui_icons import icon
 from .workspace_settings import (
+    DEFAULT_RESULTS_HEIGHT,
     WorkspaceSettings,
     WorkspaceSnapshot,
     geometry_intersects_screen,
@@ -127,6 +129,7 @@ class DesktopWindow(QMainWindow):
         self.context_collapse_button = QToolButton()
         for button, title in ((self.navigation_edge_button, "Tools"), (self.results_collapse_button, "Results"),
                               (self.context_collapse_button, "Parameters")):
+            button.setProperty("panelEdge", True)
             button.setText(title)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -347,7 +350,7 @@ class DesktopWindow(QMainWindow):
         self.vertical_splitter.addWidget(self.results)
         self.vertical_splitter.setChildrenCollapsible(False)
         self.vertical_splitter.setStretchFactor(0, 1)
-        self.results_height = 210
+        self.results_height = DEFAULT_RESULTS_HEIGHT
         self.results.hide()
         root_layout.addWidget(self.vertical_splitter, 1)
         self.screens = QStackedWidget()
@@ -383,7 +386,8 @@ class DesktopWindow(QMainWindow):
             self.screens.setCurrentWidget(self.welcome)
 
     def _show_matching_graphs(self):
-        self.context_panel.quality_control_page.category.setCurrentText("Matching")
+        for plot in (self.results.graphs, self.results.comparison_graphs):
+            plot.category.setCurrentText("Matching")
         self.results.detach_graph()
 
     def _build_context_container(self) -> QWidget:
@@ -430,11 +434,7 @@ class DesktopWindow(QMainWindow):
         layers_layout.addWidget(self.working_mask_status)
         layers_layout.addWidget(self.layer_panel)
         self.layers_section.set_content_layout(layers_layout)
-        tools.insertWidget(1, self.layers_section)
-        self.image_display_panel = ImageDisplayPanel(
-            self.embedding.viewer, self.project_state
-        )
-        tools.insertWidget(2, self.image_display_panel)
+        self.image_display_panel = ImageDisplayPanel(self.embedding.viewer, self.project_state)
         self.selected_mask_panel = SelectedMaskPanel()
         self.pair_appearance = next(section for section in self.context_panel.matching_page.findChildren(CollapsibleSection)
                                     if section.key == "visualization")
@@ -443,9 +443,38 @@ class DesktopWindow(QMainWindow):
         tools.insertWidget(1, self.navigation.legend)
         tools.insertWidget(2, self.pair_appearance)
         self.image_display_panel.section.set_expanded(False)
-        tools.addWidget(self.selected_mask_panel)
-        tools.addStretch(1)
+
+        inspectors = QWidget()
+        lower = QVBoxLayout(inspectors)
+        lower.setContentsMargins(0, 0, 0, 0)
+        lower.addWidget(self.image_display_panel)
+        lower.addWidget(self.selected_mask_panel)
+        lower.addStretch(1)
+        self.layers_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.layers_splitter.setObjectName("layersSplitter")
+        self._expanded_layers_split = None
+        self.layers_splitter.setChildrenCollapsible(False)
+        self.layers_splitter.addWidget(self.layers_section)
+        self.layers_splitter.addWidget(inspectors)
+        self.layers_splitter.setStretchFactor(0, 1)
+        self.layers_splitter.setStretchFactor(1, 0)
+        self.layers_splitter.handle(1).setToolTip("Drag to resize the Layers list")
+        self.layers_splitter.handle(1).setAccessibleName("Resize Layers list")
+        tools.addWidget(self.layers_splitter, 1)
+        self._default_layers_split = self.layers_splitter.saveState()
+        self.layers_section.expanded_changed.connect(self._toggle_layers_height)
         return container
+
+    def _toggle_layers_height(self, _key, expanded):
+        if expanded:
+            self.layers_section.setMaximumHeight(QWIDGETSIZE_MAX)
+            if self._expanded_layers_split is not None:
+                self.layers_splitter.restoreState(self._expanded_layers_split)
+                self._expanded_layers_split = None
+        elif self._expanded_layers_split is None:
+            self._expanded_layers_split = self.layers_splitter.saveState()
+            self.layers_section.setMaximumHeight(self.layers_section.header.sizeHint().height())
+        self.layers_splitter.handle(1).setEnabled(expanded)
 
     def _build_application_header(self) -> QWidget:
         header = QWidget()
@@ -489,18 +518,21 @@ class DesktopWindow(QMainWindow):
         self.theme_combo.currentTextChanged.connect(self.set_theme)
         layout.addWidget(self.theme_combo)
         focus = QToolButton()
+        focus.setIconSize(QSize(22, 22))
         focus.setDefaultAction(self.focus_action)
         focus.setToolTip("Toggle Focus Mode")
         layout.addWidget(focus)
 
         self.open_image_button = QToolButton()
         self.open_image_button.setObjectName("openImageButton")
+        self.open_image_button.setIconSize(QSize(22, 22))
         self.open_image_button.setDefaultAction(self.open_image_action)
         self.open_image_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.open_image_button.setToolTip("Open TIFF, OME-TIFF, or Leica LIF")
         layout.addWidget(self.open_image_button)
 
         self.close_project_button = QToolButton()
+        self.close_project_button.setIconSize(QSize(22, 22))
         self.close_project_button.setDefaultAction(self.close_project_action)
         self.close_project_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.close_project_button.setProperty("priority", "closeProject")
@@ -1733,6 +1765,7 @@ class DesktopWindow(QMainWindow):
             geometry=self.saveGeometry(),
             window_state=self.saveState(),
             splitter_sizes=tuple(self.splitter.sizes()),
+            layers_split=bytes(self._expanded_layers_split or self.layers_splitter.saveState()),
             expanded_left=self._panel_widths[0] if self.navigation.collapsed or self.navigation.isHidden() else self.navigation.width(),
             expanded_right=self._panel_widths[1] if self.context_container.isHidden() else self.context_container.width(),
             navigation_collapsed=self.navigation.collapsed,
@@ -1764,6 +1797,7 @@ class DesktopWindow(QMainWindow):
         self.toggle_context_action.setChecked(snapshot.context_visible)
         if len(snapshot.splitter_sizes) == 3 and sum(snapshot.splitter_sizes) > 0:
             self.splitter.setSizes(list(snapshot.splitter_sizes))
+        self._restore_layers_split(snapshot.layers_split or self._default_layers_split)
         self._panel_widths = [snapshot.expanded_left, snapshot.expanded_right]
         self.navigation.restore_subpages(snapshot.workflow_subpages)
         self.set_workflow(snapshot.workflow, transfer_inspection=False, manual=snapshot.manual_review and snapshot.workflow == "proofreading")
@@ -1774,6 +1808,12 @@ class DesktopWindow(QMainWindow):
             if section.key in states:
                 section.set_expanded(states[section.key], emit=False)
         return restored
+
+    def _restore_layers_split(self, state):
+        if self.layers_section.expanded:
+            self.layers_splitter.restoreState(state)
+        else:
+            self._expanded_layers_split = state
 
     def _restore_results(self, snapshot):
         self.toggle_results_action.setChecked(snapshot.results_visible)
@@ -1805,6 +1845,7 @@ class DesktopWindow(QMainWindow):
         if self._focus_mode:
             self.focus_action.setChecked(False)
         self.workspace_settings.clear()
+        self._restore_layers_split(self._default_layers_split)
         self.toggle_results_action.setChecked(False)
         self.showNormal()
         self.resize(1440, 900)
@@ -1918,7 +1959,8 @@ class DesktopWindow(QMainWindow):
             self.context_panel.mask_review_page.dispose()
             self.context_panel.quantification_page.dispose()
             self.graph_window.close()
-            self.context_panel.quality_control_page.dispose()
+            self.results.graphs.dispose()
+            self.results.comparison_graphs.dispose()
             self.layer_panel.dispose()
             self.image_display_panel.dispose()
             self.viewer_toolbar.dispose()

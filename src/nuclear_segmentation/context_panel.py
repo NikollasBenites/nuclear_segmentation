@@ -29,6 +29,7 @@ class ContextPanel(QWidget):
     def __init__(self, project_state, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("contextPanel")
+        self._compact_width = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 8, 14, 10)
         self.heading = QLabel()
@@ -82,6 +83,15 @@ class ContextPanel(QWidget):
             self._indexes[key] = self.stack.addWidget(page)
         layout.addWidget(self.stack, 1)
         self.set_workflow("project")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = event.size().width() < 390
+        if compact != self._compact_width:
+            self._compact_width = compact
+            margin = 3 if compact else 14
+            self.layout().setContentsMargins(margin, 8, margin, 10)
+            self.setStyleSheet("QWidget { font-size: 11pt; } #contextHeading { font-size: 13pt; }" if compact else "")
 
     @staticmethod
     def _scroll(widget, *, horizontal=False):

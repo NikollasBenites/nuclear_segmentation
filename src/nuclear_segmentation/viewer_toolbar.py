@@ -39,9 +39,9 @@ class ViewerToolbar(QWidget):
             button = QToolButton()
             button.setObjectName(f"viewerTool_{key}")
             button.setIcon(icon(icon_name))
-            button.setIconSize(QSize(25, 25))
+            button.setIconSize(QSize(30, 30))
             button.setToolTip(tooltip)
-            button.setFixedSize(32, 32)
+            button.setFixedSize(38, 38)
             button.setAccessibleName(tooltip)
             if is_tool:
                 button.setCheckable(True)

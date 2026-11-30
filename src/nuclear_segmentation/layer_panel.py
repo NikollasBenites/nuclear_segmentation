@@ -213,7 +213,8 @@ class LayerPanel(QWidget):
         layout.setContentsMargins(0, 8, 0, 0)
         self.tree = QTreeView()
         self.tree.setObjectName("layerTree")
-        self.tree.setIconSize(QSize(22, 22))
+        self.tree.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.tree.setIconSize(QSize(27, 27))
         self.tree.setAlternatingRowColors(False)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tree.setEditTriggers(

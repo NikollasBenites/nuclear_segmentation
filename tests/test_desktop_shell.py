@@ -642,10 +642,8 @@ def test_review_3d_ray_picking_nearest_rotation_spacing_and_persistence(window):
     window.set_workflow("export")
     assert window.selected_mask_panel.isVisible()
     assert window.selected_mask_panel.mask_id_label.text() == "Mask ID: 22"
-    sidebar_layout = window.navigation.tools
-    assert sidebar_layout.indexOf(window.selected_mask_panel) > sidebar_layout.indexOf(
-        window.layers_section
-    )
+    assert (window.selected_mask_panel.mapTo(window, window.selected_mask_panel.rect().topLeft()).y()
+            > window.layers_section.mapTo(window, window.layers_section.rect().bottomLeft()).y())
 
     empty_position = np.asarray(labels.data_to_world((5, 1, 1)), dtype=float)
     assert (

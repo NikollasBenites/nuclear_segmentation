@@ -1,7 +1,11 @@
 """Persistent views of controller-owned results in the horizontal inspection area."""
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, Qt
-from qtpy.QtWidgets import (QAbstractItemView, QDialog, QListView,
-                            QPlainTextEdit, QTableView, QTabWidget, QVBoxLayout, QWidget)
+from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QListView,
+                            QPlainTextEdit, QScrollArea, QSizePolicy, QTableView, QTabWidget,
+                            QVBoxLayout, QWidget)
+
+from .live_plots import ProjectLivePlots
+from .matching_plots import VOLUME_ECDF
 
 
 class MeasurementModel(QAbstractTableModel):
@@ -90,8 +94,23 @@ class ResultsWorkspace(QTabWidget):
         self.graph_page = QWidget()
         self.graph_layout = QVBoxLayout(self.graph_page)
         self.graph_layout.setContentsMargins(0, 0, 0, 0)
+        self.graph_pair = QScrollArea()
+        self.graph_pair.setFrameShape(QFrame.Shape.NoFrame)
+        self.graph_pair.setWidgetResizable(True)
+        graph_content = QWidget()
+        columns = QHBoxLayout(graph_content)
+        columns.setContentsMargins(0, 0, 0, 0)
         self.graphs = context.quality_control_page
-        self.graph_layout.addWidget(self.graphs)
+        self.comparison_graphs = ProjectLivePlots(state)
+        self.comparison_graphs.kind.setCurrentText("Sphericity")
+        self.comparison_graphs.matching_kind.setCurrentText(VOLUME_ECDF)
+        for plot, position in ((self.graphs, "Left"), (self.comparison_graphs, "Right")):
+            plot.setAccessibleName(f"{position} QC graph")
+            plot.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            plot.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+            columns.addWidget(plot, 1)
+        self.graph_pair.setWidget(graph_content)
+        self.graph_layout.addWidget(self.graph_pair)
         page("graphs", "QC graphs", self.graph_page, "quality_control matching")
         history = QListView()
         history.setModel(window.geometry_panel.history.model())
@@ -157,16 +176,17 @@ class ResultsWorkspace(QTabWidget):
         self.refresh()
 
     def dock_graph(self):
-        if self.graphs.parentWidget() is not self.graph_page:
-            self.graph_layout.addWidget(self.graphs)
-            self.graphs.show()
+        if self.graph_pair.parentWidget() is not self.graph_page:
+            self.graph_layout.addWidget(self.graph_pair)
+            self.graph_pair.show()
 
     def detach_graph(self):
         dialog = self.window.graph_window
-        if self.graphs.parentWidget() is not dialog:
-            dialog.layout().addWidget(self.graphs)
-        self.graphs.show()
+        if self.graph_pair.parentWidget() is not dialog:
+            dialog.layout().addWidget(self.graph_pair)
+        self.graph_pair.show()
         dialog.show()
-        if self.graphs.dirty:
-            self.graphs.redraw()
+        for plot in (self.graphs, self.comparison_graphs):
+            if plot.dirty:
+                plot.redraw()
         dialog.raise_()

@@ -45,15 +45,15 @@ def apply_theme(window, name):
     window.setPalette(palette)
     window.setStyleSheet(f"""
         QMainWindow, #desktopRoot {{ background: {c.background}; }}
-        QWidget {{ color: {c.text}; font-size: 10pt; }}
+        QWidget {{ color: {c.text}; font-size: 13pt; }}
         QDialog, QMenu, QMenuBar, QStatusBar, #applicationHeader, #workflowNavigation,
         #contextContainer, QScrollArea, #contextViewport, QTabWidget::pane {{ background: {c.surface}; }}
         QMenuBar::item:selected, QMenu::item:selected, QTabBar::tab:selected,
         QToolButton:checked {{ background: {c.accent}; color: white; }}
         #applicationHeader, #contextPanelHeader, QTabBar::tab {{ border-bottom: 1px solid {c.line}; }}
-        #welcomeTitle {{ font-size: 28pt; font-weight: bold; color: {c.highlight}; }}
-        #applicationName {{ font-size: 15pt; font-weight: bold; }}
-        #panelTitle, #contextHeading, #navigationBrand {{ font-size: 12pt; font-weight: bold; }}
+        #welcomeTitle {{ font-size: 31pt; font-weight: bold; color: {c.highlight}; }}
+        #applicationName {{ font-size: 18pt; font-weight: bold; }}
+        #panelTitle, #contextHeading, #navigationBrand {{ font-size: 15pt; font-weight: bold; }}
         #headerWorkflow, #applicationSubtitle, #panelKicker {{ color: {c.muted}; }}
         #projectSection, #selectedMaskPanel, QHeaderView::section {{ background: {c.raised}; }}
         #collapsibleSectionHeader {{ text-align: left; padding: 4px 6px; font-weight: bold; }}
@@ -76,6 +76,10 @@ def apply_theme(window, name):
         QAbstractButton:disabled, QPushButton[priority]:disabled, #openImageButton:disabled,
         QComboBox:disabled, QLineEdit:disabled {{ background: {c.surface}; color: {c.disabled}; }}
         QSplitter::handle {{ background: {c.line}; width: 3px; height: 3px; }}
+        QSplitter#layersSplitter::handle:vertical {{ height: 8px; background: {c.line}; }}
+        QSplitter#layersSplitter::handle:vertical:hover {{ background: {c.highlight}; }}
+        QToolButton[panelEdge="true"] {{ font-size: 11pt; padding: 3px 2px; }}
+        #viewerToolbar QToolButton {{ padding: 2px; }}
         QHeaderView::section {{ color: {c.text}; padding: 3px; border: 0; }}
         QStatusBar {{ color: {c.muted}; min-height: 20px; }}
     """)

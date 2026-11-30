@@ -134,3 +134,80 @@ def test_collapsed_sidebar_packs_headers_and_preserves_hidden_layers(window, qap
         assert all(not s.expanded for s in sections)
         assert tuple(window.embedding.viewer.layers) == layers and all(not layer.visible for layer in layers)
         assert window.embedding.viewer.layers.selection.active is active
+
+
+def test_drag_layers_divider_and_restore_layout(window, qapp, settings):
+    import numpy as np
+    from qtpy.QtCore import QPoint, Qt
+    from nuclear_segmentation.desktop_window import DesktopWindow
+    from test_desktop_shell import FakeQtViewer
+
+    viewer = window.embedding.viewer
+    window.resize(1320, 880)
+    for index in range(14):
+        viewer.add_image(np.zeros((4, 6)), name=f"Channel {index + 1}")
+    tree = window.layer_panel.tree
+    model, selected = tree.model(), viewer.layers.selection.active
+    handle = window.layers_splitter.handle(1)
+    qapp.processEvents()
+    initial = tree.height()
+    start = handle.rect().center()
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(handle, start - QPoint(0, 95))
+    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=handle.rect().center())
+    qapp.processEvents()
+    smaller = tree.height()
+    assert smaller < initial - 50
+    assert tree.verticalScrollBar().isVisible() and tree.verticalScrollBar().maximum() > 0
+    window.layers_section.header.click()
+    qapp.processEvents()
+    assert not handle.isEnabled() and not tree.isVisible()
+    window.layers_section.header.click()
+    qapp.processEvents()
+    assert tree.height() == smaller and tree.model() is model and viewer.layers.selection.active is selected
+    window.save_custom_layout()
+    window.layers_splitter.setSizes([1, 1000])
+    window.restore_custom_layout()
+    qapp.processEvents()
+    assert tree.height() == smaller
+    window.save_layout()
+    reopened = DesktopWindow(load_demo=True, qt_viewer_factory=FakeQtViewer, settings=settings)
+    try:
+        reopened.show()
+        qapp.processEvents()
+        assert reopened.layer_panel.tree.height() == smaller
+    finally:
+        reopened.close()
+
+
+def test_independent_qc_columns_survive_detach(window, qapp):
+    from qtpy.QtCore import QPoint
+
+    window.set_workflow("quality_control")
+    left, right = window.results.graphs, window.results.comparison_graphs
+    right.kind.setCurrentText("Intensity")
+    left.kind.setCurrentText("Z profile")
+    for detached in (False, True, False):
+        if detached:
+            window.results.detach_graph()
+        elif window.graph_window.isVisible():
+            window.graph_window.close()
+        qapp.processEvents()
+        assert left.isVisible() and right.isVisible()
+        assert left.geometry().right() < right.geometry().left()
+        assert abs(left.width() - right.width()) <= 1
+        assert left.kind.currentText() == "Z profile" and right.kind.currentText() == "Intensity"
+    window.resize(1024, 680)
+    window.vertical_splitter.setSizes([450, 175])
+    left.redraw()
+    right.redraw()
+    qapp.processEvents()
+    area = window.results.graph_pair
+    scrollbar = area.verticalScrollBar()
+    assert scrollbar.maximum() > 0
+    scrollbar.setValue(scrollbar.maximum())
+    for plot in (left, right):
+        bottom = plot.canvas.mapTo(area.viewport(), QPoint(0, plot.canvas.height() - 1))
+        assert 0 <= bottom.y() < area.viewport().height()
+    window.toggle_results_action.setChecked(False)
+    assert not left.timer.isActive() and not right.timer.isActive()

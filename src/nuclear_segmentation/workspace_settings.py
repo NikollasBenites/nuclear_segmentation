@@ -8,6 +8,7 @@ from qtpy.QtCore import QByteArray, QSettings
 from qtpy.QtGui import QGuiApplication
 
 
+DEFAULT_RESULTS_HEIGHT = 380
 SETTINGS_VERSION = 1
 SETTINGS_GROUP = f"workspace/v{SETTINGS_VERSION}"
 
@@ -25,11 +26,12 @@ class WorkspaceSnapshot:
     expanded_right: int = 350
     manual_review: bool = False
     results_visible: bool = False
-    results_height: int = 210
+    results_height: int = DEFAULT_RESULTS_HEIGHT
     results_tab: str = ""
     project_sections: tuple[tuple[str, bool], ...] = ()
     workflow_subpages: tuple[tuple[str, str], ...] = ()
     proofreading_sections: tuple[tuple[str, bool], ...] = ()
+    layers_split: bytes = b""
 
 
 class WorkspaceSettings:
@@ -74,6 +76,7 @@ class WorkspaceSettings:
             geometry=geometry,
             window_state=state if isinstance(state, QByteArray) else QByteArray(),
             splitter_sizes=sizes,
+            layers_split=bytes(self.settings.value(self._key(slot, "layers_split"), QByteArray(), type=QByteArray)),
             expanded_left=self.settings.value(self._key(slot, "expanded_left"), 235, type=int),
             expanded_right=self.settings.value(self._key(slot, "expanded_right"), 350, type=int),
             navigation_collapsed=self.settings.value(
@@ -88,7 +91,7 @@ class WorkspaceSettings:
             workflow=workflow,
             manual_review=self.settings.value(self._key(slot, "manual_review"), False, type=bool),
             results_visible=self.settings.value(self._key(slot, "results_visible"), False, type=bool),
-            results_height=self.settings.value(self._key(slot, "results_height"), 210, type=int),
+            results_height=self.settings.value(self._key(slot, "results_height"), DEFAULT_RESULTS_HEIGHT, type=int),
             results_tab=str(self.settings.value(self._key(slot, "results_tab"), "")),
             project_sections=self._sections(slot, "project_sections"),
             proofreading_sections=self._sections(slot, "proofreading_sections"),
@@ -104,6 +107,7 @@ class WorkspaceSettings:
             "expanded_right": snapshot.expanded_right,
             "window_state": snapshot.window_state,
             "splitter_sizes": list(snapshot.splitter_sizes),
+            "layers_split": QByteArray(snapshot.layers_split),
             "navigation_collapsed": snapshot.navigation_collapsed,
             "navigation_visible": snapshot.navigation_visible,
             "context_visible": snapshot.context_visible,

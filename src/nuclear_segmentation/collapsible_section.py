@@ -24,7 +24,7 @@ class CollapsibleSection(QFrame):
         self.header.setText(title)
         self.header.setCheckable(True)
         self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.header.setIconSize(QSize(18, 18))
+        self.header.setIconSize(QSize(22, 22))
         self.header.setAccessibleName(f"{title} section")
         self.header.toggled.connect(self._set_expanded_from_button)
         root.addWidget(self.header)
