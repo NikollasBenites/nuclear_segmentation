@@ -597,6 +597,9 @@ class DesktopWindow(QMainWindow):
         self.workspace_menu.addAction(self.reset_layout_action)
         tools_menu = self.menuBar().addMenu("Tools")
         tools_menu.addAction("Preferences…", self.interface.preferences)
+        from . import processing_presets
+        tools_menu.addAction("Save Scientific Processing Preset…", partial(processing_presets.dialog, self, True))
+        tools_menu.addAction("Preview Scientific Processing Preset…", partial(processing_presets.dialog, self, False))
         help_menu = self.menuBar().addMenu("Help")
         help_menu.addAction("Documentation", self.interface.documentation)
         help_menu.addAction(self.about_action)

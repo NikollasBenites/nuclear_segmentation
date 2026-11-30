@@ -373,6 +373,10 @@ class SegmentationPanel(QWidget):
         return validate_config(config)
 
     def restore_settings(self, config):
+        from .processing_presets import INITIAL
+        base = defaults()
+        for key in INITIAL:
+            self._defaults[key] = config.get(key, base[key])
         self.model_name.setText(config["MODEL_NAME"])
         self.device.setCurrentIndex(self.device.findData(config["PROCESSING_DEVICE"]))
         self.mode.setCurrentIndex(self.mode.findData(config["CELLPOSE_DO_3D"]))
