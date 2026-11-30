@@ -145,6 +145,7 @@ class SessionMaskDisplay(QObject):
             if (self.preferences["geometry_revision"] != self.state.active_session.geometry_revision
                     or (role == "filtered" and label not in retained)):
                 self.preferences["mode"] = self._default_mode()
+        self.selection.invalidate_stale_selections()
         if filtered is not None:
             selected = self.selection.label_for_layer(filtered)
             if selected is not None and selected not in retained:

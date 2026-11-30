@@ -392,8 +392,7 @@ def test_close_project_cancel_clear_reopen_and_preserve_layout(qapp, tmp_path, m
         np.ones(cropped.standardized_shape[1:], dtype=np.uint8), name="Review masks"
     )
     window.embedding.viewer.layers.selection.active = labels
-    window.mask_selection._selected_by_layer[labels] = 1
-    window.mask_selection._emit_selection()
+    window.mask_selection.restore_selection(labels, 1)
     panel = window.context_panel.preprocessing_page
     assert window.normalization.calculate(panel.normalization_options())
     _wait(qapp, lambda: not window.normalization.busy)

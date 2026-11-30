@@ -9,6 +9,8 @@ from .matching_pair import MATCHING_LAYER
 
 
 INTERNAL_HIGHLIGHT_KEY = "nucytoseg_selection_highlight"
+HIGHLIGHT_COLOR = "#63d9d0"
+HIGHLIGHT_OPACITY = 0.8
 
 
 def bounded_highlight(layer, selected, bounds=None, *, padding=1):
@@ -64,6 +66,7 @@ class MaskSelectionController(QObject):
 
     selection_changed = Signal(object, object)
     selection_cleared = Signal(object)
+    review_appearance_changed = Signal()
     status_changed = Signal(str)
 
     def __init__(self, viewer, parent: QObject | None = None):
@@ -72,7 +75,8 @@ class MaskSelectionController(QObject):
         self._tool = "pan_zoom"
         self._review_layer = None
         self._highlight_layer = None
-        self._selected_by_layer: dict[object, int] = {}
+        self._highlight_source = None
+        self._selected_by_layer = {}
         self._updating_overlay = False
         self._disposed = False
         viewer.layers.selection.events.active.connect(self._on_active_layer_changed)
@@ -97,8 +101,11 @@ class MaskSelectionController(QObject):
 
     @property
     def selected_mask_id(self) -> int | None:
-        layer = self.selected_layer
-        return None if layer is None else self._selected_by_layer.get(layer)
+        return self.label_for_layer(self.selected_layer)
+
+    @property
+    def review_enabled(self):
+        return self._tool == "review"
 
     def set_tool(self, tool: str) -> None:
         if tool == self._tool:
@@ -125,8 +132,12 @@ class MaskSelectionController(QObject):
             layer.mouse_drag_callbacks.append(self._on_mouse_press)
         layer.events.visible.connect(self._on_review_visibility_changed)
         layer.events.name.connect(self._on_review_name_changed)
-        selected = self._selected_by_layer.get(layer)
-        if selected is not None and layer.visible:
+        layer.events.opacity.connect(self._on_review_appearance_changed)
+        layer.events.colormap.connect(self._on_review_appearance_changed)
+        layer.events.show_selected_label.connect(self._on_review_appearance_changed)
+        layer.events.selected_label.connect(self._on_review_appearance_changed)
+        selected = self.label_for_layer(layer)
+        if self._label_visible(layer, selected):
             self._update_highlight(layer, selected)
 
     def _deactivate_review_layer(self) -> None:
@@ -136,17 +147,33 @@ class MaskSelectionController(QObject):
                 layer.mouse_drag_callbacks.remove(self._on_mouse_press)
             layer.events.visible.disconnect(self._on_review_visibility_changed)
             layer.events.name.disconnect(self._on_review_name_changed)
+            layer.events.opacity.disconnect(self._on_review_appearance_changed)
+            layer.events.colormap.disconnect(self._on_review_appearance_changed)
+            layer.events.show_selected_label.disconnect(self._on_review_appearance_changed)
+            layer.events.selected_label.disconnect(self._on_review_appearance_changed)
         self._remove_highlight()
         self._review_layer = None
 
     def _on_review_visibility_changed(self, event=None) -> None:
-        layer = self._review_layer
-        self._remove_highlight()
-        if layer is not None and layer.visible:
-            selected = self._selected_by_layer.get(layer)
-            if selected is not None:
-                self._update_highlight(layer, selected)
+        self._on_review_appearance_changed()
         self._emit_selection()
+
+    @staticmethod
+    def _label_visible(layer, value):
+        if layer is None or not layer.visible or layer.opacity <= 0 or value is None:
+            return False
+        color = layer.get_color(value)
+        return color is not None and color[3] > 0
+
+    def _on_review_appearance_changed(self, event=None):
+        layer = self._review_layer
+        selected = self.label_for_layer(layer)
+        if self._label_visible(layer, selected):
+            if self._highlight_layer is None:
+                self._update_highlight(layer, selected)
+        else:
+            self._remove_highlight()
+        self.review_appearance_changed.emit()
 
     def _on_review_name_changed(self, event=None) -> None:
         self._emit_selection()
@@ -172,7 +199,11 @@ class MaskSelectionController(QObject):
         if self.viewer.dims.ndisplay == 3 and event.view_direction is None:
             self.status_changed.emit("3D selection unavailable for this camera event")
             return
-        value = pick_world_label(layer, event.position, event.dims_displayed, event.view_direction)
+        visible_ids = {layer.selected_label} if layer.show_selected_label else None
+        value = pick_world_label(layer, event.position, event.dims_displayed, event.view_direction,
+                                 visible_ids=visible_ids)
+        if not self._label_visible(layer, value):
+            value = None
         self.select_mask(layer, value)
 
     @staticmethod
@@ -237,8 +268,10 @@ class MaskSelectionController(QObject):
         if selected == background:
             self.clear_selection(layer)
             return None
-        self._selected_by_layer[layer] = selected
-        self._update_highlight(layer, selected)
+        reuse = self.label_for_layer(layer) == selected and self._highlight_source is layer.data
+        self._selected_by_layer[layer] = (self._owner(layer), selected)
+        if not reuse:
+            self._update_highlight(layer, selected)
         self._emit_selection()
         self.status_changed.emit(f"Selected Mask ID: {selected}")
         return selected
@@ -255,8 +288,8 @@ class MaskSelectionController(QObject):
             overlay = self.viewer.add_labels(
                 crop,
                 name="Selected mask highlight",
-                colormap={None: "transparent", 0: "transparent", 1: "#63d9d0"},
-                opacity=0.8,
+                colormap={None: "transparent", 0: "transparent", 1: HIGHLIGHT_COLOR},
+                opacity=HIGHLIGHT_OPACITY,
                 blending="translucent",
                 affine=affine,
                 metadata={INTERNAL_HIGHLIGHT_KEY: True},
@@ -264,6 +297,8 @@ class MaskSelectionController(QObject):
             overlay.editable = False
             overlay.contour = 2 if self.viewer.dims.ndisplay == 2 else 0
             self._highlight_layer = overlay
+            if isinstance(layer.data, np.ndarray) and not layer.data.flags.writeable:
+                self._highlight_source = layer.data
             if active in self.viewer.layers:
                 self.viewer.layers.selection.active = active
         finally:
@@ -272,6 +307,7 @@ class MaskSelectionController(QObject):
     def _remove_highlight(self) -> None:
         overlay = self._highlight_layer
         self._highlight_layer = None
+        self._highlight_source = None
         if overlay is None or overlay not in self.viewer.layers:
             return
         active = self.viewer.layers.selection.active
@@ -287,15 +323,28 @@ class MaskSelectionController(QObject):
         self._selected_by_layer.pop(event.value, None)
         if event.value is self._highlight_layer:
             self._highlight_layer = None
+            self._highlight_source = None
         if event.value is self._review_layer:
             self._deactivate_review_layer()
 
+    @staticmethod
+    def _owner(layer):
+        return tuple(layer.metadata.get(key) for key in ("project_id", "session_id", "geometry_revision"))
+
     def label_for_layer(self, layer):
-        return self._selected_by_layer.get(layer)
+        record = self._selected_by_layer.get(layer)
+        if record is not None and record[0] == self._owner(layer):
+            return record[1]
+
+    def invalidate_stale_selections(self):
+        """A session layer can be reused when a new geometry revision is published."""
+        for layer in tuple(self._selected_by_layer):
+            if self.label_for_layer(layer) is None:
+                self.clear_selection(layer)
 
     def restore_selection(self, layer, label):
         """Reconnect a saved selection to its newly created Labels layer."""
-        self._selected_by_layer[layer] = label
+        self._selected_by_layer[layer] = (self._owner(layer), label)
         if not layer.visible:
             return
         if self.viewer.layers.selection.active is not layer:
@@ -323,8 +372,7 @@ class MaskSelectionController(QObject):
 
     def _emit_selection(self) -> None:
         layer = self.selected_layer
-        selected = None if layer is None else self._selected_by_layer.get(layer)
-        self.selection_changed.emit(layer, selected)
+        self.selection_changed.emit(layer, self.label_for_layer(layer))
 
     def dispose(self) -> None:
         if self._disposed:

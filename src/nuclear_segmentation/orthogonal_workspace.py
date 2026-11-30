@@ -2,6 +2,7 @@
 
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.colors import to_rgba
 from matplotlib.figure import Figure
 from qtpy.QtCore import QSignalBlocker, QTimer
 from qtpy.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QPushButton,
@@ -10,9 +11,14 @@ from qtpy.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QPushButton,
 from .design_system import THEMES, style_plot_type
 from .counting_inspector import SECTIONS, section
 from .geometry_edit import effective_masks
+from .mask_selection import HIGHLIGHT_COLOR, HIGHLIGHT_OPACITY
+from .runtime import validate_roi_geometry
 from .sampling_scene import SamplingScene
 from .sampling_geometry import COLORS, annotate, overview, sampling_preview
 from .ui_layout import fit_combo_text
+
+
+HIGHLIGHT_RGBA = np.rint(np.array(to_rgba(HIGHLIGHT_COLOR, HIGHLIGHT_OPACITY)) * 255).astype(np.uint8)
 
 
 class OrthogonalWorkspace(QWidget):
@@ -22,6 +28,7 @@ class OrthogonalWorkspace(QWidget):
         self.state = window.project_state
         self.review = window.context_panel.mask_review_page
         self.viewer = window.embedding.viewer
+        self.selection = window.mask_selection
         self.scene = SamplingScene(window)
         self.grid = None
         self._disposed = False
@@ -103,6 +110,9 @@ class OrthogonalWorkspace(QWidget):
         self.viewer.dims.events.ndisplay.connect(self._scene_changed)
         self.viewer.dims.events.order.connect(self._scene_changed)
         self.viewer.mouse_drag_callbacks.append(self._main_pick)
+        self.selection.selection_changed.connect(self.schedule)
+        self.selection.review_appearance_changed.connect(self._appearance_changed)
+        window.mask_display.changed.connect(self.schedule)
         for signal in (self.state.active_session_changed, self.state.changed,
                        self.state.channels_changed, self.state.calibration_changed,
                        self.state.z_correction_changed, window.image_preparation.prepared_changed,
@@ -227,12 +237,78 @@ class OrthogonalWorkspace(QWidget):
 
     def pick(self, event):
         axes = self.views.get(event.inaxes)
-        if axes is None or event.xdata is None or event.ydata is None or event.button != 1:
+        if (axes is None or self.grid is None or event.xdata is None
+                or event.ydata is None or event.button != 1):
             return
+        voxel = [field.value() for field in self.fields]
         for axis, value in zip(axes, (event.ydata, event.xdata)):
+            voxel[axis] = int(np.floor(value / self.state.voxel_spacing_zyx_um[axis] + .5))
             with QSignalBlocker(self.fields[axis]):
-                self.fields[axis].setValue(int(np.floor(value / self.state.voxel_spacing_zyx_um[axis] + .5)))
+                self.fields[axis].setValue(voxel[axis])
         self._navigate()
+        layer = self._review_layer()
+        if layer is None:
+            return
+        local = np.asarray(voxel) - (0, *self.state.working_offset_yx)
+        value = None
+        if np.all(local >= 0) and np.all(local < layer.data.shape):
+            labels, shown, _, _ = self._mask_pixels(layer, self._measurements(), tuple(local))
+            if shown:
+                value = labels
+        self.selection.select_mask(layer, value)
+
+    def _review_layer(self):
+        state = self.state
+        display = self.window.mask_display
+        layer = self.selection.selected_layer
+        if (not self.selection.review_enabled or layer is None or layer.opacity <= 0
+                or str(layer.mode) != "pan_zoom" or display.suspended or self.window.geometry_panel.busy
+                or self.window._import_thread is not None
+                or self.grid is None or self.grid is not state.working_dataset
+                or not state.owns_mask_layer(layer)
+                or not any(layer is display.layers.get(role) for role in ("raw", "edited", "filtered"))):
+            return None
+        spacing = state.voxel_spacing_zyx_um
+        try:
+            validate_roi_geometry(layer, spacing, self.grid.standardized_shape[1:],
+                                  translate=np.asarray((0, *state.working_offset_yx)) * spacing)
+        except ValueError:
+            return None
+        return layer
+
+    def _measurements(self):
+        state = self.state
+        result = state.filtering_result
+        if (result is not None and state.filtering_is_current and state.segmentation_is_current
+                and (not self.review.filters_pending or self.review.filter_settings() == result["settings"])
+                and tuple(result["raw_mask_shape"]) == self.grid.standardized_shape[1:]):
+            return result
+
+    def _mask_pixels(self, layer, result, key):
+        """Apply identical visibility rules to a single voxel or a displayed plane."""
+        measured = effective_masks(self.state.segmentation_result)[key] if result is not None else None
+        if layer is None:
+            labels = measured
+            shown = labels != 0
+        else:
+            labels = layer.data[key]
+            shown = (labels != 0) & (layer.colormap.map(labels)[..., 3] > 0)
+        retained = excluded = False
+        show_retained = self.options["retained"].isChecked()
+        show_excluded = self.options["excluded"].isChecked()
+        if result is not None:
+            retained = (labels != 0) & (result["filtered_masks"][key] == labels)
+            excluded = (labels != 0) & (measured == labels) & ~retained
+            if not show_retained:
+                shown &= ~retained
+            if not show_excluded:
+                shown &= ~excluded
+        return labels, shown & (show_retained or show_excluded), retained, excluded
+
+    def _appearance_changed(self):
+        for axis in self.views:
+            self._images.pop((axis, "overlay"), None)
+        self.schedule()
 
     def assign(self, key):
         if self.grid is not None and self.state.active_session.scientific_role == "nuclear":
@@ -361,11 +437,9 @@ class OrthogonalWorkspace(QWidget):
         geometry, status = sampling_preview(self.window)
         self.key_label.setVisible(geometry is not None and self.width() >= 800)
         visible = {key: action.isChecked() for key, action in self.options.items()}
-        result = state.filtering_result
-        eligible = (result is not None and state.filtering_is_current and state.segmentation_is_current
-                    and (not self.review.filters_pending or self.review.filter_settings() == result["settings"])
-                    and tuple(result["raw_mask_shape"]) == tuple(shape))
-        labels = effective_masks(state.segmentation_result) if eligible else None
+        result = self._measurements()
+        layer = self._review_layer()
+        selected = self.selection.label_for_layer(layer)
         roi = state.scientific_roi if state.scientific_roi_reviewed and state.active_session.roi_grid_compatible else None
         if roi is not None and roi.shape != tuple(shape):
             roi = None
@@ -380,22 +454,27 @@ class OrthogonalWorkspace(QWidget):
                 self._annotations[axis] = annotate(axis, geometry, horizontal=True, tissue=visible["tissue"],
                                                    guards=visible["guard"], effective=visible["effective"])
             fixed = next(a for a in range(3) if a not in axes)
-            overlay_key = (id(result), id(roi), eligible, pos[fixed], visible["roi"], visible["excluded"],
-                           visible["retained"], tuple(origin), tuple(shape))
+            overlay_key = (state.active_session_id, state.active_session.geometry_revision,
+                           id(result), id(roi), self.selection.review_enabled, id(layer),
+                           id(layer.data) if layer is not None else None, selected,
+                           pos[fixed], visible["roi"], visible["excluded"], visible["retained"],
+                           tuple(origin), tuple(shape))
             if self._images.get((axis, "overlay")) != overlay_key:
                 size = tuple(shape[list(axes)])
                 rgba = np.zeros((*size, 4), dtype=np.uint8)
                 if roi is not None and visible["roi"]:
                     rgba[section(roi, axes, pos)] = (129, 143, 209, 65)
-                if eligible and (visible["excluded"] or visible["retained"]):
-                    retained = section(result["filtered_masks"], axes, pos) != 0
-                    if visible["retained"]:
-                        rgba[retained] = (66, 203, 120, 130)
-                    if visible["excluded"]:
-                        excluded = (section(labels, axes, pos) != 0) & ~retained
-                        rgba[excluded] = (225, 107, 153, 125)
+                if layer is not None or (result is not None and not self.selection.review_enabled):
+                    key = tuple(pos[a] if a == fixed else slice(None) for a in range(3))
+                    labels, shown, retained, excluded = self._mask_pixels(layer, result, key)
+                    rgba[shown] = (135, 160, 190, 125)
+                    if result is not None:
+                        rgba[shown & retained] = (66, 203, 120, 130)
+                        rgba[shown & excluded] = (225, 107, 153, 125)
                         rows, cols = np.ogrid[:size[0], :size[1]]
-                        rgba[excluded & ((rows + cols) % 4 == 0), 3] = 40
+                        rgba[shown & excluded & ((rows + cols) % 4 == 0), 3] = 40
+                    if selected is not None:
+                        rgba[shown & (labels == selected)] = HIGHLIGHT_RGBA
                 extent = axis.images[0].get_extent()
                 if len(axis.images) == 1:
                     axis.imshow(rgba, extent=extent, origin="lower", interpolation="nearest", zorder=2)
@@ -417,11 +496,12 @@ class OrthogonalWorkspace(QWidget):
             details.append(geometry.plane_description(pos[0]))
             if not geometry.effective.any():
                 details.append("Empty effective volume")
-        if eligible:
-            label = int(labels[tuple(pos)])
-            if label:
-                classification = "retained" if result["filtered_masks"][tuple(pos)] else "excluded"
-                details.append(f"ID {label} · {classification}")
+        if layer is not None or (result is not None and not self.selection.review_enabled):
+            label, shown, retained, excluded = self._mask_pixels(layer, result, tuple(pos))
+            if shown:
+                classification = " · retained" if retained else " · excluded" if excluded else ""
+                details.append(f"ID {int(label)}{classification}")
+        if result is not None:
             q = state.quantification_result
             if state.quantification_is_current and q:
                 if q["density_status"] == "valid":
@@ -430,7 +510,7 @@ class OrthogonalWorkspace(QWidget):
                     details.append("Density unavailable · empty sampling volume")
         elif self.window.filtering.busy:
             details.append("Calculating measurements…")
-        elif result is None:
+        elif state.filtering_result is None:
             details.append("Measurements unavailable")
         self.status.setText("   |   ".join(details))
         if geometry:
