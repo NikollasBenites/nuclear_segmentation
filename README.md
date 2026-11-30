@@ -2,7 +2,15 @@
 
 Run `nucytoseg` to open the PyQt6 workspace. Choose **New Project** to import microscopy data or **Open Project** to resume a native checkpoint. Use **Review & Proofreading** to inspect associations, correct mask geometry or record manual decisions. The Basic and Advanced profiles share project data, parameters and history.
 
-[Phase 3A implementation and screenshots](PHASE_3A_IMPLEMENTATION.md) · [Native validation checklist](PHASE_3A_NATIVE_VALIDATION.md) · [Phase 3 roadmap](PHASE_3_UX_ROADMAP.md)
+### Integrated Phase 3 workflow
+
+- Restore the tools, results or context panel with its arrow below the viewer. The same controls work with Tab and Space after collapse. Focus Mode restores the preceding workspace.
+- In **Quantification**, accept the nuclear counting ROI in **Mask Review → ROI & Counting**, then open **Inspect counting volume**. Navigate three calibrated sections or enable the 3D overview. Inspect compartment measurements for retained nuclear marker intensities and, after selecting a compatible measured pair, cytoplasmic volume fraction.
+- Under **Tools**, save a processing preset or export profile as JSON. Preview the changes before applying them. The processing preset supplies pending controls for an explicitly executed analysis.
+- Use **File → Save Portable Project Copy** to copy the acquisition and checkpoint together. Move the entire new folder. Scientific Export can write exact-ID masks, original and prepared fluorescence, reviewed association/quantification outputs and NGFF 0.4 pyramids. Install the existing `zarr` extra for NGFF. Use **syGlass TIFF exchange** and **Tools → Compare Returned syGlass Mask** to inspect an external proofreading result.
+- Cytoplasmic object density and marker-positive fraction await agreed scientific definitions. Pyramids serve as read-only references during full-resolution proofreading. The syGlass workflow exchanges files with a separately installed application.
+
+[Phase 3 completion report and screenshots](PHASE_3_INTEGRATION.md) · [Consolidated macOS and Windows checklists](PHASE_3_NATIVE_VALIDATION.md) · [Phase 3A implementation](PHASE_3A_IMPLEMENTATION.md) · [Phase 3 roadmap](PHASE_3_UX_ROADMAP.md)
 
 > GUI maintenance, 2026-10-19 (version remains 1.0.1): the analysis panel now
 > provides Filters, Density and auto-updating Graphs tabs. Long density and

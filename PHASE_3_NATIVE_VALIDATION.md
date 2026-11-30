@@ -1,0 +1,53 @@
+# Phase 3 native validation
+
+Use the final feature-branch revision for one session on each platform. In the tables, mark each row **Pass**, **Fail** (with issue and reproduction), or **Unavailable** (with reason). Both native sessions are pending. Keep the original acquisitions, checkpoints and reference exports available read-only. Record the tested Git SHA, OS, hardware, Python, Qt/PyQt6, napari, renderer/driver, Cellpose version/device, monitor scales, dataset ID and evidence directory.
+
+## Shared specimen and expected results
+
+Use a calibrated multichannel TIFF and, where available, a Leica LIF with a chosen series/timepoint. Include an irregular ROI, anisotropic Z spacing, an offset crop, a boundary-touching nucleus, a nuclear/cytoplasmic measured pair and an unrelated session. Include a below-minimum association candidate, a shared target, an excluded neighbor, a saved geometry edit and a reviewed decision. Compare the approved macOS baseline export and checkpoint with copies reopened at the handoff revision. Keep a uint32 label above 65535 for the exact-ID export test and a separate uint16-compatible pair for the syGlass exchange.
+
+Use these specific observations when recording each platform's results.
+
+| Check | Action and expected evidence |
+| --- | --- |
+| A. Start and navigation | Launch the installed `nucytoseg`. Create, cancel import, open an older project and reopen a recent one. Switch Basic/Advanced, objective, role and active session. Walk stages by keyboard. Check titles, prerequisites, skip/recovery guidance, visible focus and independently retained pending settings. |
+| B. Three local controls | At 1024 × 680 and a larger size, resize each panel. Click its local arrow to hide it, click the same visible arrow to reopen it, then repeat with Space. Test left/right/bottom separately and all collapsed. Check tooltips, accessible names, arrow directions and exact expanded dimensions. Sort a table, select a high ID, scroll and change results tab first. Check each survives. |
+| C. Presentation state | In Light and Dark, try every layout preset, save/restore a custom layout and enter/leave Focus Mode from it. Compare actual splitter sizes, visible panels, selection, session, slice, zoom, limits, colormap, scale bar, ROI and executed parameters. Restart, restore and reset workspace settings. |
+| D. Scientific execution | Import TIFF and LIF where available. Verify series, timepoint, channel names/order, calibration and crop offset. Run nuclear and cytoplasmic processing on the recorded device. Exercise preparation, per-channel Z correction, normalization, filters and a failed/obsolete job. Compare measurement tables, QC histograms/ECDFs, detached graphs and logs. |
+| E. Counting and metrics | Accept the irregular ROI. Compare nuclear and both matched nuclear densities, eligible IDs and denominator against the reference. In Quantification click each section and navigate by keyboard. Check crosshairs and tissue/guard planes after changing side/depth. Check calibrated 3D, physical extent, eligible/excluded ID and effective ROI volume. Independently count retained cytoplasmic voxels inside the effective ROI and divide by all effective ROI voxels. Independently average a marker channel over a complete retained nucleus and verify any executed background subtraction. Inspect empty, stale and unpaired cases. |
+| F. Association review | Pick from either population in 2D and rotated 3D. Check candidates, classes, threshold display, Previous/Next, Follow Selection, isolate, focus, stable IDs and unrelated-session isolation. Confirm, override and undo a manual decision with comments. Change thresholds, membership and geometry. Check stale outcomes withdraw and current results can be recalculated. |
+| G. Protected geometry | With an excluded neighbor, preview protected paint and erase, split, guided watershed, both merge routes and removal. Cancel, apply, undo, redo, save, reopen and use saved Undo. Compare exact level-zero IDs, transaction owner, before/after geometry and history. View an exported multiscale reference during editing and verify only the full-resolution owned preview accepts strokes. |
+| H. Presets and export | Save processing and export JSONs. Preview differences, cancel, apply and reopen. Check pending controls, previous executed provenance and independent scientific export selections. Export original/prepared images, two retained masks, per-object/evidence tables, manual decisions, density, QC and compartment metrics. Compare dtype, ordering, scale, crop offset, high IDs and denominators. Withdraw a prerequisite and check stale components are blocked. |
+| I. Native projects | Save and Save As, duplicate as a portable copy, move the whole folder and reopen with the original acquisition unavailable. Test relative path lookup, missing-source relink, same-name wrong bytes, Unicode paths, a v1 Save As and recovery from an invalid checkpoint on a disposable copy. Compare geometry, history, ROI, pending/executed settings and decisions. Check locking in a second process and keep the last complete checkpoint after a failed save. |
+| J. Exchange and NGFF | Open working and prepared NGFF 0.4 stores in an independent reader. Compare CZYX/ZYX axes, channel order, crop translation, scaling, odd-sized levels and exact level-zero high IDs. For syGlass, use a supported installed release, load the paired fluorescence and mask, confirm orientation/landmarks, save an unchanged TIFF and then one known one-voxel edit. Compare both with the manifest. Try a high-ID TIFF exchange and check its range diagnostic. Record external software/version and any unavailable steps. |
+| K. Responsiveness and closing | Record elapsed time, peak RSS and peak disk use for a representative large stack during open, inspection, export and packaging. Check repaint, keyboard access, unsaved prompts, stale jobs and clean shutdown. Reopen the last complete project and compare its scientific records. |
+
+## Native macOS checklist
+
+| Session item | Result / evidence |
+| --- | --- |
+| A–C. Welcome, navigation, all three local arrows, layouts, Focus Mode and themes | Pending |
+| D–E. Device-backed workflows, orthogonal counting and independent measurements | Pending |
+| F–G. 2D/3D picks, decisions, protected editing and saved Undo | Pending |
+| H–I. Presets, export, legacy/native checkpoints, relink and portable move | Pending |
+| J–K. NGFF, installed syGlass exchange where available, resource measurements and shutdown | Pending |
+| Use VoiceOver to identify and operate the collapsed arrows, coordinate controls and modal dialogs. Check ⌘ shortcuts and system menu while the graph window owns focus. | Pending |
+| Move the application between Retina and an external display, change scale, disconnect the display and restart. Check pane dimensions, visible focus and mouse picking. Record Intel/Apple Silicon and CPU/MPS result. | Pending |
+| Open a portable project produced on Windows. Compare acquisition digest, geometry, physical units, IDs and reviewed outcomes with the sender's record. | Pending |
+
+Tester, tested revision, build/environment, evidence paths, issue references and sign-off: pending.
+
+## Native Windows checklist
+
+| Session item | Result / evidence |
+| --- | --- |
+| A–C. Welcome, navigation, all three local arrows, layouts, Focus Mode and themes | Pending |
+| D–E. Device-backed workflows, orthogonal counting and independent measurements | Pending |
+| F–G. 2D/3D picks, decisions, protected editing and saved Undo | Pending |
+| H–I. Presets, export, legacy/native checkpoints, relink and portable move | Pending |
+| J–K. NGFF, installed syGlass exchange where available, resource measurements and shutdown | Pending |
+| Use Narrator, Tab/Space and Ctrl shortcuts in the main, graph and modal windows. Repeat mouse picks, panel restoration and focus at 100% and 150%, across mixed-DPI displays and after monitor removal. | Pending |
+| Test Unicode and long paths, cross-drive external sources, file dialogs, concurrent locks, atomic replacement and permissions errors. Record GPU driver, OpenGL renderer, CPU/CUDA result and installed syGlass file association. | Pending |
+| Open a portable project produced on macOS. Compare acquisition digest, geometry, physical units, IDs and reviewed outcomes with the sender's record. | Pending |
+
+Tester, tested revision, build/environment, evidence paths, issue references and sign-off: pending.

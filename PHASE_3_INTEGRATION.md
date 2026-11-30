@@ -1,4 +1,25 @@
-# NuCytoSeg Phase 3 integration
+# NuCytoSeg Phase 3 completion report
+
+The supported Phase 3 work is ready for consolidated native validation. The local panel controls, orthogonal counting workspace, two descriptive measurements, processing presets, portable checkpoints, export profiles and NGFF pyramids are implemented. The two scientific definitions awaiting approval, coarse-resolution brush geometry and native syGlass binding are listed with their evidence below. [Native macOS and Windows checklists](PHASE_3_NATIVE_VALIDATION.md)
+
+## Revisions and implementation record
+
+Development took place on `feature/nucytoseg-qt6-shell`. The starting worktree was clean. The feature started at `9ef61e79410a1e6ae16bfd78e1d75140a48ae232`. Its ancestry includes the native macOS-validated scientific baseline `0a5aa3d595fb573f9950bebcf6e80541c847676c`. The protected main reference at entry was `2fed532706aa56122fe7091586722d643fc189b7`. The final executable revision is **`57414254bff0c70100e071a67d11d870bcb27d4d`**. Its immediate successor, **Publish integrated Phase 3 evidence and consolidated native checklists**, contains the documentation handoff. Resolve that revision using `git log -1 --format=%H -- PHASE_3_NATIVE_VALIDATION.md` on the delivered branch. Each platform needs only the final checkout. [Handoff revision history](https://github.com/NikollasBenites/nuclear_segmentation/commits/feature/nucytoseg-qt6-shell/PHASE_3_NATIVE_VALIDATION.md)
+
+Application filenames in the table are relative to `src/nuclear_segmentation/`. Test modules live under `tests/`.
+
+| Phase | Commit | Changed implementation and focused coverage |
+| --- | --- | --- |
+| 3A.4 | `77e4ad5` | `desktop_window.py`, `workflow_navigation.py`, `workspace_settings.py` own layout and persistent controls. `test_results_workspace.py` exercises local mouse and keyboard restoration. |
+| 3B.1 | `592d9f7` | `counting_inspector.py` reads the measured grid through `quantification_panel.py`. `test_counting_inspector.py` exercises physical coordinates and guard eligibility. |
+| 3B.2 | `874888a` | `compartment_metrics.py` consumes published measurements. `analysis_objectives.py`, the quantification panel and scientific export panel/worker expose independent outputs. `test_compartment_metrics.py` checks independent reference values. |
+| 3B.3 | `1058025` | `settings_documents.py` handles preview and portable JSON. `processing_presets.py` and `segmentation_panel.py` capture validated pending state. `test_processing_presets.py` covers compatibility, rejection and checkpoint retention. |
+| 3B.4 | `963e878` | `native_project.py` and desktop File actions support relative sources and a portable copy. `test_project_portability.py` exercises relocation and exact IDs. |
+| 3B.5 | `5f84932` | `export_profiles.py`, `image_export_panel.py` and `image_export_workspace.py` extend the existing scientific export. `test_export_profiles.py` checks independent selections and outputs. |
+| 3B.6 | `26bf640` | `ngff_export.py` writes aligned pyramids. `core.py` extends cache validity and optional lazy access. `test_ngff_export.py` covers arrays, metadata and embedded rendering. |
+| 3B.7 | `c36df87` | `geometry_panel.py` and `preview_history.py` enforce full-resolution ownership. `test_protected_brush.py` includes a multiscale reference. |
+| 3B.8 | `b8ad3c4` | `syglass_files.py`, export controls and desktop Tools actions implement the TIFF exchange. `test_syglass_files.py` checks an unchanged return and a new ID. |
+| 3C | `5741425` | Fixed the position of the three arrows and the 3D plot extent after screenshot review. Updated `interface_profiles.py` to guide occupancy through a measured pair, moved full-volume inspection to the existing project worker and included executed per-channel backgrounds in export. `image_import.py` and the project loader distinguish a relative-path fingerprint conflict so an available verified original can still reopen. Added integration assertions and two screenshots. |
 
 ## 3A.4 panel restoration
 
@@ -37,7 +58,7 @@ Applying updates pending controls and ordinary preview validity. Scientific proc
 
 Save As continues to create a new project identity and switch to that copy. File → Save Portable Project Copy writes a separate folder with the acquisition under assets, an independent native checkpoint and a verified SHA-256. Copying reads in 1 MiB blocks. The active project and its dirty state stay available. Move the whole folder. A conventional checkpoint records a POSIX relative path alongside its source path when the source and destination share a filesystem drive. Opening tries the relative file, the recorded location and the existing missing-source relink workflow. Explicit replacements still require the original digest, series, channels, grid and data type.
 
-The optional source field fits the v2 reader. The v1 conversion uses Save As. Existing locking, temporary archive replacement and scientific validation remain active. Allow disk space for the acquisition plus a full checkpoint, and for the previous checkpoint during an ordinary save. Opening restores arrays into memory. Interruption can leave an unpublished temporary file or an incomplete new directory. Reopen the last complete checkpoint or create a fresh destination.
+The optional source field fits the v2 reader. The v1 conversion uses Save As. If the relative file has the wrong fingerprint, the loader tests an available recorded original. Existing locking, temporary archive replacement and scientific validation remain active. Allow disk space for the acquisition plus a full checkpoint, and for the previous checkpoint during an ordinary save. Opening restores arrays into memory. Interruption can leave an unpublished temporary file or an incomplete new directory. Reopen the last complete checkpoint or create a fresh destination.
 
 33 native-project, relocation, association and saved-geometry tests passed on Linux. An external acquisition and a self-contained Unicode-named bundle both reopened after moving, including exact uint32 ID 90000. Three Phase 3A checkpoints produced identical normalized scientific records and array hashes with the old and new desktop loaders.
 
@@ -70,3 +91,83 @@ The vendor documents project creation, TIFF conversion and mask block retrieval.
 Select **syGlass TIFF exchange** for the retained nuclear mask and aligned multichannel fluorescence. Use the image's OME-TIFF and conversion JSON, the calibrated uint16 mask and syglass_exchange.json. Open the fluorescence in syGlass, verify channel order, scale and landmarks, and import the mask on that grid. Preserve integer IDs and export full-resolution grayscale labels. Tools → Compare Returned syGlass Mask checks the exported reference fingerprint, stack geometry, changed voxel count and added/removed IDs plane by plane. This comparison cannot certify external orientation or calibration. Apply reviewed changes through the existing geometry transaction. IDs above 65535 require an exact-ID format outside this TIFF route. Tools can ask the OS to open an explicitly selected existing .syg file through its registered application.
 
 Nine export and exchange tests passed. They included an unchanged TIFF return, a one-voxel new ID, the 16-bit limit and preservation of the current scientific labels. Actual vendor software and headset validation remain pending.
+
+
+## Phase 3C validation evidence
+
+Automated execution used Linux x86-64, Python 3.12.14, PyQt6 6.11.0, Qt 6.11.2, napari 0.10.0, VisPy 0.17.0, NumPy 2.5.4, pandas 3.1.1 and Zarr 2.18.7. Xorg with software OpenGL provided a display for the real embedded canvas. Baseline and final collection used the same installed environment. The historical launcher/workflow group and live plots ran in separate processes, following the Phase 3A regression procedure. The two other groups split test files alphabetically before `test_matching_explorer.py` and excluded those independently run groups. Each collected test occurs once in the full gate.
+
+| Linux gate | Early files | Late files | Workflow and appearance | Live plots | Distinct results |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Phase 3A at `9ef61e7` | 226 | 218 | 12 | 4 | 460 passed and 13 scientific subtests passed |
+| Final executable tree at `5741425` | 231 | 228 | 12 | 4 | **475 passed and 13 scientific subtests passed** |
+
+Final collection found 475 tests in 56 files. All ran. The 15 additional tests extend the baseline suite. There were zero failures or skips in the final grouped run. Shorter phase, offscreen, high-DPI and comparison runs overlap this total. The intermittent preprocessing timeout documented at entry did not recur in either complete gate.
+
+| Evidence type | Coverage and scope |
+| --- | --- |
+| Scientific unit tests | Counting rules by guard side, filter eligibility, matched density with partial/empty populations, clipped occupancy and whole-mask intensity. The independent fixture gives 15 µm³ occupied out of 33 µm³ sampled, 5/11 by volume. Two marker voxel intensities 5 and 11 give a mean of 8 AU and a corrected mean of 6 AU with background 2. |
+| Controller and persistence integration | Checkpoint versions, migration/Save As, wrong source identity, masks, reviewed decisions, actual scientific export workers, stale-input rejection, multiple sessions, invalid archives and save conflicts. Counts above include these tests. |
+| Headless Qt | A separate Qt offscreen run passed six workspace, processing-preset and export-profile cases with test viewer widgets. These repeat cases in the full gate. |
+| Embedded Qt/napari | Real QtViewer/VisPy coverage includes 2D and 3D picks, context menu dispatch, preview/protected paint, guided split/merge, theme/scene preservation and lazy NGFF image/label pyramids. A separate five-test 150% scale run included real embedded appearance and mouse/keyboard panel restoration. |
+| Native macOS | Pending for this revision. The earlier developer-validated scientific baseline is the reference for native comparison. |
+| Native Windows | Pending for this revision, including mixed DPI, GPU, locking, external application launch and inter-platform relocation. |
+
+To repeat the full gate, install the project with GUI, Zarr and test extras in the supported environment, select PyQt6 and use a functioning OpenGL display. From the repository root, the following groups reproduce the file partition. Each pytest process must succeed.
+
+```python
+from pathlib import Path
+import subprocess
+import sys
+
+files = sorted(Path("tests").glob("test_*.py"))
+special = {"test_workflow.py", "test_workspace_appearance.py", "test_live_plots.py"}
+ordinary = [p for p in files if p.name not in special]
+groups = [
+    [p for p in ordinary if p.name < "test_matching_explorer.py"],
+    [p for p in ordinary if p.name >= "test_matching_explorer.py"],
+    [Path("tests/test_workflow.py"), Path("tests/test_workspace_appearance.py")],
+    [Path("tests/test_live_plots.py")],
+]
+for group in groups:
+    subprocess.run([sys.executable, "-m", "pytest", "-q", *group], check=True)
+```
+
+### Cross-revision scientific comparison
+
+The old branch generated three native project fixtures. The desktop loaders at 0a5aa3d (the scientific baseline), 9ef61e7 (Phase 3A) and 5741425 (the delivered implementation) opened the same files against the same acquisition paths. After reopening, the harness captured scientific state, normalized mapping order, and hashed each packed array's bytes and the canonical record. UUIDs, scientific IDs, dtypes, geometry, decisions, settings, and executed provenance remained part of the comparison.
+
+| Phase 3A checkpoint | Packed arrays | SHA-256 of reopened record at all three revisions |
+| --- | ---: | --- |
+| Guided merge with saved geometry history | 10 | `15c3cf8ade88341cf5cac10dcba71ac8bb0250e6aa916e145d573fae37d0e83a` |
+| Processed checkpoint | 9 | `8671c0393dbe5b31908dd52d0ded76582913279b0fe2c5fb63f31c261bee8d8d` |
+| Reviewed associations | 7 | `a671ac5041d95a544b9e3c8158660e9e3ca671d1b967affe875e340af1853b64` |
+
+The deterministic exact-ID export fixture produced six byte-identical files across revisions, including its automatic classifications, sparse intersections and high-ID measurement CSVs. Its review records and summary are intentionally empty. The complete reviewed sampling export test independently exercises both matched density denominators, partial manual review, explicit targets, timestamped history and the stale-export guard.
+
+A fourth Phase 3A fixture was checkpointed with an accepted ROI and reviewed associations. After reopening on all three revisions under Linux, the scientific export workers produced five byte-identical CSVs. The two JSON files agreed on every field except the fresh export timestamps (`analysis_date` and `captured_utc`). All decision timestamps were preserved. The sample contained four eligible nuclei in 4.86 × 10⁻⁸ mm³, three automatic matches and two reviewed matches. This gives 61,728,395.06 and 41,152,263.37 nuclei/mm³, respectively. One nucleus fell below the overlap minimum, and two reviewed nuclei shared a target. These numbers describe a small synthetic grid.
+
+### Representative interface captures
+
+All captures use synthetic fluorescence and labels on the actual Linux desktop. In the first image the tools, results and context panels are collapsed at 1024 × 680. The three arrows below the image are still reachable.
+
+![Dark workspace with collapsed panels and three restoration arrows](docs/phase-3/collapsed-workspace.png)
+
+The Light counting inspector shows ten detected synthetic objects, eight eligible nuclei, a first-plane guard and the sampled 3D reference. Green and pink distinguish eligible and excluded labels. Cyan indicates the effective ROI, and amber indicates the guard.
+
+![Calibrated orthogonal sections and 3D overview of the reviewed sampling ROI](docs/phase-3/counting-volume.png)
+
+### Operational limits and dependencies
+
+- There are no additions to the package requirements or redistributable binary payloads. NGFF uses the existing optional Zarr 2/numcodecs extra. The Qt GUI, Matplotlib, napari, tifffile, NumPy and pandas were already dependencies. syGlass is separately installed and licensed.
+- The orthogonal inspector takes plane views of existing volumes and builds section-sized overlays. The 3D overview subsamples per axis. Voxel occupancy scans one plane at a time, and the GUI inspection runs in a worker. Measurements and original TIFF decoding still materialize data. The exporter can hold a per-object/per-channel table while writing it. Project compression, digest verification and save/open can consume substantial time and disk space. In a Linux process with a synthetic two-channel 32 × 384 × 320 uint16 stack, uint32 labels and a boolean ROI (33.75 MiB total), occupancy took 0.002 s. Writing three aligned levels took 0.196 s and 14.93 MiB on disk. Peak process RSS rose from 144.96 MiB after input creation to 154.96 MiB after writing and reading a label plane. Level zero preserved ID 90000. Production-scale latency, RAM, disk peaks and GPU/model throughput require recording on representative native hardware.
+- Project/package and external comparison operations use the desktop worker and restore the UI on completion. The established filtering, matching, geometry and export controllers retain their own validity and transaction checks. Interrupted initial project creation can require a new destination. Coarse display can omit small labels. External TIFF comparison checks voxel indices and label values. Orientation and physical registration in the vendor application require checking landmarks.
+- Linux coverage includes accessible button names, tooltips, focus, keyboard activation, table selection and mouse geometry. VoiceOver, Narrator, native menu placement, mixed-DPI picking, file associations, true cross-OS path handling, device-backed Cellpose and a real vendor round trip are pending. Historical Qt teardown sensitivity motivated the documented process grouping. Upstream deprecation warnings remain in the installed stack.
+
+## Phase 4 entry criteria
+
+1. Record both native sessions against the final feature revision, along with hardware, renderer, datasets, screenshots, elapsed time, RAM and disk peaks. Resolve or explicitly accept any platform-specific discrepancy.
+2. Confirm exact geometry, retained IDs, ROI denominator, reviewed decisions and scientific outputs on representative native projects, including a project moved between platforms. Investigate any unexplained change before using the revision for production acquisition analysis.
+3. For work on the two deferred metrics, obtain a written cytoplasmic object sampling rule and a control-based marker classifier with an eligible population, thresholds and indeterminate/empty policy. For coarse editing, agree a full-resolution stroke footprint and regeneration tests. For native syGlass, obtain supported SDK/platform/licensing information and validate a calibrated exact-ID round trip on the target installation.
+
+[Consolidated native validation](PHASE_3_NATIVE_VALIDATION.md) · [Phase 3A handoff](PHASE_3A_IMPLEMENTATION.md) · [Native scientific reference](PHASE_2_COMPLETION_HANDOFF.md)
