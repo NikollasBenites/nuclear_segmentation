@@ -105,12 +105,12 @@ def test_hierarchical_navigation_at_supported_sizes(window, size):
     assert navigation.current_subpage == "normalization"
     assert window.context_title.text() == "Preprocessing Parameters"
     assert context.heading.text() == "Segmentation Input Normalization"
-    navigation.collapse_button.click()
-    assert navigation.collapsed and navigation.width() == 44
+    window.navigation_edge_button.click()
+    assert navigation.collapsed and not navigation.isVisible()
     assert navigation.stage_bar.isVisible() and navigation._submenus["preprocessing"].isVisible()
     navigation._buttons["mask_review"].click()
     assert navigation.current_subpage == "roi_counting"
-    navigation.collapse_button.click()
+    window.navigation_edge_button.click()
     assert navigation._submenus["mask_review"].isVisible()
     assert navigation._subpage_buttons["mask_review"]["roi_counting"].isChecked()
 
@@ -247,7 +247,8 @@ def test_quality_control_uses_one_persistent_plot_widget(window, qapp):
 
 def test_panel_collapse_expansion_and_context_visibility(window, qapp):
     window.navigation.set_collapsed(True)
-    assert window.navigation.width() == 44
+    qapp.processEvents()
+    assert not window.navigation.isVisible() and window.splitter.sizes()[0] == 0
     assert window.navigation.stage_bar.isVisible()
     assert not window.viewer_toolbar.isVisible()
     window.navigation.set_collapsed(False)
@@ -255,15 +256,14 @@ def test_panel_collapse_expansion_and_context_visibility(window, qapp):
     window.hide_context_panel()
     qapp.processEvents()
     assert not window.context_container.isVisible()
-    assert window.parameters_button.isVisible()
-    assert window.parameters_button.text() == "Show Parameters"
-    assert window.parameters_button.defaultAction() is window.toggle_context_action
+    assert window.context_collapse_button.isVisible()
+    assert window.context_collapse_button.accessibleName() == "Expand parameters"
     assert window.toggle_context_action.shortcut().toString() == "Ctrl+Shift+R"
-    window.parameters_button.click()
+    window.context_collapse_button.click()
     qapp.processEvents()
     assert window.context_container.isVisible()
     assert window.toggle_context_action.isChecked()
-    assert window.parameters_button.text() == "Hide Parameters"
+    assert window.context_collapse_button.accessibleName() == "Collapse parameters"
 
 
 def test_layers_collapse_reuses_left_panel_independently_of_parameters(window, qapp):

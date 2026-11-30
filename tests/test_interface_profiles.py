@@ -1,5 +1,6 @@
-from qtpy.QtCore import QPoint, QSize
-from qtpy.QtWidgets import QToolButton
+from qtpy.QtCore import QPoint, QSize, Qt
+from qtpy.QtTest import QTest
+from qtpy.QtWidgets import QFileDialog, QToolButton
 
 from nuclear_segmentation.desktop_window import DesktopWindow
 from nuclear_segmentation.analysis_objectives import DENSITY_ROUTES
@@ -10,7 +11,8 @@ from test_integrated_matching import run_job
 from test_native_project import project, save, _wait
 
 
-def test_welcome_and_minimum_workspace(qapp, settings):
+def test_welcome_and_minimum_workspace(qapp, settings, monkeypatch, tmp_path):
+    from test_desktop_normalization import _write_ome
     w = DesktopWindow(qt_viewer_factory=FakeQtViewer, settings=settings, show_welcome=True)
     try:
         w.resize(1024, 680)
@@ -27,11 +29,22 @@ def test_welcome_and_minimum_workspace(qapp, settings):
         w.interface.set_metric("Marker-positive fraction")
         assert w.interface.metric == "Nuclear density" and w.project_state.active_session_id == before
         new = next(b for b in w.welcome.findChildren(QToolButton) if b.defaultAction() is w.project_actions[0])
-        new.click()
-        qapp.processEvents()
+        source = tmp_path / "new.ome.tif"
+        _write_ome(source)
+        selections = iter(["", str(source)])
+        def choose(parent, title, directory, filters):
+            assert title == "New Project — Open Image" and "*.lif" in filters and "*.tif" in filters
+            return next(selections), ""
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", choose)
+        QTest.mouseClick(new, Qt.MouseButton.LeftButton)
+        assert w.screens.currentWidget() is w.welcome and not w.project_state.dataset_ready
+        QTest.mouseClick(new, Qt.MouseButton.LeftButton)
+        _wait(qapp, lambda: w._import_thread is None)
+        assert w.project_state.original_dataset.source_path == source
+        w._ask_project_changes = lambda: "discard"
         assert w.screens.currentWidget() is w.workspace_page and w.interface.guide.isVisible()
         assert w.theme_combo.currentText() == "Light" and w.interface.selector.currentText() == "Basic"
-        assert not w.interface.advance.isEnabled()
+        assert w.interface.advance.isEnabled()
         assert w.size() == QSize(1024, 680)
         for control in (w.session_selector, w.interface.selector, w.theme_combo, w.interface.objective_selector):
             assert control.isVisible() and w.rect().contains(control.mapTo(w, QPoint(control.width()-1, 1)))

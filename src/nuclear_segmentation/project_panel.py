@@ -21,15 +21,12 @@ from qtpy.QtWidgets import (
 
 from .channel_panel import ChannelConfigurationPanel
 from .collapsible_section import CollapsibleSection
-from .ui_icons import icon
 
 
 class ProjectPanel(QWidget):
-    open_requested = Signal()
     load_pending_requested = Signal()
     calibration_requested = Signal(object)
     section_state_changed = Signal(str, bool)
-    close_requested = Signal()
     availability_changed = Signal(bool)
     session_selected = Signal(str)
     session_creation_requested = Signal(str, str, int)
@@ -134,21 +131,10 @@ class ProjectPanel(QWidget):
         channels_layout.addRow(self.channel_panel)
         layout.addWidget(channels)
 
-        self.open_button = QPushButton("Open Image…")
-        self.open_button.clicked.connect(self.open_requested)
         self.load_button = QPushButton("Load Selected File")
         self.load_button.setEnabled(False)
         self.load_button.clicked.connect(self.load_pending_requested)
-        self.close_button = QPushButton("Close Project")
-        self.close_button.setIcon(icon("close"))
-        self.close_button.setToolTip(
-            "Close the current project and return to an empty workspace."
-        )
-        self.close_button.setEnabled(False)
-        self.close_button.clicked.connect(self.close_requested)
-        layout.addWidget(self.open_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.load_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.close_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.status_label = QLabel("No image loaded")
         self.status_label.setObjectName("importStatus")
         self.status_label.setWordWrap(True)
@@ -300,12 +286,11 @@ class ProjectPanel(QWidget):
     def set_pending(self, enabled: bool) -> None:
         self._pending = bool(enabled)
         self.load_button.setEnabled(self._pending)
-        self.close_button.setEnabled(self._pending or self.project_state.dataset_ready)
-        self.availability_changed.emit(self.close_button.isEnabled())
+        self.availability_changed.emit(self._pending or self.project_state.dataset_ready)
 
     def set_loading(self, loading: bool) -> None:
-        self.open_button.setEnabled(not loading)
         self.load_button.setEnabled(not loading and self._pending)
+        self.availability_changed.emit(not loading and (self._pending or self.project_state.dataset_ready))
 
     def set_inspection(self, inspection) -> None:
         self.provenance_values["filename"].setText(inspection.source_path.name)
@@ -377,7 +362,6 @@ class ProjectPanel(QWidget):
             field.setText(f"{value:g}")
         self.calibration_source.setText(dataset.calibration_source)
         self.set_pending(False)
-        self.close_button.setEnabled(True)
         self.availability_changed.emit(True)
 
     def clear_project(self) -> None:
@@ -393,6 +377,5 @@ class ProjectPanel(QWidget):
         self._spacing_manually_edited = False
         self._pending = False
         self.load_button.setEnabled(False)
-        self.close_button.setEnabled(False)
         self.status_label.setText("No image loaded")
         self.availability_changed.emit(False)

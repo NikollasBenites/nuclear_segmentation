@@ -1,10 +1,10 @@
 # NuCytoSeg scientific desktop
 
-Run `nucytoseg` to open the PyQt6 workspace. Choose **New Project** to import microscopy data or **Open Project** to resume a native checkpoint. Use **Review & Proofreading** to inspect associations, correct mask geometry or record manual decisions. The Basic and Advanced profiles share project data, parameters and history.
+Run `nucytoseg` to open the PyQt6 workspace. Choose **New Project** to open the TIFF, OME-TIFF or Leica LIF image picker, or **Open Project** to resume a native checkpoint. Canceling the image picker keeps the current project open. The red **Close Project** button in the workspace header returns to Welcome. Use **Review & Proofreading** to inspect associations, correct mask geometry or record manual decisions. The Basic and Advanced profiles share project data, parameters and history.
 
 ### Integrated Phase 3 workflow
 
-- Restore the tools, results or context panel with its arrow below the viewer. The same controls work with Tab and Space after collapse. Focus Mode restores the preceding workspace.
+- Restore the tools, results or context panel with its arrow below the viewer. Each panel has one on-screen arrow. The View menu and keyboard shortcuts operate the same controls. Collapsing the Layers section keeps its header aligned with the other viewer tools and preserves each layer’s visibility. Focus Mode restores the preceding workspace. [Compact sidebar and project controls](docs/phase-3/compact-viewer-tools.png)
 - In **Quantification**, accept the nuclear counting ROI in **Mask Review → ROI & Counting**, then open **Inspect counting volume**. Navigate three calibrated sections or enable the 3D overview. Inspect compartment measurements for retained nuclear marker intensities and, after selecting a compatible measured pair, cytoplasmic volume fraction.
 - Under **Tools**, save a processing preset or export profile as JSON. Preview the changes before applying them. The processing preset supplies pending controls for an explicitly executed analysis.
 - Use **File → Save Portable Project Copy** to copy the acquisition and checkpoint together. Move the entire new folder. Scientific Export can write exact-ID masks, original and prepared fluorescence, reviewed association/quantification outputs and NGFF 0.4 pyramids. Install the existing `zarr` extra for NGFF. Use **syGlass TIFF exchange** and **Tools → Compare Returned syGlass Mask** to inspect an external proofreading result.

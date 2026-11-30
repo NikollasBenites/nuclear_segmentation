@@ -17,13 +17,14 @@ class Colors:
     highlight: str
     disabled: str
     destructive: str
+    close_fill: str
 
 
 THEMES = {
     "Dark": Colors("#121a20", "#19242b", "#24333b", "#10191e", "#e5eef0",
-                   "#adbec4", "#42535a", "#156575", "#80d9d5", "#96a5aa", "#ffac9e"),
+                   "#adbec4", "#42535a", "#156575", "#80d9d5", "#96a5aa", "#ffac9e", "#a52d3b"),
     "Light": Colors("#eaf0f1", "#fafcfc", "#e1ebed", "#ffffff", "#172d35",
-                    "#445d66", "#a8b9bd", "#126070", "#075d68", "#63747b", "#912f24"),
+                    "#445d66", "#a8b9bd", "#126070", "#075d68", "#63747b", "#912f24", "#a12434"),
 }
 
 
@@ -62,6 +63,9 @@ def apply_theme(window, name):
         QPushButton:hover, QToolButton:hover {{ border-color: {c.line}; }}
         #openImageButton, QPushButton[priority="primary"], QToolButton[priority="primary"] {{ background: {c.accent}; color: white; }}
         QPushButton[priority="destructive"] {{ color: {c.destructive}; }}
+        QToolButton[priority="closeProject"]:enabled {{ background: {c.close_fill}; color: white; font-weight: bold; }}
+        QToolButton[priority="closeProject"]:enabled:hover, QToolButton[priority="closeProject"]:focus {{
+            border-color: white; }}
         QComboBox, QAbstractSpinBox, QLineEdit, QPlainTextEdit, QAbstractItemView {{
             background: {c.field}; border: 1px solid {c.line}; border-radius: 3px;
             alternate-background-color: {c.surface}; selection-background-color: {c.accent};

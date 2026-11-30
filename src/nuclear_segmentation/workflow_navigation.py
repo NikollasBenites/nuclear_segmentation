@@ -3,13 +3,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from qtpy.QtCore import QSize, Qt, Signal
+from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (
     QButtonGroup, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .collapsible_section import CollapsibleSection
-from .ui_icons import icon
 
 
 @dataclass(frozen=True)
@@ -144,16 +143,9 @@ class WorkflowNavigation(QWidget):
         self.legend.hide()
 
 
-        self.collapse_button = QToolButton()
-        self.collapse_button.setObjectName("collapseNavigation")
-        self.collapse_button.setIcon(icon("collapse"))
-        self.collapse_button.setIconSize(QSize(22, 22))
-        self.collapse_button.setText("Collapse")
-        self.collapse_button.setToolTip("Collapse workflow navigation")
-        self.collapse_button.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
-        layout.addWidget(self.collapse_button)
+        self.setMinimumWidth(160)
+        self.setMaximumWidth(480)
         self.set_workflow("project")
-        self.set_collapsed(False)
 
     @property
     def collapsed(self) -> bool:
@@ -212,26 +204,12 @@ class WorkflowNavigation(QWidget):
 
     def set_collapsed(self, collapsed: bool) -> None:
         collapsed = bool(collapsed)
-        changed = self._collapsed != collapsed
-        if changed and collapsed:
-            self.expanded_width = self.width()
+        if collapsed == self._collapsed:
+            return
         self._collapsed = collapsed
         self.legend.setVisible(not collapsed and self._legend_context == self.current_workflow)
-        self.tools_scroll.setVisible(not collapsed)
-        self.brand.setVisible(not collapsed)
-        self.collapse_button.setIcon(icon("expand" if collapsed else "collapse"))
-        self.collapse_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.collapse_button.setToolTip("Expand viewer tools" if collapsed else "Collapse viewer tools")
-        self.collapse_button.setText("" if collapsed else "Collapse viewer tools")
-        self.collapse_button.setAccessibleName("Expand viewer tools" if collapsed else "Collapse viewer tools")
-        self.collapse_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        if collapsed:
-            self.setFixedWidth(44)
-        else:
-            self.setMinimumWidth(160)
-            self.setMaximumWidth(480)
-        if changed:
-            self.collapsed_changed.emit(collapsed)
+        self.setVisible(not collapsed)
+        self.collapsed_changed.emit(collapsed)
 
     def set_statuses(self, statuses):
         for key, button in self._buttons.items():

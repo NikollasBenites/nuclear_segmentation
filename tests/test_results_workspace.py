@@ -76,6 +76,7 @@ def test_local_controls_remain_clickable(window, qapp):
         window.toggle_results_action.setChecked(True)
         qapp.processEvents()
         left, bottom, right = (window.navigation_edge_button, window.results_collapse_button, window.context_collapse_button)
+        assert [b.text() for b in (left, bottom, right)] == ["Tools", "Results", "Parameters"]
         assert left.x() < bottom.x() < right.x()
         assert left.y() >= window.embedding.geometry().bottom()
         for button, content, extent in (
@@ -96,3 +97,40 @@ def test_local_controls_remain_clickable(window, qapp):
             QTest.keyClick(button, Qt.Key.Key_Space)
             QTest.keyClick(button, Qt.Key.Key_Space)
             assert content.isVisible()
+
+
+def test_collapsed_sidebar_packs_headers_and_preserves_hidden_layers(window, qapp):
+    from qtpy.QtCore import Qt
+    from qtpy.QtWidgets import QToolButton, QWidget
+    from nuclear_segmentation.collapsible_section import CollapsibleSection
+    header = window.findChild(QWidget, "applicationHeader")
+    for button in header.findChildren(QToolButton):
+        assert button.defaultAction() not in (
+            window.toggle_navigation_action, window.toggle_context_action, window.toggle_results_action)
+    layers = tuple(window.embedding.viewer.layers)
+    active = window.embedding.viewer.layers.selection.active
+    for layer in layers:
+        layer.visible = False
+    for size, theme in [((1024, 680), "Light"), ((1440, 900), "Dark")]:
+        window.resize(*size)
+        window.set_theme(theme)
+        tools = window.navigation.tools
+        for section in window.navigation.tools_body.findChildren(CollapsibleSection):
+            if section.isVisible() and section.expanded:
+                QTest.mouseClick(section.header, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        widgets = [tools.itemAt(i).widget() for i in range(tools.count())]
+        visible = [w for w in widgets if w and w.isVisible()]
+        sections = (window.tool_section, window.layers_section, window.image_display_panel.section)
+        for section in sections:
+            assert section.isVisible() and section.height() == section.header.height()
+        for upper, lower in zip(visible, visible[1:]):
+            assert lower.y() == upper.y() + upper.height() + tools.spacing()
+        assert window.navigation.tools_scroll.verticalScrollBar().maximum() == 0
+        window.toggle_navigation_action.trigger()
+        assert window.navigation.collapsed and not window.navigation.isVisible()
+        QTest.mouseClick(window.navigation_edge_button, Qt.MouseButton.LeftButton)
+        assert window.toggle_navigation_action.isChecked() and window.navigation.isVisible()
+        assert all(not s.expanded for s in sections)
+        assert tuple(window.embedding.viewer.layers) == layers and all(not layer.visible for layer in layers)
+        assert window.embedding.viewer.layers.selection.active is active

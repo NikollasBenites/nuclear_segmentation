@@ -645,7 +645,7 @@ def test_project_actions_are_accessible_at_narrow_width_before_and_after_resume(
     panel = window.context_panel.project_page
     scroll = window.context_panel.stack.currentWidget()
     buttons = [panel.project_actions.itemAt(i).widget() for i in range(panel.project_actions.count())]
-    buttons.extend([panel.open_button, panel.load_button, panel.close_button])
+    buttons.append(panel.load_button)
 
     def assert_narrow_actions():
         window.resize(1024, 680)
@@ -654,6 +654,9 @@ def test_project_actions_are_accessible_at_narrow_width_before_and_after_resume(
         viewport = scroll.viewport()
         assert 0 < viewport.width() < 310
         assert scroll.verticalScrollBar().maximum() > 0
+        for button in (window.open_image_button, window.close_project_button):
+            assert button.isVisible() and button.isEnabled()
+            assert window.rect().contains(button.rect().translated(button.mapTo(window, button.rect().topLeft())))
         for button in buttons:
             scroll.ensureWidgetVisible(button, 0, 0)
             app.processEvents()
@@ -953,3 +956,34 @@ def test_session_display_survives_switches_filter_refresh_and_resume(project, tm
     state.select_session(cyto.session_id)
     assert window.segmentation.result_layer.visible and window.filtering.filtered_layer.visible
     assert "raw and filtered" in panel.visualization_status.text()
+
+
+def test_new_project_cancellation_and_save_continue_with_chosen_image(project, tmp_path, monkeypatch):
+    from qtpy.QtCore import Qt
+    from qtpy.QtTest import QTest
+    window, app, source, _, warnings = project
+    window.show()
+    state = window.project_state
+    _segment(window)
+    before = state.session_revision()
+    layers = tuple(window.embedding.viewer.layers)
+    second = tmp_path / "second.ome.tif"
+    shutil.copyfile(source, second)
+    selections = iter(["", str(second), str(second)])
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (next(selections), ""))
+    choices = iter(["cancel", "save"])
+    monkeypatch.setattr(window, "_ask_project_changes", lambda: next(choices))
+    saved = tmp_path / "saved-before-switch"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(saved), ""))
+    for _ in range(2):
+        window.project_actions[0].trigger()
+        assert state.session_revision() == before and state.original_dataset.source_path == source
+        assert tuple(window.embedding.viewer.layers) == layers and window.project_dirty
+    window.project_actions[0].trigger()
+    _wait(app, lambda: window._import_thread is None and state.original_dataset.source_path == second)
+    assert state.session_revision().project_id != before.project_id and state.segmentation_result is None
+    assert window.project_directory is None and (saved / native_project.CHECKPOINT).is_file()
+    monkeypatch.setattr(window, "_ask_project_changes", lambda: "discard")
+    QTest.mouseClick(window.close_project_button, Qt.MouseButton.LeftButton)
+    assert window.screens.currentWidget() is window.welcome and not state.dataset_ready
+    assert not window.close_project_button.isEnabled() and not warnings

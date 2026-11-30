@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 import logging
 
-from qtpy.QtCore import QSignalBlocker, QSize, Qt, QThread, QTimer
+from qtpy.QtCore import QSignalBlocker, Qt, QThread, QTimer
 from qtpy.QtGui import QAction, QKeySequence
 from qtpy.QtWidgets import (
     QComboBox,
@@ -125,13 +125,16 @@ class DesktopWindow(QMainWindow):
         self.navigation_edge_button = QToolButton()
         self.results_collapse_button = QToolButton()
         self.context_collapse_button = QToolButton()
-        for button in (self.navigation_edge_button, self.results_collapse_button, self.context_collapse_button):
+        for button, title in ((self.navigation_edge_button, "Tools"), (self.results_collapse_button, "Results"),
+                              (self.context_collapse_button, "Parameters")):
+            button.setText(title)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             if edge.count():
                 edge.addStretch()
             edge.addWidget(button)
         viewer_layout.addLayout(edge)
-        self.navigation_edge_button.clicked.connect(self._toggle_local_left)
+        self.navigation_edge_button.clicked.connect(lambda: self.toggle_navigation_action.toggle())
         self.results_collapse_button.clicked.connect(lambda: self.toggle_results_action.toggle())
         self.context_collapse_button.clicked.connect(lambda: self.toggle_context_action.toggle())
         self._panel_widths = [235, 350]
@@ -284,7 +287,6 @@ class DesktopWindow(QMainWindow):
         review_panel.show_selected_requested.connect(lambda: self.mask_display.show("selected"))
         review_panel.clear_selection_requested.connect(self.mask_selection.clear_selection)
         self.layer_panel.active_layer_changed.connect(self._update_active_layer_status)
-        self.context_panel.project_page.open_requested.connect(self.open_image_dialog)
         self.context_panel.project_page.load_pending_requested.connect(
             self.load_pending_image
         )
@@ -294,7 +296,6 @@ class DesktopWindow(QMainWindow):
         self.context_panel.project_page.calibration_requested.connect(
             self._apply_manual_calibration
         )
-        self.context_panel.project_page.close_requested.connect(self.close_project)
         self.embedding.viewer.dims.events.current_step.connect(self._update_z_status)
         self._create_actions()
         self.geometry_panel = GeometryPanel(self, review_panel)
@@ -428,7 +429,7 @@ class DesktopWindow(QMainWindow):
         layers_layout.addWidget(self.working_mask_status)
         layers_layout.addWidget(self.layer_panel)
         self.layers_section.set_content_layout(layers_layout)
-        tools.insertWidget(1, self.layers_section, 1)
+        tools.insertWidget(1, self.layers_section)
         self.image_display_panel = ImageDisplayPanel(
             self.embedding.viewer, self.project_state
         )
@@ -486,39 +487,23 @@ class DesktopWindow(QMainWindow):
         self.theme_combo.addItems(THEMES)
         self.theme_combo.currentTextChanged.connect(self.set_theme)
         layout.addWidget(self.theme_combo)
-        self.parameters_button = QToolButton()
-        self.parameters_button.setObjectName("headerActionButton")
-        self.parameters_button.setDefaultAction(self.toggle_context_action)
-        self.parameters_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        layout.addWidget(self.parameters_button)
-
-        for action, icon_name, tooltip in (
-            (self.focus_action, "focus", "Toggle Focus Mode"),
-            (self.toggle_navigation_action, "sliders", "Show or hide viewer tools"),
-            (self.toggle_results_action, "bars", "Show or hide results"),
-        ):
-            action.setIcon(icon(icon_name))
-            button = QToolButton()
-            button.setObjectName("headerActionButton")
-            button.setDefaultAction(action)
-            button.setIconSize(QSize(22, 22))
-            button.setToolTip(tooltip)
-            layout.addWidget(button)
+        focus = QToolButton()
+        focus.setDefaultAction(self.focus_action)
+        focus.setToolTip("Toggle Focus Mode")
+        layout.addWidget(focus)
 
         self.open_image_button = QToolButton()
         self.open_image_button.setObjectName("openImageButton")
-        self.open_image_button.setText("Open Image")
-        self.open_image_button.setIcon(icon("open", accent=True))
-        self.open_image_button.setIconSize(QSize(22, 22))
-        self.open_image_button.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        )
         self.open_image_button.setDefaultAction(self.open_image_action)
-        self.open_image_button.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        )
+        self.open_image_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.open_image_button.setToolTip("Open TIFF, OME-TIFF, or Leica LIF")
         layout.addWidget(self.open_image_button)
+
+        self.close_project_button = QToolButton()
+        self.close_project_button.setDefaultAction(self.close_project_action)
+        self.close_project_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.close_project_button.setProperty("priority", "closeProject")
+        layout.addWidget(self.close_project_button)
         return header
 
     def _create_actions(self) -> None:
@@ -545,9 +530,9 @@ class DesktopWindow(QMainWindow):
         self.toggle_navigation_action.setCheckable(True)
         self.toggle_navigation_action.setChecked(True)
         self.toggle_navigation_action.setShortcut("Ctrl+Shift+L")
-        self.toggle_navigation_action.toggled.connect(self._toggle_navigation)
+        self.toggle_navigation_action.toggled.connect(lambda visible: self.navigation.set_collapsed(not visible))
 
-        self.toggle_context_action = QAction("Hide Parameters", self)
+        self.toggle_context_action = QAction("Parameters", self)
         self.toggle_context_action.setCheckable(True)
         self.toggle_context_action.setChecked(True)
         self.toggle_context_action.setShortcut("Ctrl+Shift+R")
@@ -649,16 +634,17 @@ class DesktopWindow(QMainWindow):
         self.context_panel.project_page.calibration_source.setText("manual override")
         self.statusBar().showMessage("Manual Z/Y/X calibration applied", 5000)
 
-    def open_image_dialog(self) -> None:
+    def open_image_dialog(self, *, title="Open microscopy image") -> bool:
+        if not self._project_idle():
+            return False
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Open microscopy image",
+            title,
             "",
             "Microscopy images (*.tif *.tiff *.ome.tif *.ome.tiff *.lif);;"
             "TIFF images (*.tif *.tiff *.ome.tif *.ome.tiff);;Leica LIF (*.lif)",
         )
-        if path:
-            self.prepare_image_import(path)
+        return bool(path) and self.prepare_image_import(path)
 
     def _project_has_user_data(self) -> bool:
         if self.project_state.dataset_ready:
@@ -748,15 +734,7 @@ class DesktopWindow(QMainWindow):
         return True
 
     def new_project(self):
-        if not self._project_idle():
-            return False
-        if self._project_has_user_data() or self._pending_import_path is not None:
-            if not self._confirm_close_project(self.new_project):
-                return False
-            self.close_project(confirm=False)
-        self.set_workflow("project")
-        self.screens.setCurrentWidget(self.workspace_page)
-        return True
+        return self.open_image_dialog(title="New Project — Open Image")
 
     def _ask_project_changes(self):
         dialog = QMessageBox(self)
@@ -1234,15 +1212,23 @@ class DesktopWindow(QMainWindow):
             return False
         self._pending_import_path = source
         panel = self.context_panel.project_page
+        self._pending_lif_series = None
         panel.set_inspection(inspection)
         panel.set_pending(True)
         self.set_workflow("project")
         if inspection.voxel_spacing_zyx_um is None:
-            self.project_state.set_import_status(
-                "Calibration missing — enter positive Z, Y, and X spacing in µm"
-            )
+            self._request_import_calibration()
             return True
         return self.load_pending_image()
+
+    def _request_import_calibration(self):
+        self.toggle_context_action.setChecked(True)
+        panel = self.context_panel.project_page
+        panel.expand_section("calibration")
+        panel.spacing_fields[0].setFocus()
+        scroll = self.context_panel.stack.currentWidget()
+        scroll.ensureWidgetVisible(panel.spacing_fields[0])
+        self.project_state.set_import_status("Calibration missing — enter positive Z, Y, and X spacing in µm")
 
     def load_pending_image(self) -> bool:
         if self._pending_import_path is None or not self._project_idle():
@@ -1335,9 +1321,7 @@ class DesktopWindow(QMainWindow):
         panel.set_pending(True)
         self.set_workflow("project")
         if selected.voxel_spacing_zyx_um is None:
-            self.project_state.set_import_status(
-                "Calibration missing — enter positive Z, Y, and X spacing in µm"
-            )
+            self._request_import_calibration()
             return
         if self._import_thread is None:
             self.load_pending_image()
@@ -1688,7 +1672,7 @@ class DesktopWindow(QMainWindow):
     def _sync_edge_buttons(self):
         arrows = Qt.ArrowType
         for button, visible, name, hide, show in (
-            (self.navigation_edge_button, self.toggle_navigation_action.isChecked() and not self.navigation.collapsed,
+            (self.navigation_edge_button, self.toggle_navigation_action.isChecked(),
              "viewer tools", arrows.LeftArrow, arrows.RightArrow),
             (self.context_collapse_button, self.toggle_context_action.isChecked(),
              "parameters", arrows.RightArrow, arrows.LeftArrow),
@@ -1700,13 +1684,6 @@ class DesktopWindow(QMainWindow):
             button.setAccessibleName(label)
             button.setToolTip(label)
 
-    def _toggle_local_left(self):
-        if self.navigation.isHidden():
-            self.toggle_navigation_action.setChecked(True)
-            self.navigation.set_collapsed(False)
-        else:
-            self.navigation.set_collapsed(not self.navigation.collapsed)
-
     def _restore_side_width(self, index, width):
         sizes = self.splitter.sizes()
         sizes[1] += sizes[index] - width
@@ -1715,18 +1692,11 @@ class DesktopWindow(QMainWindow):
 
     def _navigation_collapsed(self, collapsed):
         if collapsed:
-            self._panel_widths[0] = self.navigation.expanded_width
-            self._restore_side_width(0, self.navigation.width())
-        elif not self.navigation.isHidden():
-            self._restore_side_width(0, self._panel_widths[0])
-        self._sync_edge_buttons()
-
-    def _toggle_navigation(self, visible: bool) -> None:
-        if not visible and not self.navigation.collapsed:
             self._panel_widths[0] = self.navigation.width()
-        self.navigation.setVisible(visible)
-        if visible and not self.navigation.collapsed:
+        else:
             self._restore_side_width(0, self._panel_widths[0])
+        with QSignalBlocker(self.toggle_navigation_action):
+            self.toggle_navigation_action.setChecked(not collapsed)
         self._sync_edge_buttons()
 
     def _toggle_context(self, visible: bool) -> None:
@@ -1735,7 +1705,6 @@ class DesktopWindow(QMainWindow):
         self.context_container.setVisible(visible)
         if visible:
             self._restore_side_width(2, self._panel_widths[1])
-        self.toggle_context_action.setText("Hide Parameters" if visible else "Show Parameters")
         self._sync_edge_buttons()
 
     def hide_context_panel(self) -> None:
@@ -1756,7 +1725,6 @@ class DesktopWindow(QMainWindow):
             "Default Workspace": (True, True, 0), "Image Focus": (False, False, 0),
             "Proofreading Workspace": (True, True, 180), "Data Inspection": (False, True, 330),
         }[name]
-        self.navigation.set_collapsed(False)
         self.toggle_navigation_action.setChecked(show_left)
         self.toggle_context_action.setChecked(show_right)
         self.splitter.setSizes([235, max(320, self.width() - 590), 350])
@@ -1812,8 +1780,7 @@ class DesktopWindow(QMainWindow):
             move_to_available_screen(self)
         if not snapshot.window_state.isEmpty():
             self.restoreState(snapshot.window_state)
-        self.navigation.set_collapsed(snapshot.navigation_collapsed)
-        self.toggle_navigation_action.setChecked(snapshot.navigation_visible)
+        self.toggle_navigation_action.setChecked(snapshot.navigation_visible and not snapshot.navigation_collapsed)
         self.toggle_context_action.setChecked(snapshot.context_visible)
         if len(snapshot.splitter_sizes) == 3 and sum(snapshot.splitter_sizes) > 0:
             self.splitter.setSizes(list(snapshot.splitter_sizes))
@@ -1861,7 +1828,6 @@ class DesktopWindow(QMainWindow):
         self.toggle_results_action.setChecked(False)
         self.showNormal()
         self.resize(1440, 900)
-        self.navigation.set_collapsed(False)
         self.toggle_navigation_action.setChecked(True)
         self.toggle_context_action.setChecked(True)
         self.splitter.setSizes([255, 835, 350])
@@ -1878,7 +1844,6 @@ class DesktopWindow(QMainWindow):
         if enabled:
             self._focus_snapshot = self.workspace_snapshot()
             self._focus_mode = True
-            self.navigation.set_collapsed(True)
             self.toggle_navigation_action.setChecked(False)
             self.toggle_results_action.setChecked(False)
             self.toggle_context_action.setChecked(False)
@@ -1887,8 +1852,7 @@ class DesktopWindow(QMainWindow):
             self._focus_mode = False
             if self._focus_snapshot is not None:
                 snapshot = self._focus_snapshot
-                self.navigation.set_collapsed(snapshot.navigation_collapsed)
-                self.toggle_navigation_action.setChecked(snapshot.navigation_visible)
+                self.toggle_navigation_action.setChecked(snapshot.navigation_visible and not snapshot.navigation_collapsed)
                 self.toggle_context_action.setChecked(snapshot.context_visible)
                 self.splitter.setSizes(list(snapshot.splitter_sizes))
                 self._panel_widths = [snapshot.expanded_left, snapshot.expanded_right]
