@@ -199,6 +199,7 @@ def test_rendered_canvas_clips_before_history_and_texture(qapp, tmp_path):
         state.set_dataset(dataset)
         raw, kept = adjacent_objects(window, dataset.standardized_shape[1:], True)
         window.set_workflow("proofreading")
+        window.assistant_action.setChecked(True)
         panel.start()
         layer = panel.layer
         _click_mask(layer, (0, 2, 4))
@@ -228,6 +229,8 @@ def test_rendered_canvas_clips_before_history_and_texture(qapp, tmp_path):
         QTest.keySequence(widget, QKeySequence("Ctrl+Z"))
         np.testing.assert_array_equal(layer.data, kept)
         QTest.keySequence(widget, QKeySequence("Ctrl+Shift+Z"))
+        window.assistant.toggle_collapsed()
+        assert panel.layer is layer and window.navigation.stage_bar.isVisible()
         panel.commit()
         np.testing.assert_array_equal(effective_masks(state.segmentation_result), np.where(raw == 73, raw, expected))
     finally:
