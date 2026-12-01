@@ -112,9 +112,19 @@ class ImageExportPanel(QWidget):
     def __init__(self, parent=None, *, project_state=None):
         super().__init__(parent)
         self._busy = False
+        self._applicable_scientific_outputs = None
+        self.pair_context = False
         scientific_page = QWidget()
         outer = QVBoxLayout(scientific_page)
         outer.setContentsMargins(0, 8, 0, 0)
+        self.context_message = QLabel()
+        self.context_message.setWordWrap(True)
+        outer.addWidget(self.context_message)
+        self.activate_nuclear = QPushButton("Activate pair’s nuclear session")
+        outer.addWidget(self.activate_nuclear)
+        self.export_object_table = QPushButton("Export Cytoplasmic Measurements…")
+        self.export_object_table.setProperty("priority", "primary")
+        outer.addWidget(self.export_object_table)
         options = CollapsibleSection("scientific_export_options", "Scientific Export Options")
         outputs = QVBoxLayout()
         outputs.setContentsMargins(10, 8, 10, 10)
@@ -135,20 +145,23 @@ class ImageExportPanel(QWidget):
         self.matched.setToolTip("Include automatic and reviewed associations, linked measurements and matched nuclear densities.")
         self.matched.toggled.connect(self.scientific_options_changed)
         outputs.addWidget(self.matched)
-        outputs.addWidget(QLabel("Additional measurements (opt-in)"))
+        assets = CollapsibleSection("scientific_export_assets", "Additional Export Outputs")
+        additional = QVBoxLayout()
+        assets.set_content_layout(additional)
+        outputs.addWidget(assets)
         from .export_profiles import ASSETS
         self.asset_options = {}
         for key, name in ASSETS.items():
             field = QCheckBox(name)
             self.asset_options[key] = field
             field.toggled.connect(self.scientific_options_changed)
-            outputs.addWidget(field)
+            additional.addWidget(field)
         self.compartment_options = {}
         for key, text in (("occupancy", "Cytoplasmic volume fraction"), ("intensity", "Marker intensities")):
             field = QCheckBox(text)
             self.compartment_options[key] = field
             field.toggled.connect(self.scientific_options_changed)
-            outputs.addWidget(field)
+            additional.addWidget(field)
         provenance = QLabel("Every export includes scientific provenance JSON.")
         provenance.setWordWrap(True)
         outputs.addWidget(provenance)
@@ -344,16 +357,43 @@ class ImageExportPanel(QWidget):
             self.image_preparation_panel.setEnabled(not busy)
         self._update_selection_state()
 
+    def apply_presentation(self, presentation, state):
+        cyto = not presentation.nuclear and not presentation.association
+        fields = self.scientific_options | self.compartment_options | self.asset_options | {"matched": self.matched}
+        pair_only = {"matched", "occupancy", "cytoplasmic_labels"}
+        self.pair_context = presentation.association
+        self._applicable_scientific_outputs = ({key for key in fields if key not in pair_only}
+                                               if presentation.nuclear else set(fields) if presentation.association else set())
+        for key, field in fields.items():
+            field.setVisible(key in self._applicable_scientific_outputs)
+        pair_nuclear = state.matching_pair.session_id("nuclear")
+        wrong_owner = presentation.association and state.active_session_id != pair_nuclear
+        self.activate_nuclear.setVisible(wrong_owner and pair_nuclear is not None)
+        self.context_message.setVisible(cyto or wrong_owner)
+        self.context_message.setText(
+            "Export the current row-level measurements and their provenance. Prepared fluorescence is available under Multichannel Images."
+            if cyto else "Select and activate the pair’s measured nuclear session to export its scientific results."
+        )
+        self.export_object_table.setVisible(cyto)
+        self.export_object_table.setEnabled(state.filtering_is_current and not self.scientific_progress.isVisible())
+        self.scientific_options_section.setVisible(not cyto)
+        self.scientific_button.setVisible(not cyto)
+
     def selected_scientific_outputs(self):
-        return tuple(key for key, field in (self.scientific_options | self.compartment_options | self.asset_options).items() if field.isChecked()) + (("matched",) if self.matched.isChecked() else ())
+        fields = self.scientific_options | self.compartment_options | self.asset_options | {"matched": self.matched}
+        allowed = self._applicable_scientific_outputs
+        return tuple(key for key, field in fields.items() if field.isChecked() and (allowed is None or key in allowed))
 
     def _check_scientific_options(self, checked: bool) -> None:
         for field in self.scientific_options.values():
             field.setChecked(checked)
-        self.matched.setChecked(checked and self.matched.isEnabled())
+        allowed = self._applicable_scientific_outputs
+        if allowed is None or "matched" in allowed:
+            self.matched.setChecked(checked and self.matched.isEnabled())
         if not checked:
-            for field in (self.compartment_options | self.asset_options).values():
-                field.setChecked(False)
+            for key, field in (self.compartment_options | self.asset_options).items():
+                if allowed is None or key in allowed:
+                    field.setChecked(False)
 
     def set_scientific_busy(self, busy: bool) -> None:
         self.scientific_options_section.content.setEnabled(not busy)

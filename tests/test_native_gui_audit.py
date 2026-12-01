@@ -83,7 +83,7 @@ def test_open_header_channel_and_dialog_popups(desktop, size, theme):
     owner = state.active_session_id
     state.create_session("Comparison • " + "long session name " * 3, channel_index=1)
     w._update_channel_configuration(1, "name", "Channel Ω • " + "long fluorescence name " * 4)
-    for control in (w.theme_combo, w.interface.selector, w.interface.objective_selector, w.session_selector):
+    for control in (w.theme_combo, w.interface.selector, w.interface.context_selector, w.session_selector):
         check_rows(control)
     assert state.active_session_id == owner
     w.set_workflow("preprocessing")

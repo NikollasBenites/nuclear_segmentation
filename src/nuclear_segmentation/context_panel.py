@@ -39,6 +39,7 @@ class ContextPanel(QWidget):
         self.stack = QStackedWidget()
         self._indexes = {}
         self._subpage_stacks = {}
+        self.matching_page = MatchingPanel()
         for workflow in WORKFLOWS:
             key = workflow.key
             if key == "project":
@@ -68,9 +69,21 @@ class ContextPanel(QWidget):
             elif key == "export":
                 self.export_page = ImageExportPanel(project_state=project_state)
                 page = self.export_page
+            elif key == "pair_selection":
+                self.pair_page = QWidget()
+                pair_layout = QVBoxLayout(self.pair_page)
+                for section in ("nuclear", "cytoplasmic", "compatibility"):
+                    pair_layout.addWidget(self.matching_page.sections[section])
+                self.manage_sessions = QPushButton("Manage Project Sessions")
+                pair_layout.addWidget(self.manage_sessions)
+                pair_layout.addStretch(1)
+                page = self._scroll(self.pair_page)
             elif key == "matching":
-                self.matching_page = MatchingPanel()
                 page = self._scroll(self.matching_page)
+            elif key == "association_review":
+                self.association_page = QWidget()
+                QVBoxLayout(self.association_page).addStretch(1)
+                page = self._scroll(self.association_page)
 
             if workflow.subpages:
                 pages = QStackedWidget(page)

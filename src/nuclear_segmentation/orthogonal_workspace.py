@@ -14,7 +14,7 @@ from .geometry_edit import effective_masks
 from .mask_selection import HIGHLIGHT_COLOR, HIGHLIGHT_OPACITY
 from .runtime import validate_roi_geometry
 from .sampling_scene import SamplingScene
-from .sampling_geometry import COLORS, annotate, overview, sampling_preview
+from .sampling_geometry import COLORS, SamplingGeometry, annotate, overview, sampling_preview
 from .ui_layout import fit_combo_text
 
 
@@ -88,11 +88,19 @@ class OrthogonalWorkspace(QWidget):
         self.plane_indicator = self._option("indicator", "Sampling overlay in main viewer", False)
         self.plane_indicator.toggled.connect(window._update_z_status)
         self.menu.addSeparator()
+        self.boundary_actions = []
         for key in ("first", "last"):
             action = self.menu.addAction(f"Set {key} tissue Z from crosshair")
             action.triggered.connect(lambda checked=False, k=key: self.assign(k))
+            self.boundary_actions.append(action)
         self.detach_button = QPushButton("Detach")
         bar.addWidget(self.detach_button)
+        self.nuclear_reference = QComboBox()
+        self.nuclear_reference.setAccessibleName("Read-only nuclear sampling reference")
+        self.nuclear_reference.setToolTip(self.nuclear_reference.accessibleName())
+        fit_combo_text(self.nuclear_reference)
+        self.nuclear_reference.currentIndexChanged.connect(self.schedule)
+        root.addWidget(self.nuclear_reference)
         root.addWidget(self.canvas, 1)
         self.key_label = QLabel()
         self.key_label.setAccessibleName("Sampling legend")
@@ -113,13 +121,14 @@ class OrthogonalWorkspace(QWidget):
         self.selection.selection_changed.connect(self.schedule)
         self.selection.review_appearance_changed.connect(self._appearance_changed)
         window.mask_display.changed.connect(self.schedule)
-        for signal in (self.state.active_session_changed, self.state.changed,
+        for signal in (self.state.active_session_changed, self.state.changed, self.state.sessions_changed,
                        self.state.channels_changed, self.state.calibration_changed,
                        self.state.z_correction_changed, window.image_preparation.prepared_changed,
                        window.crop_workspace.working_dataset_changed):
             signal.connect(self.refresh_sources)
         for signal in (self.state.filtering_result_changed, self.state.quantification_result_changed,
                        self.state.scientific_roi_changed, self.state.segmentation_result_changed,
+                       self.state.inactive_session_validity_changed,
                        self.review.filters_edited, self.review.sampling_edited):
             signal.connect(self.schedule)
         self.refresh_sources()
@@ -188,10 +197,23 @@ class OrthogonalWorkspace(QWidget):
                         self.source.addItem(f"Prepared · {channel.name}", ("prepared", i))
                 selected = next((i for i in range(self.source.count()) if self.source.itemData(i) == selection), 0)
                 self.source.setCurrentIndex(selected)
+        selected = self.nuclear_reference.currentData()
+        context = self.window.interface.presentation
+        self.nuclear_reference.setVisible(data is not None and not context.association and not context.nuclear)
+        for action in (*self.boundary_actions, self.plane_indicator):
+            action.setVisible(context.nuclear)
+        with QSignalBlocker(self.nuclear_reference):
+            self.nuclear_reference.clear()
+            self.nuclear_reference.addItem("No nuclear sampling reference", None)
+            for session in state.sessions.values():
+                if session.scientific_role == "nuclear":
+                    self.nuclear_reference.addItem(f"Read-only reference · {session.display_name}", session.session_id)
+            self.nuclear_reference.setCurrentIndex(max(0, self.nuclear_reference.findData(selected)))
         self.schedule()
 
     def _scene_changed(self, *_):
-        geometry = sampling_preview(self.window)[0] if self.plane_indicator.isChecked() else None
+        geometry = (sampling_preview(self.window)[0]
+                    if self.plane_indicator.isChecked() and self.window.interface.presentation.nuclear else None)
         self.scene.update(geometry)
 
     def _main_pick(self, viewer, event):
@@ -262,7 +284,7 @@ class OrthogonalWorkspace(QWidget):
         display = self.window.mask_display
         layer = self.selection.selected_layer
         stage = self.window.navigation.current_workflow
-        if (stage == "matching" or (stage == "proofreading" and self.window.review_mode.currentIndex() == 2)
+        if (stage in {"matching", "association_review"}
                 or not self.selection.review_enabled or layer is None or layer.opacity <= 0
                 or str(layer.mode) != "pan_zoom" or display.suspended or self.window.geometry_panel.busy
                 or self.window._import_thread is not None
@@ -312,8 +334,31 @@ class OrthogonalWorkspace(QWidget):
             self._images.pop((axis, "overlay"), None)
         self.schedule()
 
+    def sampling_overlay(self):
+        state = self.state
+        context = self.window.interface.presentation
+        if context.nuclear:
+            geometry, status = sampling_preview(self.window)
+            roi = (state.scientific_roi if state.segmentation_is_current and state.scientific_roi_reviewed
+                   and state.active_session.roi_grid_compatible else None)
+            return geometry, status, roi
+        owner = (state.matching_pair.session_id("nuclear") if context.association
+                 else self.nuclear_reference.currentData())
+        reference = state.sessions.get(owner)
+        if reference is None:
+            status = "Select the nuclear session in Session Pair" if context.association else "Cytoplasmic measurements"
+            return None, status, None
+        name = f"Read-only nuclear reference · {reference.display_name}"
+        q = reference.quantification_result
+        if not (reference.quantification_is_current and reference.scientific_roi_reviewed and q
+                and reference.roi_grid_compatible and q["session_id"] == reference.session_id):
+            return None, f"{name} · Reviewed geometry unavailable", None
+        nz = self.grid.standardized_shape[1]
+        geometry = SamplingGeometry.from_settings(q["filter_settings"], nz, state.voxel_spacing_zyx_um[0])
+        return geometry, name, reference.scientific_roi
+
     def assign(self, key):
-        if self.grid is not None and self.state.active_session.scientific_role == "nuclear":
+        if self.grid is not None and self.window.interface.presentation.nuclear:
             self.review.assign_boundary(key, self.fields[0].value())
 
     def schedule(self, *_):
@@ -437,14 +482,12 @@ class OrthogonalWorkspace(QWidget):
 
     def update_overlays(self, pos, spacing, origin, shape):
         state = self.state
-        geometry, status = sampling_preview(self.window)
+        geometry, status, roi = self.sampling_overlay()
         self.key_label.setVisible(geometry is not None and self.width() >= 800)
         visible = {key: action.isChecked() for key, action in self.options.items()}
-        result = self._measurements()
+        result = None if self.window.interface.presentation.association else self._measurements()
         layer = self._review_layer()
         selected = self.selection.label_for_layer(layer)
-        roi = (state.scientific_roi if state.segmentation_is_current and state.scientific_roi_reviewed
-               and state.active_session.roi_grid_compatible else None)
         if roi is not None and roi.shape != tuple(shape):
             roi = None
         geo_key = (None if geometry is None else (geometry.first, geometry.last, geometry.spacing,

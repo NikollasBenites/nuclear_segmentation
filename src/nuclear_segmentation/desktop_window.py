@@ -18,6 +18,7 @@ from qtpy.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QProgressDialog,
+    QPushButton,
     QSplitter,
     QStackedWidget,
     QSizePolicy,
@@ -31,6 +32,7 @@ from .context_panel import ContextPanel
 from .design_system import THEMES, apply_theme
 from .crop_workspace import CropWorkspaceController
 from .combo_popup import DesktopComboPopups
+from .analysis_objectives import ASSOCIATION_ANALYSIS, ASSOCIATION_STAGES, MODES, Presentation, SESSION_ANALYSIS, SESSION_STAGES
 from .interface_profiles import InterfaceProfiles
 from .image_import import TiffImportWorker, inspect_tiff
 from .image_display_panel import ImageDisplayPanel
@@ -58,6 +60,7 @@ from .filtering_workspace import FilteringController
 from .viewer_toolbar import ViewerToolbar
 from .geometry_panel import GeometryPanel
 from .results_workspace import GraphWindow, ResultsPreviewButton, ResultsWorkspace
+from .workflow_assistant import WorkflowAssistant
 from .workflow_progress import statuses
 from .workflow_navigation import WorkflowNavigation
 from .ui_layout import ElidedLabel
@@ -97,6 +100,8 @@ class DesktopWindow(QMainWindow):
         self._import_thread = None
         self._import_worker = None
         self._project_job = None
+        self._compartment_readout = None
+        self._results_visibility_explicit = False
         self.project_directory = None
         self._project_revision = None
         self._project_version = None
@@ -141,7 +146,7 @@ class DesktopWindow(QMainWindow):
             edge.addWidget(button)
         viewer_layout.addLayout(edge)
         self.navigation_edge_button.clicked.connect(lambda: self.toggle_navigation_action.toggle())
-        self.results_collapse_button.clicked.connect(lambda: self.toggle_results_action.toggle())
+        self.results_collapse_button.clicked.connect(lambda: self.toggle_results_action.trigger())
         self.context_collapse_button.clicked.connect(lambda: self.toggle_context_action.toggle())
         self._panel_widths = [235, 350]
         self.navigation.collapsed_changed.connect(self._navigation_collapsed)
@@ -310,17 +315,18 @@ class DesktopWindow(QMainWindow):
         self._create_actions()
         self.geometry_panel = GeometryPanel(self, review_panel)
         self.association_panel = AssociationPanel(self)
-        review_panel.proofreading_page.layout().insertWidget(1, self.association_panel)
+        self.context_panel.association_page.layout().insertWidget(0, self.association_panel)
         self.navigation.tools.insertWidget(2, self.association_panel.appearance_section)
-        self.association_panel.expanded_changed.connect(self._manual_section_changed)
         self.project_state.association_review_changed.connect(self._mark_project_dirty)
         self.project_state.matching_result_changed.connect(self._mark_project_dirty)
         self.context_panel.matching_page.candidate_explorer.review.clicked.connect(self.geometry_panel.handoff_merge)
         self.context_panel.matching_page.explorer.review.clicked.connect(self.geometry_panel.guided.handoff)
         matching = self.context_panel.matching_page
         matching.cross_correction.clicked.connect(self._inspect_correction)
-        matching.edit_selected.clicked.connect(lambda: self._choose_review_mode(1))
-        matching.review_selected.clicked.connect(lambda: self._choose_review_mode(2))
+        matching.edit_selected.clicked.connect(lambda: self.set_workflow("proofreading"))
+        matching.review_selected.clicked.connect(lambda: self.set_workflow("association_review"))
+        self.association_panel.inspect_automatic.clicked.connect(lambda: self.set_workflow("matching"))
+        self.association_panel.edit_geometry.clicked.connect(lambda: self.set_workflow("proofreading"))
         self.mask_context_menu = MaskContextMenu(self)
         self.mask_selection.selection_changed.connect(self._mask_selection_changed)
         self.segmentation.conflict_operations += (self.geometry_panel,)
@@ -340,10 +346,17 @@ class DesktopWindow(QMainWindow):
             self.close_project_action.setEnabled
         )
         self.interface = InterfaceProfiles(self)
-        if self.interface.profile == "Basic":
-            for section in self.interface.advanced_sections():
-                section.set_expanded(False, emit=False)
-        self.context_container.layout().insertWidget(1, self.interface.guide)
+        self.interface.bind_disclosures()
+        self.assistant_action = QAction("Workflow Assistant", self)
+        self.assistant_action.setCheckable(True)
+        self.assistant_action.setChecked(self.interface.settings.value("assistant/enabled", False, type=bool))
+        self.assistant = WorkflowAssistant(self.interface.settings, self.assistant_action)
+        assistant_row = QHBoxLayout()
+        assistant_row.setContentsMargins(0, 0, 0, 0)
+        assistant_row.addStretch(1)
+        assistant_row.addWidget(self.assistant, 4)
+        viewer_layout.insertLayout(0, assistant_row)
+        self.assistant_action.toggled.connect(self._refresh_progress)
         root = QWidget()
         root.setObjectName("desktopRoot")
         root_layout = QVBoxLayout(root)
@@ -352,6 +365,11 @@ class DesktopWindow(QMainWindow):
         root_layout.addWidget(self._build_application_header())
         root_layout.addWidget(self.navigation.stage_bar)
         self.results = ResultsWorkspace(self)
+        self.context_panel.quantification_page.show_dashboard.clicked.connect(self._show_dashboard)
+        export_panel = self.context_panel.export_page
+        export_panel.export_object_table.clicked.connect(self.image_export.export_cytoplasmic_measurements)
+        export_panel.activate_nuclear.clicked.connect(self.results.dashboard.activate_nuclear)
+        self.context_panel.manage_sessions.clicked.connect(lambda: self.set_workflow("project"))
         review = self.context_panel.mask_review_page
         review.sampling_edited.connect(self._sampling_edited)
         state.changed.connect(self._load_initial_sampling)
@@ -387,6 +405,8 @@ class DesktopWindow(QMainWindow):
                        state.quantification_result_changed, state.calibration_changed,
                        state.normalization_changed, state.z_correction_changed,
                        state.matching_result_changed, state.matching_selection_changed,
+                       state.association_review_changed, state.scientific_roi_changed,
+                       state.channels_changed, self.context_panel.mask_review_page.filters_edited,
                        state.inactive_session_validity_changed, state.import_status_changed,
                        self.matching_display.execution.changed, self.segmentation.status_changed,
                        self.filtering.status_changed, self.image_export.status_changed,
@@ -394,7 +414,7 @@ class DesktopWindow(QMainWindow):
                        self.crop_workspace.status_changed):
             signal.connect(self._refresh_progress)
         self.combo_popups = DesktopComboPopups(self)
-        self.set_workflow("project")
+        self.set_workflow(self.interface.presentation.stages[0])
         self.statusBar().showMessage("NuCytoSeg ready — open an image to begin")
         self.set_theme(self.workspace_settings.settings.value("appearance/theme", "Dark"))
         if restore_workspace:
@@ -432,11 +452,13 @@ class DesktopWindow(QMainWindow):
         header_layout.addLayout(titles)
         header_layout.addStretch(1)
         layout.addWidget(header)
-        self.review_mode = QComboBox()
-        self.review_mode.setAccessibleName("Review and proofreading mode")
-        self.review_mode.addItems(["Associations", "Geometry Editing", "Manual Association Review"])
-        self.review_mode.activated.connect(self._choose_review_mode)
-        layout.addWidget(self.review_mode)
+        self.return_to_association = QPushButton("Return to Association Analysis")
+        self.return_to_association.clicked.connect(lambda: self.set_analysis_mode(ASSOCIATION_ANALYSIS))
+        layout.addWidget(self.return_to_association)
+        self.return_to_association.hide()
+        self._association_handoff = False
+        self._transferring_inspection = False
+        self._workflow_scope = None
         layout.addWidget(self.navigation.subpages)
         layout.addWidget(self.context_panel, 1)
         tools = self.navigation.tools
@@ -518,11 +540,19 @@ class DesktopWindow(QMainWindow):
         layout.addLayout(brand)
 
 
-        self.header_workflow = QLabel("PROJECT")
-        self.header_workflow.setObjectName("headerWorkflow")
-        self.header_workflow.hide()
-        self.header_workflow.setParent(header)
-        layout.addStretch(1)
+        self.header_context = ElidedLabel()
+        self.header_context.setTextFormat(Qt.TextFormat.PlainText)
+        self.header_context.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.header_context.setAccessibleName("Effective scientific context")
+        context_labels = QVBoxLayout()
+        context_labels.setSpacing(0)
+        context_labels.addWidget(self.header_context)
+        self.header_owner = ElidedLabel()
+        self.header_owner.setTextFormat(Qt.TextFormat.PlainText)
+        self.header_owner.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.header_owner.setAccessibleName("Session or association pair and source channels")
+        context_labels.addWidget(self.header_owner)
+        layout.addLayout(context_labels, 1)
 
         self.session_selector = QComboBox()
         self.session_selector.setAccessibleName("Active segmentation session and scientific role")
@@ -531,7 +561,7 @@ class DesktopWindow(QMainWindow):
         self.session_selector.setMaximumWidth(240)
         self.session_selector.activated.connect(self._activate_header_session)
         layout.addWidget(self.session_selector)
-        layout.addWidget(self.interface.objective_selector)
+        layout.addWidget(self.interface.context_selector)
         layout.addWidget(self.interface.selector)
         self.theme_combo = QComboBox()
         self.theme_combo.setAccessibleName("Application appearance")
@@ -539,6 +569,15 @@ class DesktopWindow(QMainWindow):
         self.theme_combo.addItems(THEMES)
         self.theme_combo.currentTextChanged.connect(self.set_theme)
         layout.addWidget(self.theme_combo)
+        assistant_toggle = QToolButton()
+        assistant_toggle.setCheckable(True)
+        assistant_toggle.setChecked(self.assistant_action.isChecked())
+        assistant_toggle.toggled.connect(self.assistant_action.setChecked)
+        self.assistant_action.toggled.connect(assistant_toggle.setChecked)
+        assistant_toggle.setText("?")
+        assistant_toggle.setAccessibleName("Toggle Workflow Assistant")
+        assistant_toggle.setToolTip("Show or hide the Workflow Assistant")
+        layout.addWidget(assistant_toggle)
         focus = QToolButton()
         focus.setIconSize(QSize(22, 22))
         focus.setDefaultAction(self.focus_action)
@@ -597,6 +636,7 @@ class DesktopWindow(QMainWindow):
         self.toggle_results_action.setCheckable(True)
         self.toggle_results_action.setShortcut("Ctrl+Shift+B")
         self.toggle_results_action.toggled.connect(self._toggle_results)
+        self.toggle_results_action.triggered.connect(self._remember_results_visibility)
 
         self.about_action = QAction("About NuCytoSeg", self)
         self.about_action.triggered.connect(lambda: self.interface.about())
@@ -647,6 +687,7 @@ class DesktopWindow(QMainWindow):
         tools_menu.addAction("Save Scientific Processing Preset…", partial(processing_presets.dialog, self, True))
         tools_menu.addAction("Preview Scientific Processing Preset…", partial(processing_presets.dialog, self, False))
         help_menu = self.menuBar().addMenu("Help")
+        help_menu.addAction(self.assistant_action)
         help_menu.addAction("Documentation", self.interface.documentation)
         help_menu.addAction(self.about_action)
 
@@ -933,12 +974,20 @@ class DesktopWindow(QMainWindow):
     def _inspect_metrics(self):
         from .compartment_metrics import inspection_inputs, inspection_text
         if self._project_idle():
-            snapshot = inspection_inputs(self.project_state)
-            self._start_project_job("metrics", None, partial(inspection_text, *snapshot))
+            key = self.compartment_readout_key()
+            snapshot = inspection_inputs(self.project_state, occupancy=self.interface.presentation.association)
+            self._start_project_job("metrics", None, lambda: (key, inspection_text(*snapshot)))
+
+    def compartment_readout_key(self):
+        state = self.project_state
+        pair = state.matching_pair
+        return (self.interface.scope, state.session_revision(), state.quantification_is_current,
+                id(state.quantification_result), id(state.filtering_result), pair.capture()
+                if self.interface.presentation.association else None)
 
     def _start_project_job(self, kind, folder, operation, after=None, *, relocated=False):
         worker = ProjectWorker(operation)
-        controls = (self.centralWidget(), self.menuBar(), self.graph_window)
+        controls = (self.centralWidget(), self.menuBar(), self.graph_window, self.results.dashboard_window)
         self._project_job = {
             "kind": kind, "folder": folder, "after": after, "relocated": relocated,
             "controls": [(widget, widget.isEnabled()) for widget in controls],
@@ -992,7 +1041,11 @@ class DesktopWindow(QMainWindow):
         if result is None:
             return
         if job["kind"] == "metrics":
-            QMessageBox.information(self, "Compartment measurements", result)
+            key, text = result
+            if key == self.compartment_readout_key():
+                self._compartment_readout = key, text
+                self.results.dashboard.refresh(force=True)
+                QMessageBox.information(self, "Compartment measurements", text)
             return
         if job["kind"] == "compare":
             notice = QMessageBox(self)
@@ -1110,6 +1163,8 @@ class DesktopWindow(QMainWindow):
         session_id = self.session_selector.itemData(index)
         if session_id is not None:
             self._select_session(session_id)
+            if self.project_state.active_session_id == session_id:
+                self.set_analysis_mode(SESSION_ANALYSIS)
             self._update_session_title()
 
     def _update_session_title(self, *args):
@@ -1119,7 +1174,8 @@ class DesktopWindow(QMainWindow):
             for session in state.sessions.values():
                 self.session_selector.addItem(f"{session.display_name} · {session.scientific_role}", session.session_id)
             self.session_selector.setCurrentIndex(self.session_selector.findData(state.active_session_id))
-            self.session_selector.setToolTip(self.session_selector.currentText())
+            session_owner = Presentation(SESSION_ANALYSIS, state.active_session.scientific_role)
+            self.session_selector.setToolTip(f"{session_owner.title} · {session_owner.owner_text(state)}")
             self.session_selector.setEnabled(state.dataset_ready and not self.geometry_panel.busy)
         name = state.active_session.display_name
         label = self.active_session_title
@@ -1146,6 +1202,10 @@ class DesktopWindow(QMainWindow):
             name, scientific_role=role, channel_index=channel_index
         )
         self._select_session(session.session_id)
+        if self.project_state.active_session_id == session.session_id:
+            self.set_analysis_mode(SESSION_ANALYSIS)
+            self.set_workflow("segmentation")
+            self.statusBar().showMessage(f"Created {role} session · {session.display_name}", 5000)
 
     def _change_session_source(self, session_id, index):
         if self._project_idle() and session_id == self.project_state.active_session_id:
@@ -1222,6 +1282,10 @@ class DesktopWindow(QMainWindow):
             self.context_panel.quantification_page.show_restored_result()
         finally:
             state.restoring_project = was_restoring
+        if not was_restoring and not self.interface.presentation.association and not self._transferring_inspection:
+            self.set_workflow(self.interface.last_stage.get(self.interface.scope,
+                                                           self.navigation.current_workflow),
+                              transfer_inspection=False)
 
     def close_project(self, *, confirm: bool = True) -> bool:
         if not self._project_idle():
@@ -1727,83 +1791,126 @@ class DesktopWindow(QMainWindow):
             self.toggle_results_action.setChecked(True)
             self.results.setCurrentWidget(self.results.pages["candidates"])
 
-    def _choose_review_mode(self, mode):
-        if self.geometry_panel.busy and mode != 1:
-            self.review_mode.setCurrentIndex(1)
-            self.statusBar().showMessage("Save or discard the geometry preview before changing mode.", 5000)
+    def set_analysis_mode(self, mode):
+        if mode not in MODES or mode == self.interface.mode:
             return
-        self.set_workflow("matching" if mode == 0 else "proofreading", manual=mode == 2)
-
-    def _manual_section_changed(self, _, expanded):
-        if self.navigation.current_workflow == "proofreading" and expanded and self.review_mode.currentIndex() != 2:
-            self._choose_review_mode(2)
+        if self.geometry_panel.busy:
+            self.interface.sync()
+            self.statusBar().showMessage("Save or discard the geometry preview before changing context.", 5000)
+            return
+        self.interface.set_mode(mode)
+        self.set_workflow(self.interface.last_stage.get(self.interface.scope,
+                                                       self.interface.presentation.stages[0]),
+                          transfer_inspection=False)
 
     def set_workflow(self, key: str, *, transfer_inspection=True, manual=False) -> None:
-        if key == "matching" and self.geometry_panel.busy:
+        # Older workspace snapshots marked manual review as a proofreading submode.
+        if key == "proofreading" and manual:
+            key = "association_review"
+        if self.geometry_panel.busy and key != "proofreading":
             return
+        previous = self.navigation.current_workflow
         review = self.association_panel
-        view = None
         target = None
-        if key == "proofreading" and transfer_inspection:
-            view = SpatialView.capture(self.embedding.viewer)
-            if not manual:
+        view = None
+        if key == "proofreading" and previous in ASSOCIATION_STAGES[:3]:
+            self._association_handoff = True
+            if transfer_inspection:
+                view = SpatialView.capture(self.embedding.viewer)
                 target = self.matching_display.proofreading_target() or review.editing_target(review.focus_role)
-        if not manual:
-            review.set_expanded(False, emit=False)
-            review.restore()
+        if key == "association_review" and previous != key:
+            view = SpatialView.capture(self.embedding.viewer)
+        if key in ASSOCIATION_STAGES[:3]:
+            self.interface.set_mode(ASSOCIATION_ANALYSIS)
+            self._association_handoff = False
+        elif key in SESSION_STAGES[1:5] or (key == "project" and not self.project_state.restoring_project):
+            self.interface.set_mode(SESSION_ANALYSIS)
+        presentation = self.interface.presentation
+        if key not in presentation.stages:
+            key = presentation.stages[0]
         self.screens.setCurrentWidget(self.workspace_page)
+        scope = self.interface.scope
+        if self._workflow_scope != scope:
+            if self._workflow_scope is not None:
+                self.interface.last_subpages[self._workflow_scope] = self.navigation.subpage_selections()
+            self.navigation.restore_subpages(self.interface.last_subpages.get(scope, ()))
+            self._workflow_scope = scope
+        self.navigation.apply_presentation(presentation)
         self.navigation.set_workflow(key)
-        key = self.navigation.current_workflow
         if key != "matching":
             self.matching_display.set_active(False)
+        review.active = key == "association_review"
+        if not review.active:
+            review.restore()
         if target:
-            self.geometry_panel.inspect_handoff(*target)
-        self.association_panel.active = key == "proofreading"
-        self.association_panel.refresh()
+            self._transferring_inspection = True
+            try:
+                self.geometry_panel.inspect_handoff(*target)
+            finally:
+                self._transferring_inspection = False
+        self.interface.last_stage[self.interface.scope] = key
+        review.refresh()
+        if review.active and previous != key:
+            review.set_expanded(True)
         if key != "proofreading":
             self.geometry_panel.clear_handoff()
             self.geometry_panel.guided.clear_context()
         self.context_panel.set_workflow(key, self.navigation.current_subpage)
         self.matching_display.set_active(key == "matching")
-        if target and self.matching_display.location():
-            self.matching_display.location().view.restore(self.embedding.viewer)
-        reviewing = key in {"matching", "proofreading"}
-        self.review_mode.setVisible(reviewing)
-        self.review_mode.setCurrentIndex(2 if manual else int(key == "proofreading"))
-        editing = self.context_panel.mask_review_page.proofreading_page
-        for i in range(editing.layout().count()):
-            widget = editing.layout().itemAt(i).widget()
-            if widget is not None:
-                widget.setVisible(manual if widget is review else not manual)
-        if manual:
-            review.set_expanded(True)
         if view is not None:
-            view.restore(self.embedding.viewer)
+            location = self.matching_display.location()
+            (location.view if target and location else view).restore(self.embedding.viewer)
         self.pair_appearance.setVisible(key == "matching")
-        review.appearance_section.setVisible(manual)
-        self.context_title.setText("Review & Proofreading" if reviewing else self.context_panel.workflow_title)
+        review.appearance_section.setVisible(review.active)
+        self.return_to_association.setVisible(key == "proofreading" and self._association_handoff)
+        label = self.context_panel.workflow_label
+        self.context_title.setText(self.context_panel.workflow_title)
         if self.graph_window.isVisible() and key not in {"quality_control", "matching"}:
             self.graph_window.close()
-        first_visit = key not in self.results.last_tab
+        first_visit = (self.interface.scope, key) not in self.results.last_tab
         counting = key == "mask_review" and self.navigation.current_subpage == "roi_counting"
         self.results.set_stage(key, "Orthogonal Views" if counting else "")
         if counting and self.project_state.dataset_ready:
             self.toggle_results_action.setChecked(True)
         if key == "quality_control" or (key == "matching" and first_visit):
             self.toggle_results_action.setChecked(True)
+        if (key == "quantification" and first_visit and self.project_state.dataset_ready
+                and not self._results_visibility_explicit):
+            self.toggle_results_action.setChecked(True)
         self._refresh_progress()
-        label = self.review_mode.currentText() if reviewing else self.context_panel.workflow_label
-        if hasattr(self, "workflow_status"):
-            self.workflow_status.setText(f"Workflow: {label}")
-        if hasattr(self, "header_workflow"):
-            self.header_workflow.setText(label.upper())
+        self.workflow_status.setText(f"Workflow · {label}")
         self.statusBar().showMessage(f"{label} workspace selected")
 
     def _refresh_progress(self, *args):
+        presentation = self.interface.presentation
+        owner = presentation.owner_text(self.project_state)
+        title = f"{presentation.title} · {owner}" if self.project_state.dataset_ready else presentation.title
+        self.header_context.setText(presentation.title)
+        self.header_context.setToolTip(title)
+        self.header_owner.setText(owner if self.project_state.dataset_ready else "")
+        self.header_owner.setVisible(self.project_state.dataset_ready)
+        self.header_owner.setToolTip(title)
         values = statuses(self)
-        self.interface.update(values)
+        self.navigation.set_statuses(values)
+        self.assistant.refresh(self, values)
+        self.results.sync_plots(presentation)
+        basic = self.interface.profile == "Basic"
+        self.context_panel.quantification_page.apply_presentation(presentation, basic)
+        export_panel = self.context_panel.export_page
+        export_panel.apply_presentation(presentation, self.project_state)
+        if self.navigation.current_workflow == "export":
+            self.image_export.refresh_scientific()
+        self.results.dashboard.refresh()
+        self.interface.refresh_disclosures()
+        if self.navigation.current_workflow == "pair_selection":
+            self.matching_display.refresh_pair_selection()
         if "Running" in values.values():
             self._progress_timer.start(350)
+
+    def _show_dashboard(self):
+        self.toggle_results_action.setChecked(True)
+        self.results.setCurrentWidget(self.results.dashboard_page)
+        self.results.dashboard.refresh(force=True)
 
     def _show_mask_review(self) -> None:
         self.set_workflow("mask_review")
@@ -1848,6 +1955,9 @@ class DesktopWindow(QMainWindow):
 
     def hide_context_panel(self) -> None:
         self.toggle_context_action.setChecked(False)
+
+    def _remember_results_visibility(self, _checked):
+        self._results_visibility_explicit = True
 
     def _toggle_results(self, visible):
         if not visible and self.results.height() > 0:
@@ -1900,7 +2010,7 @@ class DesktopWindow(QMainWindow):
             navigation_collapsed=self.navigation.collapsed,
             navigation_visible=self.toggle_navigation_action.isChecked(),
             context_visible=self.toggle_context_action.isChecked(),
-            manual_review=self.review_mode.currentIndex() == 2,
+            manual_review=self.navigation.current_workflow == "association_review",
             results_visible=self.toggle_results_action.isChecked(),
             results_height=self.results_height if self.results.isHidden() else self.results.height(),
             results_tab=self.results.tabText(self.results.currentIndex()),
@@ -1992,6 +2102,9 @@ class DesktopWindow(QMainWindow):
         if enabled == self._focus_mode:
             return
         if enabled:
+            self._restore_detached_dashboard = self.results.dashboard_window.isVisible()
+            if self._restore_detached_dashboard:
+                self.results.dashboard_window.hide()
             self._restore_detached_sections = self.results.section_window.isVisible()
             if self._restore_detached_sections:
                 self.results.section_window.hide()
@@ -2003,6 +2116,9 @@ class DesktopWindow(QMainWindow):
             self.statusBar().showMessage("Focus Mode active — press Ctrl+Shift+F to exit")
         else:
             self._focus_mode = False
+            if getattr(self, "_restore_detached_dashboard", False):
+                self.results.dashboard_window.show()
+                self._restore_detached_dashboard = False
             if getattr(self, "_restore_detached_sections", False):
                 self.results.section_window.show()
                 self._restore_detached_sections = False
@@ -2032,6 +2148,11 @@ class DesktopWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        if hasattr(self, "close_project_button"):
+            style = (Qt.ToolButtonStyle.ToolButtonIconOnly if self.width() < 1180
+                     else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            self.open_image_button.setToolButtonStyle(style)
+            self.close_project_button.setToolButtonStyle(style)
         if hasattr(self, "image_display_panel"):
             # Reserve sidebar space for the workflow at the minimum window height.
             extra = max(0, event.size().height() - self.minimumHeight())
@@ -2096,6 +2217,7 @@ class DesktopWindow(QMainWindow):
             self.context_panel.mask_review_page.dispose()
             self.context_panel.quantification_page.dispose()
             self.graph_window.close()
+            self.results.dashboard_window.close()
             self.results.orthogonal.dispose()
             self.results.graphs.dispose()
             self.results.comparison_graphs.dispose()

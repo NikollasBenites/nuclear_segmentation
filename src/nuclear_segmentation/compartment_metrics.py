@@ -83,15 +83,17 @@ def inspection_text(geometry, occupancy_error, filtering):
                          "channel columns in Measurements or export Marker intensities.")
         except ValueError as error:
             intensity = str(error)
-    return f"Cytoplasmic volume fraction: {occupancy}\n\nMarker intensity: {intensity}"
+    marker = f"Marker intensity · {intensity}"
+    return f"Cytoplasmic volume fraction · {occupancy}\n\n{marker}" if occupancy is not None else marker
 
 
-def inspection_inputs(state):
-    geometry, occupancy_error = None, ""
-    try:
-        _, geometry, _ = capture(state, occupancy=True)
-    except ValueError as error:
-        occupancy_error = str(error)
+def inspection_inputs(state, *, occupancy=True):
+    geometry, occupancy_error = None, None
+    if occupancy:
+        try:
+            _, geometry, _ = capture(state, occupancy=True)
+        except ValueError as error:
+            occupancy_error = str(error)
     try:
         inputs(state)
         filtering = state.filtering_result

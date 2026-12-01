@@ -88,6 +88,10 @@ class AssociationPanel(CollapsibleSection):
         self.confirm_button = button("Confirm automatic match", lambda: self.save(True))
         self.record_button = button("Record manual decision", lambda: self.save(False))
         self.undo_button = button("Undo last decision", self.undo)
+        self.inspect_automatic = QPushButton("Inspect automatic associations")
+        form.addWidget(self.inspect_automatic)
+        self.edit_geometry = QPushButton("Edit selected geometry…")
+        form.addWidget(self.edit_geometry)
         self.decision.currentIndexChanged.connect(self._decision_actions)
         self._decision_actions()
         self.classes.currentIndexChanged.connect(self._filter_changed)
@@ -112,6 +116,7 @@ class AssociationPanel(CollapsibleSection):
         if current is not self.result or not self.nuclei.count():
             self.result = current
             self.index = AssociationIndex(current) if current else None
+            self.edit_geometry.setEnabled(current is not None)
             self.populate(restore_selection=True)
 
     def _filter_changed(self):
@@ -177,7 +182,7 @@ class AssociationPanel(CollapsibleSection):
                 message = f"Previous cytoplasmic selection {parent_only} unavailable."
             self.message.setText(message)
             if self.display_result is not None:
-                self.window.navigation.set_legend("proofreading", message)
+                self.window.navigation.set_legend("association_review", message)
 
     def _decision_actions(self):
         current = self.result is not None and self.result is self.state.matching_pair.current_result
@@ -287,7 +292,7 @@ class AssociationPanel(CollapsibleSection):
             self.restore()
 
     def restore(self, *args):
-        self.window.navigation.set_legend("proofreading", None)
+        self.window.navigation.set_legend("association_review", None)
         self.editing_summary.clear()
         if self.display_result is None:
             return
@@ -361,7 +366,7 @@ class AssociationPanel(CollapsibleSection):
         owned = owner_role in MATCHING_ROLES and self.state.matching_pair.session_id(owner_role) == session.session_id
         object_text = f"ID {editing_id}" if owned and editing_id is not None else "no inspected editing target"
         self.editing_summary.setText(f"Geometry editor · {session.display_name} ({owner_role}) · {object_text}")
-        self.window.navigation.set_legend("proofreading", message)
+        self.window.navigation.set_legend("association_review", message)
         self.renderer.render(layers, self.styles, self.index, True, marks, isolated)
         label = target if focus == "cytoplasmic" else nucleus
         if focus and label is not None:

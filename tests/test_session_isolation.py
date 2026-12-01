@@ -268,7 +268,7 @@ def test_complete_workflow_keeps_inactive_session_exact(isolated_desktop, tmp_pa
     _activate(window, first)
     window.set_theme("Light")
     window.interface.selector.setCurrentText("Advanced")
-    window.interface.objective_selector.setCurrentIndex(1)
+    window.interface.context_selector.setCurrentIndex(1)
     window.toggle_context_action.toggle()
     view = window.results.orthogonal
     view.source.setCurrentIndex(view.source.findData(("working", 2)))

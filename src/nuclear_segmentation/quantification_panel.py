@@ -144,6 +144,10 @@ class QuantificationPanel(QWidget):
         root.setContentsMargins(0, 8, 0, 0)
         self.status = self._label("Quantification unavailable: calculate measurements.")
         root.addWidget(self.status)
+        self.context_note = self._label()
+        root.addWidget(self.context_note)
+        self.show_dashboard = QPushButton("Show Quantification Dashboard")
+        root.addWidget(self.show_dashboard)
         self.inspect = QPushButton("Inspect counting volume…")
         self.inspect.clicked.connect(self.open_inspector)
         root.addWidget(self.inspect)
@@ -151,6 +155,7 @@ class QuantificationPanel(QWidget):
         self.metric_button.clicked.connect(self.metrics_requested)
         root.addWidget(self.metric_button)
 
+        self.detail_sections = {}
         self.summary_values = self._section(root, "quantification_summary", "Quantification Summary", (
             ("total", "Total segmentation masks"),
             ("retained", "Retained masks"),
@@ -198,6 +203,7 @@ class QuantificationPanel(QWidget):
         layout.addWidget(self.matched_status)
         matched.set_content_layout(layout)
         root.addWidget(matched)
+        self.matched_section = matched
         self.association_signals = (project_state.association_review_changed, project_state.matching_result_changed,
                                     project_state.matching_selection_changed, project_state.active_session_changed,
                                     project_state.inactive_session_validity_changed, project_state.quantification_result_changed)
@@ -211,6 +217,26 @@ class QuantificationPanel(QWidget):
         project_state.scientific_roi_changed.connect(self.refresh)
         project_state.calibration_changed.connect(self.refresh)
         self.refresh()
+
+    def apply_presentation(self, presentation, basic):
+        self.status.setVisible(presentation.nuclear)
+        self.inspect.setVisible(presentation.nuclear)
+        self.metric_button.setVisible(presentation.association or presentation.nuclear)
+        self.matched_section.setVisible(presentation.association and not basic)
+        self.context_note.setVisible(not presentation.nuclear)
+        self.context_note.setText(
+            "Inspect available automatic and reviewed results for the selected pair."
+            if presentation.association else
+            "Inspect object counts, volume, morphology and intensity measurements for this session."
+        )
+        for key, section in self.detail_sections.items():
+            section.setVisible(presentation.nuclear and (not basic or key == "quantification_summary"))
+        self.exclusion_note.setVisible(presentation.nuclear and not basic)
+        self.interpretation.setVisible(presentation.nuclear and not basic)
+        if not presentation.nuclear:
+            self.historical_density.hide()
+        elif self.project_state.legacy_import:
+            self._show_historical_density()
 
     @staticmethod
     def _label(text="—"):
@@ -241,7 +267,7 @@ class QuantificationPanel(QWidget):
         self.matched_status.setText("\n".join(lines))
 
     def _section(self, root, key, title, fields):
-        section = CollapsibleSection(key, title)
+        section = self.detail_sections[key] = CollapsibleSection(key, title)
         form = QFormLayout()
         form.setContentsMargins(10, 8, 10, 10)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)

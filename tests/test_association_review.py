@@ -13,7 +13,7 @@ def test_review_independent_of_thresholds_and_geometry(window_pair):
     pair = state.matching_pair
     run_job(pair)
     original = pair.current_result
-    window.set_workflow("proofreading")
+    window.set_workflow("association_review")
     panel = window.association_panel
     panel.nuclei.setCurrentText("2")
     panel.comment.setText("inspected")
@@ -56,7 +56,7 @@ def test_review_filters_reset_comments_and_pair_scope(window_pair):
     nuclear, target = inspection_pair(window)
     choose_in_panel(window, nuclear, target)
     run_job(state.matching_pair)
-    window.set_workflow("proofreading")
+    window.set_workflow("association_review")
     ui = window.association_panel
     review = state.matching_pair.review
     original = state.matching_pair.current_result

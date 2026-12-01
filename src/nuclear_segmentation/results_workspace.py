@@ -6,6 +6,7 @@ from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLa
                             QVBoxLayout, QWidget)
 
 from .orthogonal_workspace import OrthogonalWorkspace
+from .quantification_dashboard import TITLE, QuantificationDashboard
 from .live_plots import ProjectLivePlots
 from .matching_plots import VOLUME_ECDF
 from .sampling_geometry import sampling_preview
@@ -115,6 +116,7 @@ class ResultsWorkspace(QTabWidget):
         self.applicable = {}
         self.last_tab = {}
         self.stage = None
+        self.scope = None
         def page(key, title, widget, stages):
             self.pages[key] = widget
             self.applicable[key] = stages.split()
@@ -171,7 +173,7 @@ class ResultsWorkspace(QTabWidget):
             columns.addWidget(plot, 1)
         self.graph_pair.setWidget(graph_content)
         self.graph_layout.addWidget(self.graph_pair)
-        page("graphs", "QC graphs", self.graph_page, "quality_control matching")
+        page("graphs", "QC graphs", self.graph_page, "quality_control matching association_review")
         history = QListView()
         history.setModel(window.geometry_panel.history.model())
         page("history", "Edit history", ResultRows(history, lambda: "No geometry edits recorded for this session."), "proofreading mask_review")
@@ -224,7 +226,24 @@ class ResultsWorkspace(QTabWidget):
         self.redock_sections.clicked.connect(self.section_window.close)
         dock.addWidget(self.redock_sections)
         self.redock_sections.hide()
-        page("orthogonal", "Orthogonal Views", self.orthogonal_page, "preprocessing segmentation mask_review proofreading matching")
+        page("orthogonal", "Orthogonal Views", self.orthogonal_page, "preprocessing segmentation mask_review proofreading matching association_review")
+        self.dashboard_page = QWidget()
+        dashboard_layout = QVBoxLayout(self.dashboard_page)
+        dashboard_layout.setContentsMargins(0, 0, 0, 0)
+        self.dashboard = QuantificationDashboard(window)
+        dashboard_layout.addWidget(self.dashboard)
+        self.dashboard_window = QDialog(window)
+        self.dashboard_window.setWindowTitle(f"NuCytoSeg — {TITLE}")
+        self.dashboard_window.resize(820, 520)
+        QVBoxLayout(self.dashboard_window)
+        self.dashboard_window.finished.connect(self.dock_dashboard)
+        self.dashboard_return = QPushButton("Redock Quantification Dashboard")
+        self.dashboard_return.clicked.connect(self.dashboard_window.close)
+        dashboard_layout.addWidget(self.dashboard_return)
+        self.dashboard_return.hide()
+        self.dashboard.detach.clicked.connect(self.toggle_dashboard)
+        self.dashboard.expand.clicked.connect(self.orthogonal._toggle_height)
+        page("dashboard", TITLE, self.dashboard_page, "quantification pair_selection")
         self.currentChanged.connect(self._remember)
         for signal in (state.changed, state.active_session_changed, state.filtering_result_changed,
                        state.quantification_result_changed, state.scientific_roi_changed):
@@ -259,7 +278,7 @@ class ResultsWorkspace(QTabWidget):
         rich = ((page is self.orthogonal_page and self.orthogonal.grid is not None)
                 or (page is self.graph_page and (state.filtering_is_current or state.matching_pair.current_result is not None))
                 or (page is self.pages["z_correction"] and bool(state.z_correction_reports)))
-        lines = 14 if rich else 6
+        lines = 14 if rich or page is self.dashboard_page else 6
         return min(self.tabBar().sizeHint().height() + lines * self.fontMetrics().lineSpacing(), available // 3)
 
     def refresh(self, *args):
@@ -277,27 +296,56 @@ class ResultsWorkspace(QTabWidget):
 
     def _remember(self, index):
         if self.stage and index >= 0:
-            self.last_tab[self.stage] = self.tabText(index)
+            self.last_tab[self.scope, self.stage] = self.tabText(index)
 
     def set_stage(self, stage, preferred=""):
-        self.orthogonal.schedule()
-        if self.stage == stage and not preferred:
+        scope = self.window.interface.scope
+        if self.scope != scope:
+            self.orthogonal.refresh_sources()
+        else:
+            self.orthogonal.schedule()
+        presentation = self.window.interface.presentation
+        if self.stage == stage and self.scope == scope and not preferred:
             return
         previous = "Orthogonal Views" if self.currentWidget() is self.orthogonal_page else ""
-        wanted = preferred or self.last_tab.get(stage, previous)
+        wanted = preferred or self.last_tab.get((scope, stage), TITLE if stage == "quantification" else previous)
         self.stage = None
         first = None
         for key, widget in self.pages.items():
             i = self.indexOf(widget)
-            visible = stage in self.applicable[key]
+            visible = stage in self.applicable[key] and presentation.result_allowed(key)
             self.setTabVisible(i, visible)
             if visible and (first is None or self.tabText(i) == wanted):
                 first = i
         if first is not None:
             self.setCurrentIndex(first)
         self.stage = stage
+        self.scope = scope
+        self.sync_plots(presentation)
         self._remember(self.currentIndex())
         self.refresh()
+
+    def sync_plots(self, presentation):
+        for plot in (self.graphs, self.comparison_graphs):
+            plot.set_presentation(presentation, self.window.interface.profile == "Basic")
+
+    def toggle_dashboard(self):
+        if self.dashboard_window.isVisible():
+            self.dashboard_window.close()
+        else:
+            self.dashboard_window.layout().addWidget(self.dashboard)
+            self.dashboard_return.show()
+            self.dashboard.expand.setEnabled(False)
+            self.dashboard.detach.setText("Redock")
+            self.dashboard_window.show()
+            self.dashboard.show()
+
+    def dock_dashboard(self, *_):
+        self.dashboard_page.layout().insertWidget(0, self.dashboard)
+        self.dashboard_return.hide()
+        self.dashboard.expand.setEnabled(True)
+        self.dashboard.detach.setText("Detach")
+        self.dashboard.show()
 
     def toggle_sections(self):
         if self.section_window.isVisible():

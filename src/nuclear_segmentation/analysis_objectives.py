@@ -1,43 +1,76 @@
-"""Presentation-only analysis routes. Scientific parameters belong to the project."""
+"""Context rules for desktop presentation. Session roles come from project records."""
+
 from dataclasses import dataclass
+
+SESSION_ANALYSIS = "Session Analysis"
+ASSOCIATION_ANALYSIS = "Association Analysis"
+MODES = (SESSION_ANALYSIS, ASSOCIATION_ANALYSIS)
+
+SESSION_STAGES = (
+    "project", "preprocessing", "segmentation", "mask_review", "proofreading",
+    "quantification", "quality_control", "export",
+)
+ASSOCIATION_STAGES = (
+    "pair_selection", "matching", "association_review", "quantification",
+    "quality_control", "export",
+)
+
+
+def saved_mode(settings):
+    mode = settings.value("interface/context")
+    if mode in MODES:
+        return mode
+    objective = settings.value("interface/objective")
+    metric = settings.value("interface/density")
+    if objective == "Nuclear–Cytoplasmic Matching" or (
+        objective == "Density & Quantification"
+        and metric in {"Matched nuclear density", "Cytoplasmic volume fraction"}
+    ):
+        return ASSOCIATION_ANALYSIS
+    return SESSION_ANALYSIS
 
 
 @dataclass(frozen=True)
-class Objective:
-    stages: tuple[str, ...]
-    description: str
+class Presentation:
+    mode: str
+    role: str
 
+    @property
+    def association(self):
+        return self.mode == ASSOCIATION_ANALYSIS
 
-START = ("project", "preprocessing", "segmentation", "mask_review")
-FINISH = ("quality_control", "export")
-OBJECTIVES = {
-    "Nuclear Segmentation": Objective(START + ("matching",) + FINISH,
-        "Select a nuclear session in Project to segment, measure and review nuclei."),
-    "Cytoplasmic Segmentation": Objective(START + ("matching",) + FINISH,
-        "Select a cytoplasmic session in Project to segment, measure and review cytoplasmic objects."),
-    "Density & Quantification": Objective(START + ("quantification",) + FINISH,
-        "Review the nuclear counting ROI, tissue planes and guards before inspecting density."),
-    "Nuclear–Cytoplasmic Matching": Objective(START + ("matching", "quantification") + FINISH,
-        "Measure both sessions on the same calibrated grid, then select the ordered pair in Associations."),
-    "Custom Analysis": Objective(START + ("matching", "quantification") + FINISH,
-        "Choose the stages needed for this project."),
-}
-# Each executable entry names an existing route. An empty route represents a deferred analysis.
-DENSITY_ROUTES = {
-    "Nuclear density": OBJECTIVES["Density & Quantification"].stages,
-    "Matched nuclear density": OBJECTIVES["Nuclear–Cytoplasmic Matching"].stages,
-    "Cytoplasmic object density": (),
-    "Marker-positive fraction": (),
-    "Cytoplasmic volume fraction": OBJECTIVES["Nuclear–Cytoplasmic Matching"].stages,
-    "Marker intensity measurements": OBJECTIVES["Density & Quantification"].stages,
-}
-DESCRIPTIONS = {
-    "project": "Open a calibrated image or checkpoint. Choose the session that owns this analysis.",
-    "preprocessing": "Review the crop, intensity correction and normalization. Skip to use existing inputs.",
-    "segmentation": "Review the input and run segmentation, or continue with the current masks.",
-    "mask_review": "Calculate measurements and inspect retained objects. Review the counting ROI for density.",
-    "matching": "Inspect associations, correct mask geometry or record a manual decision.",
-    "quantification": "Inspect nuclear density and the effective sampling volume for the reviewed ROI.",
-    "quality_control": "Inspect distributions for the current population and matching pair.",
-    "export": "Choose the scientific results or prepared images to export.",
-}
+    @property
+    def nuclear(self):
+        return not self.association and self.role == "nuclear"
+
+    @property
+    def title(self):
+        return ASSOCIATION_ANALYSIS if self.association else f"{self.role.title()} Analysis"
+
+    @property
+    def stages(self):
+        return ASSOCIATION_STAGES if self.association else SESSION_STAGES
+
+    def subpage_allowed(self, subpage):
+        return subpage != "roi_counting" or self.nuclear
+
+    def result_allowed(self, page):
+        if page == "sampling":
+            return self.nuclear
+        if page == "measurements":
+            return not self.association
+        return True
+
+    def owner_text(self, state):
+        channels = {channel.index: channel.name for channel in state.channels}
+        def describe(session):
+            source = channels.get(session.source_channel_index, "Source unavailable")
+            return f"{session.display_name} · {source}"
+        if self.association:
+            pair = state.matching_pair
+            selected = []
+            for role in ("nuclear", "cytoplasmic"):
+                session = state.sessions.get(pair.session_id(role))
+                selected.append(describe(session) if session else f"Select {role} session")
+            return " + ".join(selected)
+        return describe(state.active_session)

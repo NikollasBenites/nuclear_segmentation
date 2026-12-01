@@ -75,20 +75,6 @@ class ZCorrectionPanel(QWidget):
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.inspect_combo = QComboBox()
         add_stacked_combo_row(form, "Inspect/settings channel", self.inspect_combo)
-        self.fields = {}
-        for key, label, minimum, maximum in (
-            ("percentile", "Reference percentile", 0.001, 100.0),
-            ("sigma_planes", "Gaussian sigma (Z planes)", 0.0, 1000.0),
-            ("min_gain", "Minimum gain", 0.001, 100.0),
-            ("max_gain", "Maximum gain", 0.001, 100.0),
-        ):
-            field = QDoubleSpinBox()
-            field.setDecimals(3)
-            field.setRange(minimum, maximum)
-            field.setValue(DEFAULTS[key])
-            field.valueChanged.connect(self._save_current_settings)
-            self.fields[key] = field
-            form.addRow(label, field)
         self.segmentation = QCheckBox(
             "Apply to segmentation input"
         )
@@ -104,6 +90,30 @@ class ZCorrectionPanel(QWidget):
         form.addRow(self.segmentation)
         form.addRow(self.measurement)
         layout.addLayout(form)
+        self.advanced_settings = CollapsibleSection("z_correction_advanced", "Advanced Correction Settings")
+        advanced_form = QFormLayout()
+        advanced_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.fields = {}
+        for key, label, minimum, maximum in (
+            ("percentile", "Reference percentile", 0.001, 100.0),
+            ("sigma_planes", "Gaussian sigma (Z planes)", 0.0, 1000.0),
+            ("min_gain", "Minimum gain", 0.001, 100.0),
+            ("max_gain", "Maximum gain", 0.001, 100.0),
+        ):
+            field = QDoubleSpinBox()
+            field.setDecimals(3)
+            field.setRange(minimum, maximum)
+            field.setValue(DEFAULTS[key])
+            field.valueChanged.connect(self._save_current_settings)
+            self.fields[key] = field
+            advanced_form.addRow(label, field)
+        self.advanced_settings.set_content_layout(advanced_form)
+        layout.addWidget(self.advanced_settings)
+        self.custom_advanced = QLabel("Custom advanced settings active")
+        self.custom_advanced.setWordWrap(True)
+        self.custom_advanced.setToolTip("Expand Advanced Correction Settings to inspect the settings for the selected channel.")
+        layout.addWidget(self.custom_advanced)
+        self.custom_advanced.hide()
         self.include_zeros = QCheckBox(
             "Include zeros in profiles"
         )
@@ -270,6 +280,12 @@ class ZCorrectionPanel(QWidget):
 
     def options_for(self, index: int) -> dict:
         return validate_options(self._settings.get(int(index), {}))
+
+    def has_custom_advanced_settings(self):
+        selected = self.selected_indexes()
+        return any(options[key] != DEFAULTS[key]
+                   for index, options in self._settings.items() if index in selected
+                   for key in self.fields)
 
     def calculated_options_for(self, index):
         report = self.project_state.z_preview_report(index)

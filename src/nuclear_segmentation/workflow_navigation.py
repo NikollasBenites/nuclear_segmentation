@@ -32,7 +32,9 @@ WORKFLOWS = (
         ("roi_counting", "ROI & Counting"),
     )),
     WorkflowDefinition("proofreading", "Proofreading", "paint"),
-    WorkflowDefinition("matching", "Matching", "link"),
+    WorkflowDefinition("pair_selection", "Session Pair", "link"),
+    WorkflowDefinition("matching", "Automatic Matching", "link"),
+    WorkflowDefinition("association_review", "Association Review", "review"),
     WorkflowDefinition("quantification", "Quantification", "bars"),
     WorkflowDefinition("quality_control", "Quality Control", "quality"),
     WorkflowDefinition("export", "Export", "export", (
@@ -47,7 +49,7 @@ class WorkflowButton(QToolButton):
 
     compact_titles = {"Preprocessing": "Preprocess", "Segmentation": "Segment",
                       "Quantification": "Quantify", "Quality Control": "QC",
-                      "Review & Proofreading": "Review"}
+                      "Automatic Matching": "Matching", "Association Review": "Review"}
 
     def paintEvent(self, event):
         title = self.accessibleName()
@@ -102,11 +104,9 @@ class WorkflowNavigation(QWidget):
         self._current = "project"
         self.group = QButtonGroup(self)
         for workflow in WORKFLOWS:
-            if workflow.key == "proofreading":
-                continue
             button = WorkflowButton()
             button.setObjectName(f"workflow_{workflow.key}")
-            title = "Review & Proofreading" if workflow.key == "matching" else workflow.label
+            title = workflow.label
             button.setAccessibleName(title)
             button.setText(title.replace("&", "&&"))
             button.setCheckable(True)
@@ -115,7 +115,7 @@ class WorkflowNavigation(QWidget):
             button.clicked.connect(lambda checked=False, key=workflow.key: self.workflow_changed.emit(key))
             self.group.addButton(button)
             self._buttons[workflow.key] = button
-            stages.addWidget(button, 2 if workflow.key == "matching" else 1)
+            stages.addWidget(button)
             if workflow.subpages:
                 submenu = QWidget()
                 sublayout = QVBoxLayout(submenu)
@@ -212,13 +212,13 @@ class WorkflowNavigation(QWidget):
         self.legend.setVisible(message is not None and not self.collapsed)
 
     def set_workflow(self, key: str, *, emit: bool = False) -> None:
-        if key not in self._buttons and key != "proofreading":
+        if key not in self._buttons:
             key = "project"
         if self._legend_context != key:
             self._legend_context = None
             self.legend.hide()
         self._current = key
-        self._buttons["matching" if key == "proofreading" else key].setChecked(True)
+        self._buttons[key].setChecked(True)
         self._update_submenus()
         if emit:
             self.workflow_changed.emit(key)
@@ -231,6 +231,16 @@ class WorkflowNavigation(QWidget):
         self.legend.setVisible(not collapsed and self._legend_context == self.current_workflow)
         self.setVisible(not collapsed)
         self.collapsed_changed.emit(collapsed)
+
+    def apply_presentation(self, presentation):
+        for key, button in self._buttons.items():
+            button.setVisible(key in presentation.stages)
+        for workflow, buttons in self._subpage_buttons.items():
+            allowed = [key for key in buttons if presentation.subpage_allowed(key)]
+            for key, button in buttons.items():
+                button.setVisible(key in allowed)
+            if self._selected_subpages[workflow] not in allowed:
+                self.restore_subpages(((workflow, allowed[0]),))
 
     def set_statuses(self, statuses):
         for key, button in self._buttons.items():

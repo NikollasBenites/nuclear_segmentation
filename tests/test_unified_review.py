@@ -41,18 +41,18 @@ def test_explicit_modes_and_readonly_handoff(window_pair, qapp):
     result = run_job(pair)
     w.matching_display.select_object("nuclear", 13)
     p.review_selected.click()
-    assert w.review_mode.currentText() == "Manual Association Review"
+    assert w.navigation.current_workflow == "association_review"
     assert w.association_panel.isVisible() and not w.geometry_panel.isVisible()
     assert w.association_panel.nuclei.currentText() == "13"
-    w._choose_review_mode(1)
+    w.association_panel.edit_geometry.click()
     assert w.geometry_panel.isVisible() and not w.association_panel.isVisible()
     assert w.geometry_panel.reference_target_role == "nuclear"
     assert w.geometry_panel.reference_layer is not None and not w.geometry_panel.reference_layer.editable
     w.geometry_panel.start()
     try:
-        w._choose_review_mode(0)
-        assert w.review_mode.currentIndex() == 1 and w.geometry_panel.busy
+        w.set_workflow("matching")
+        assert w.navigation.current_workflow == "proofreading" and w.geometry_panel.busy
     finally:
         w.geometry_panel.discard()
-    w._choose_review_mode(0)
+    w.set_workflow("matching")
     assert result is pair.current_result and p.candidate_explorer.nucleus == 13

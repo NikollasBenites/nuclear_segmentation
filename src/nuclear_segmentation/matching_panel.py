@@ -6,7 +6,7 @@ from weakref import ref
 import numpy as np
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, QObject, QSignalBlocker, Qt, Signal
 from qtpy.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QProgressBar, QPushButton, QSpinBox,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSpinBox,
     QStackedWidget, QTableView, QVBoxLayout, QWidget,
 )
 
@@ -135,6 +135,10 @@ class MatchingPanel(QWidget):
         self.selection_status = self._note(root)
         self.manual_outcome = self._note(root)
         self.manual_outcome.setAccessibleName("Manual review status and final target")
+        self.custom_advanced = self._note(root)
+        self.custom_advanced.setText("Custom advanced settings active")
+        self.custom_advanced.setToolTip("Expand Scientific matching thresholds to inspect the next run settings.")
+        self.custom_advanced.hide()
         automatic = self._section(root, "automatic", "Scientific matching thresholds")
         self.total_minimum = self._fraction(automatic, "Minimum total overlap fraction")
         self.minimum = self._fraction(automatic, "Minimum best overlap fraction")
@@ -204,8 +208,7 @@ class MatchingPanel(QWidget):
         if current != self._inspecting:
             self._inspecting = current
             # Keep both population summaries accessible when a valid result is empty.
-            for key in ("automatic", "compatibility"):
-                self.sections[key].set_expanded(not current)
+            self.sections["compatibility"].set_expanded(not current)
             self.sections["results"].set_expanded(False)
             self.sections["associations"].set_expanded(current)
 
@@ -595,7 +598,26 @@ class MatchingDisplay(QObject):
         self.refresh(request_visualization=enabled)
 
     def _select(self, role):
-        self._pair.select(role, self.panel.selectors[role].currentData())
+        self.select_pair_session(role, self.panel.selectors[role].currentData())
+
+    def select_pair_session(self, role, session_id):
+        pair = self._pair
+        if session_id == pair.session_id(role):
+            return
+        if self.execution.busy or self.parent().geometry_panel.busy:
+            self.refresh_pair_selection()
+            return
+        if pair.has_automatic_record:
+            answer = QMessageBox.question(
+                self.panel, "Change Association Pair?",
+                "Changing the pair clears its stored automatic result. Manual decision history is retained. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                self.refresh_pair_selection()
+                return
+        pair.select(role, session_id)
 
     def _session_summary(self, session):
         segmentation = ("current" if session.segmentation_is_current else
@@ -632,13 +654,27 @@ class MatchingDisplay(QObject):
                         Qt.ItemDataRole.ToolTipRole,
                     )
             selector.setCurrentIndex(max(0, selector.findData(self._pair.session_id(role))))
-            selector.setEnabled(selector.count() > 1)
+            selector.setEnabled(selector.count() > 1 and not self.execution.busy)
             selector.setToolTip(selector.currentText())
         session = self.state.sessions.get(self._pair.session_id(role))
         summary = self._session_summary(session) if session else ""
         if check.input is not None and not check.input.retained_ids:
             summary = f"0 retained · Validated\nNo retained {role} objects. Review filter settings."
         self.panel.summaries[role].setText(summary)
+
+    def refresh_pair_selection(self, inspected=None):
+        pair, checks = self._pair.inspect() if inspected is None else inspected
+        for role in MATCHING_ROLES:
+            self._refresh_selector(role, checks[role])
+        if not self.state.dataset_ready:
+            message = "Load an image to select matching inputs."
+        elif pair is None:
+            message = "\n".join(
+                f"{role.title()} · {checks[role].message}" for role in MATCHING_ROLES if checks[role].input is None
+            )
+        else:
+            message = "Compatible grid and validated retained masks."
+        self.panel.compatibility.setText(message)
 
     def refresh(self, *args, request_visualization=False):
         if self._pair is not self.state.matching_pair:
@@ -674,16 +710,7 @@ class MatchingDisplay(QObject):
         loc = self.location()
         if not result:
             self._unavailable = "Previous selection unavailable until matching results are current." if loc else ""
-        for role in MATCHING_ROLES:
-            self._refresh_selector(role, checks[role])
-        if not self.state.dataset_ready:
-            message = "Load an image to select matching inputs."
-        elif pair is None:
-            message = "\n".join(
-                f"{role.title()} · {checks[role].message}" for role in MATCHING_ROLES if checks[role].input is None
-            )
-        else:
-            message = "Compatible grid and validated retained masks."
+        self.refresh_pair_selection((pair, checks))
         if pair is None:
             self._stop_showing()
         else:
@@ -716,7 +743,6 @@ class MatchingDisplay(QObject):
         self.render()
         if changed and result and loc:
             loc.scroll(self.panel)
-        self.panel.compatibility.setText(message)
         self.panel.show_inputs.setEnabled(pair is not None and len(self.layers) != len(MATCHING_ROLES))
         for role in MATCHING_ROLES:
             self.panel.visibility[role].setEnabled(role in self.layers)
@@ -776,7 +802,7 @@ class MatchingDisplay(QObject):
                 lines.append("The retained cytoplasmic population is empty.")
             if not pair.cytoplasmic.retained_ids or result.class_counts["NO_MATCH"]:
                 lines.append("A missing retained cytoplasmic candidate does not establish absence of marker expression.")
-        elif context.attempted:
+        elif context.attempted_for_selected_pair:
             status = "Outdated · Check the selected inputs and run with the displayed settings."
         else:
             status = "Ready to run automatic matching." if pair else "Select compatible inputs to run automatic matching."

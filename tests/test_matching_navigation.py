@@ -51,12 +51,12 @@ def test_round_trip_merge_selection_and_rail(window_pair, qapp):
     assert rail.viewport().rect().contains(nav.legend.header.mapTo(rail.viewport(), nav.legend.header.rect().center()))
     table.verticalScrollBar().setValue(scroll[0])
     table.horizontalScrollBar().setValue(scroll[1])
-    window.set_workflow("proofreading")
+    window.set_workflow("association_review")
     assert display.location().preferences.tables[-1].vertical == scroll[0]
     assert SpatialView.capture(viewer) == view
     review = window.association_panel
     assert review.nuclei.currentText() == "13"
-    assert not nav.legend.isVisible()
+    assert nav.legend.isVisible() and "13" in nav.legend_selection.text()
     review.set_expanded(True)
     assert nav.legend.isVisible() and "13" in nav.legend_selection.text()
     window.set_workflow("matching")
@@ -67,7 +67,7 @@ def test_round_trip_merge_selection_and_rail(window_pair, qapp):
     assert candidates.candidates.model().order == (1, Qt.SortOrder.DescendingOrder)
     assert (table.verticalScrollBar().value(), table.horizontalScrollBar().value()) == scroll
     assert SpatialView.capture(viewer) == view
-    window.set_workflow("proofreading")
+    window.set_workflow("association_review")
     review.nuclei.setCurrentText("11")
     window.set_workflow("matching")
     assert candidates.nucleus == 11 and "AMBIGUOUS" in nav.legend_selection.text()
@@ -107,7 +107,7 @@ def test_pair_scoped_ids_and_invalid_geometry(window_pair):
     assert p.candidate_explorer.nucleus is None and not display.renderer.marks
     assert not p.candidate_explorer.objects.currentIndex().isValid()
     assert "unavailable" in p.selection_status.text()
-    window.set_workflow("proofreading")
+    window.set_workflow("association_review")
     assert window.association_panel.nuclei.currentIndex() == -1
     window.set_workflow("matching")
     assert not display.renderer.marks and "unavailable" in p.selection_status.text()

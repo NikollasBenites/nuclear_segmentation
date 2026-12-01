@@ -133,7 +133,7 @@ def test_review_overlay_lifecycle_and_navigation(window_pair):
     explorer = matching.explorer
     explorer.next_nucleus.click()
     assert ("nuclear", explorer.selection.focus_id) in window.matching_display.renderer.marks
-    window.set_workflow("proofreading")
+    window.set_workflow("association_review")
     ui = window.association_panel
     active = window.project_state.active_session
     appearance = deepcopy(active.display_state)
@@ -197,7 +197,7 @@ def test_subset_accounting_manual_links_and_no_match(window_pair):
     assert "4/5 voxels (80.00%)" in summary and summary.endswith(": 7")
     ui.classes.setCurrentText("NO_MATCH")
     assert ui.selection() is None and not ui.review.isEnabled()
-    window.set_workflow("proofreading")
+    window.set_workflow("association_review")
     review = window.association_panel
     review.set_expanded(True)
     review.nuclei.setCurrentText("11")

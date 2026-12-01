@@ -345,8 +345,24 @@ class ProjectLivePlots(LivePlots):
         project_state.scientific_roi_changed.connect(self.sync)
         self.sync()
 
+    def set_presentation(self, presentation, basic):
+        self.category.hide()
+        self.category.setCurrentText("Matching" if presentation.association else "Segmentation")
+        perinuclear = self.kind.findText("Perinuclear")
+        if not presentation.nuclear and perinuclear >= 0:
+            self._was_perinuclear = self.kind.currentIndex() == perinuclear
+            self.kind.removeItem(perinuclear)
+        elif presentation.nuclear and perinuclear == -1:
+            self.kind.insertItem(3, "Perinuclear")
+            if getattr(self, "_was_perinuclear", False):
+                self.kind.setCurrentText("Perinuclear")
+        if getattr(self, "_basic_presentation", None) != basic:
+            self._basic_presentation = basic
+            self._update_histogram_controls()
+
     def _update_histogram_controls(self):
-        self.histogram_controls.setVisible(self.category.currentText() == "Matching" and
+        self.histogram_controls.setVisible(not getattr(self, "_basic_presentation", False) and
+                                           self.category.currentText() == "Matching" and
                                            self.matching_kind.currentText() in (VOLUME_HISTOGRAM, REVIEW_PLOTS[-2]))
         self.schedule()
 

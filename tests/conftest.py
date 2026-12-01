@@ -30,6 +30,8 @@ def approve_shared_spatial_change(monkeypatch):
     original = QMessageBox.question
 
     def answer(parent, title, *args):
+        if title == "Change Association Pair?":
+            return QMessageBox.StandardButton.Yes
         if title in {"Apply Working Crop", "Reset Working Crop", "Apply Voxel Calibration",
                      "Apply Shared Z Correction", "Reset Shared Z Correction"}:
             return QMessageBox.StandardButton.Apply

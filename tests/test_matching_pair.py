@@ -571,20 +571,20 @@ def test_empty_feedback_from_gui_filters_in_narrow_context(gui_filtered_pair):
             status = "NO_MATCH" if expected[1] else "MATCH"
             np.testing.assert_allclose(window.matching_display.layers["nuclear"].colormap.color_dict[1],
                                        COLORS[status])
+        assert len(window.matching_display.layers) == 2
+        for (role, layer), role_empty in zip(window.matching_display.layers.items(), expected, strict=True):
+            assert layer.visible and not layer.editable
+            assert bool(layer.data.any()) == (not role_empty)
+        window.set_workflow("pair_selection")
         scroll = window.context_panel.stack.currentWidget()
         app.processEvents()
-        assert len(window.matching_display.layers) == 2
         assert "Compatible grid" in panel.compatibility.text()
         for (role, summary), role_empty in zip(panel.summaries.items(), expected, strict=True):
-            label = window.matching_display.layers[role]
-            assert label.visible and not label.editable
-            assert bool(label.data.any()) == (not role_empty)
             assert f"{int(not role_empty)} retained" in summary.text()
             warning = f"No retained {role} objects. Review filter settings."
             assert (warning in summary.text()) == role_empty
             if role_empty:
                 assert "0 retained · Validated" in summary.text()
-            assert scroll.verticalScrollBar().maximum() > 0
             scroll.ensureWidgetVisible(summary, 0, 8)
             _wait(app, lambda: summary.visibleRegion().boundingRect() == summary.rect())
             assert summary.isVisible() and summary.wordWrap()

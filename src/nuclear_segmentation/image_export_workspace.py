@@ -73,6 +73,18 @@ def _write_scientific_package(namespace):
     return destination
 
 
+def _write_object_measurements(destination, frame, provenance):
+    destination.mkdir()
+    try:
+        with (destination / "measurement_provenance.json").open("x", encoding="utf-8") as stream:
+            json.dump(provenance, stream, indent=2, default=str)
+        frame.to_csv(destination / "cytoplasmic_measurements.csv", index_label="object_id")
+    except Exception:
+        rmtree(destination)
+        raise
+    return destination
+
+
 class ImageExportWorker(QObject):
     succeeded = Signal(object)
     failed = Signal(str)
@@ -133,13 +145,43 @@ class ImageExportController(QObject):
         filtering.viewer.layers.events.removed.connect(self.refresh_scientific)
         self.refresh_scientific()
 
+    def export_cytoplasmic_measurements(self):
+        state = self.project_state
+        session = state.active_session
+        result = state.filtering_result
+        if self.busy or session.scientific_role != "cytoplasmic" or not state.filtering_is_current:
+            return False
+        owner = state.session_revision()
+        destination = _choose_export_destination(self.panel, safe_filename(session.display_name))
+        if destination is None:
+            return False
+        if owner != state.session_revision() or not state.filtering_is_current or result is not state.filtering_result:
+            self._scientific_status("Measurements changed while choosing the folder. Review and retry.")
+            return False
+        frame = result["properties"]
+        provenance = dict(
+            session_id=session.session_id, session_name=session.display_name, scientific_role=session.scientific_role,
+            source_channel_index=session.source_channel_index, geometry_revision=session.geometry_revision,
+            measurement_revision=session.measurement_revision,
+            measurement_input=result["measurement_provenance"], retained_ids=list(map(int, result["retained_ids"])),
+            executed_filter_settings=result["settings"], validity="Current at export capture",
+        )
+        self._start(ImageExportWorker(partial(_write_object_measurements, destination, frame, provenance)),
+                    {"scientific": True, "outputs": ("cytoplasmic_measurements",)})
+        self.panel.set_scientific_busy(True)
+        self._scientific_status("Writing cytoplasmic measurements…")
+        self.panel.export_object_table.setEnabled(False)
+        return True
+
     def _scientific_unavailable(self):
         state = self.project_state
         if self.filtering is None:
             return "Scientific filtering is unavailable."
         if self.busy:
             return "An export is running."
-        if self.panel.matched.isChecked():
+        if self.panel.pair_context and state.active_session_id != state.matching_pair.session_id("nuclear"):
+            return "Select and activate the nuclear session used for this pair."
+        if "matched" in self.panel.selected_scientific_outputs():
             try:
                 matched_quantification.current_inputs(state)
             except ValueError as error:
@@ -184,6 +226,7 @@ class ImageExportController(QObject):
         except ValueError:
             available = False
         self.panel.matched.setEnabled(available or self.panel.matched.isChecked())
+        self.panel.export_object_table.setEnabled(self.project_state.filtering_is_current and not self.busy)
         for key, field in self.panel.compartment_options.items():
             try:
                 compartment_metrics.inputs(self.project_state, occupancy=key == "occupancy")
@@ -203,7 +246,7 @@ class ImageExportController(QObject):
             state = self.project_state
             current = state.quantification_result
             pair = state.matching_pair
-            matched_input = (pair.current_result, len(pair.review.events), pair.capture()) if self.panel.matched.isChecked() else None
+            matched_input = (pair.current_result, len(pair.review.events), pair.capture()) if "matched" in self.panel.selected_scientific_outputs() else None
             source = state.original_dataset
             sample = current["executed_segmentation_config"].get("CUSTOM_SAMPLE_NAME")
             destination = _choose_export_destination(
@@ -344,7 +387,7 @@ class ImageExportController(QObject):
         if "occupancy" in selected or "intensity" in selected:
             desktop_export["compartment_snapshot"] = compartment_metrics.capture(
                 state, occupancy="occupancy" in selected, intensity="intensity" in selected)
-        if self.panel.matched.isChecked():
+        if "matched" in selected:
             desktop_export["matched_snapshot"] = matched_quantification.export_snapshot(state)
         return dict(
             config,
@@ -531,7 +574,8 @@ class ImageExportController(QObject):
         details = self._pending or {}
         if details.get("scientific"):
             names = SCIENTIFIC_OUTPUTS | export_profiles.ASSETS | {key: field.text() for key, field in self.panel.compartment_options.items()}
-            components = ", ".join(names.get(key, "Matched quantification") for key in details["outputs"])
+            names.update(matched="Matched quantification", cytoplasmic_measurements="Cytoplasmic measurements")
+            components = ", ".join(names[key] for key in details["outputs"])
             self.panel.set_results(
                 f"Destination: {path}\nComponents: {components}, scientific provenance JSON",
                 scientific_folder=path,

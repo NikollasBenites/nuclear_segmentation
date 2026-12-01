@@ -186,6 +186,8 @@ def install(state, validated):
     if interrupted:
         pair.error = "Prior calculation did not finish successfully. Run automatic matching again."
     pair.attempted = historical is not None
+    if historical is not None or interrupted:
+        pair.last_attempt_pair = pair.selected_pair_ids
     if historical is not None:
         pair.executed_settings = MatchingSettings(*historical["settings"])
     pair.historical_result = historical if result is None else None

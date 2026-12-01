@@ -15,17 +15,35 @@ def statuses(window):
     normalization_mode = (s.normalization_configuration or {}).get("mode", "cellpose_default")
     if normalization_mode not in {"cellpose_default", "disabled"} and not s.normalization_is_current:
         preparation = "Outdated"
+    context = window.interface.presentation
+    matching = pair.current_result
     values = {
         "project": "Complete" if s.dataset_ready else "Pending",
         "preprocessing": preparation,
         "segmentation": validity(s.segmentation_is_current, s.segmentation_result),
         "mask_review": validity(s.filtering_is_current, s.filtering_result),
-        "matching": validity(pair.current_result is not None, pair.executed_settings or pair.historical_result),
+        "proofreading": "Optional" if s.segmentation_is_current else "Pending",
+        "pair_selection": "Complete" if all(pair.session_id(role) for role in ("nuclear", "cytoplasmic")) else "Pending",
+        "matching": validity(matching is not None, True if pair.attempted_for_selected_pair else None),
+        "association_review": "Available" if matching is not None else "Pending",
         "quantification": validity(s.quantification_is_current and (s.quantification_result or {}).get("density_status") == "valid",
                                    s.quantification_result if not s.quantification_is_current else None),
         "quality_control": "Available" if s.filtering_is_current else "Pending",
         "export": "Available" if s.dataset_ready else "Pending",
     }
+    if context.association:
+        values["quantification"] = "Available" if matching is not None else "Pending"
+        values["quality_control"] = values["quantification"]
+    elif not context.nuclear:
+        values["quantification"] = values["mask_review"]
+    if s.active_session.measurement_error and not s.filtering_is_current:
+        values["mask_review"] = "Failed"
+        if not context.association:
+            values["quantification"] = "Failed"
+    if window.context_panel.segmentation_page.execution_summary.text().startswith("Segmentation failed"):
+        values["segmentation"] = "Failed"
+    if pair.error:
+        values["matching"] = "Failed"
     for key, busy in (
         ("project", window._import_thread is not None),
         ("preprocessing", any(c.busy for c in (window.normalization, window.z_correction, window.crop_workspace))),

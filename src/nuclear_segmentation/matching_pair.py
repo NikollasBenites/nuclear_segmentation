@@ -144,7 +144,20 @@ class MatchingPairContext:
         self._result = None
         self.executed_settings = None
         self.attempted = False
+        self.last_attempt_pair = None
         self.error = None
+
+    @property
+    def selected_pair_ids(self):
+        return tuple(self._ids[role] for role in MATCHING_ROLES)
+
+    @property
+    def attempted_for_selected_pair(self):
+        return self.last_attempt_pair == self.selected_pair_ids
+
+    @property
+    def has_automatic_record(self):
+        return self._result is not None or self.historical_result is not None
 
     def discard_results(self):
         self.historical_result = None
@@ -288,6 +301,7 @@ class MatchingPairContext:
             cache = self._result = None
         self.job = MatchingJob(snapshot, self.pending_settings, cache)
         self.attempted = True
+        self.last_attempt_pair = self.selected_pair_ids
         self.error = None
         self._state.matching_result_changed.emit()
         return self.job

@@ -59,14 +59,14 @@ def window(qapp, settings):
 
 def test_main_window_initialization_and_navigation(window):
     assert window.windowTitle().startswith("NuCytoSeg")
-    assert window.header_workflow.text() == "PROJECT"
+    assert window.header_context.text().startswith("Nuclear Analysis")
     assert window.open_image_button.isEnabled()
     assert window.embedding.viewer.layers
     original_viewer = window.embedding.viewer
     window.navigation._buttons["segmentation"].click()
     assert window.navigation.current_workflow == "segmentation"
     assert window.context_panel.heading.text() == "Segmentation"
-    assert window.header_workflow.text() == "SEGMENTATION"
+    assert window.workflow_status.text() == "Workflow · Segmentation"
     assert window.embedding.viewer is original_viewer
     assert window.context_title.text() == "Segmentation Parameters"
 
@@ -722,8 +722,9 @@ def test_cleanup_and_repeated_window_construction(qapp, tmp_path):
 def test_proofreading_page_and_old_layout_migration(window):
     from dataclasses import replace
     navigation, ctx = window.navigation, window.context_panel
-    assert list(navigation._buttons) == ["project", "preprocessing", "segmentation", "mask_review",
-                                         "matching", "quantification", "quality_control", "export"]
+    assert [key for key, button in navigation._buttons.items() if button.isVisible()] == [
+        "project", "preprocessing", "segmentation", "mask_review", "proofreading",
+        "quantification", "quality_control", "export"]
     window.set_workflow("proofreading")
     assert ctx.stack.currentWidget().widget() is ctx.mask_review_page.proofreading_page
     assert window.geometry_panel.isVisible()
