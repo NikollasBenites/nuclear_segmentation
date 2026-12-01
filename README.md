@@ -16,6 +16,8 @@ In **Segmentation → Cellpose Model**, type part of a model name to search, ope
 
 [Phase 3 completion report and screenshots](PHASE_3_INTEGRATION.md) · [Consolidated macOS and Windows checklists](PHASE_3_NATIVE_VALIDATION.md) · [Phase 3A implementation](PHASE_3A_IMPLEMENTATION.md) · [Phase 3 roadmap](PHASE_3_UX_ROADMAP.md)
 
+Use Session Analysis to work with the active nuclear or cytoplasmic session, or Association Analysis to select and review a pair. The horizontal workflow remains available in both profiles. Use the question-mark control to show the optional Workflow Assistant. Quantification opens the lower dashboard for published counts and metrics. [Phase 3E interface guide](PHASE_3E_CONTEXTUAL_INTERFACE.md)
+
 > GUI maintenance, 2026-10-19 (version remains 1.0.1): the analysis panel now
 > provides Filters, Density and auto-updating Graphs tabs. Long density and
 > matching text is scrollable; wrapped labels resize to their content. Graphs

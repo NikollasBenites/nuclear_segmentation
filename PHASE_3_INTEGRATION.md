@@ -1,5 +1,7 @@
 # NuCytoSeg Phase 3 completion report
 
+
+Phase 3E brings role-aware session workspaces, independent association and proofreading routes, the optional Workflow Assistant and a lower Quantification Dashboard. [Phase 3E implementation and validation](PHASE_3E_CONTEXTUAL_INTERFACE.md)
 ## Interactive sampling
 
 Phase 3D adds live orthogonal fluorescence inspection to Preprocessing and ROI & Counting. The working grid, filtering controller, ROI review and density functions supply the scientific state. The native Qt type scale is shared by the shell and the compact parameter panel. The implementation report records the regression gate, scientific comparisons and rendered Linux evidence. [Phase 3D handoff](PHASE_3D_INTERACTIVE_SAMPLING.md)

@@ -20,3 +20,9 @@ The implementation report records local regression gates and native validation t
 
 
 The integrated delivery provides calibrated orthogonal inspection, two new descriptive measurements, versioned presets, portable native projects, export profiles and NGFF pyramids. Tissue and guard edits use the existing ROI & Counting controller. Cytoplasmic object density and marker-positive fraction await scientific definitions. Editing uses canonical full-resolution transactions. syGlass interoperability uses a verified TIFF exchange. The consolidated checklists apply to the final feature-branch revision. [Completion report](PHASE_3_INTEGRATION.md) · [Native validation](PHASE_3_NATIVE_VALIDATION.md)
+
+## Phase 3E · Final interface refinement
+
+Session Analysis follows the stored nuclear or cytoplasmic role. Association Analysis follows an explicitly selected pair. Both retain freely navigable workflow stages, independent Basic/Advanced profiles and optional contextual assistance. The lower dashboard presents published results. [Phase 3E handoff](PHASE_3E_CONTEXTUAL_INTERFACE.md)
+
+Complete the consolidated native validation before deciding whether to begin Phase 4. [Native validation](PHASE_3_NATIVE_VALIDATION.md)
