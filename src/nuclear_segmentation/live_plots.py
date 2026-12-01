@@ -411,7 +411,7 @@ class ProjectLivePlots(LivePlots):
             message = f"Automatic matching failed. {pair.error} Run automatic matching to retry."
         elif pair.job is not None:
             message = "Running automatic matching…"
-        elif pair.attempted:
+        elif pair.attempted_for_selected_pair:
             message = "Automatic matching outdated. Recalculate source measurements if needed and rerun matching."
         else:
             message = "Matching has not been executed. Select measured inputs and run automatic matching."

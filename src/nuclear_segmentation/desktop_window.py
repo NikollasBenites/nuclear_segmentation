@@ -1082,6 +1082,7 @@ class DesktopWindow(QMainWindow):
         self._project_version = payload["checkpoint_version"] if job["kind"] == "open" else VERSION
         self.project_dirty = job["relocated"]
         self._update_project_actions()
+        self._refresh_progress()
         self.statusBar().showMessage(f"Project {'opened' if job['kind'] == 'open' else 'saved'} · {folder.name}", 5000)
         if job["after"] is not None:
             job["after"]()
@@ -1158,6 +1159,7 @@ class DesktopWindow(QMainWindow):
             return True
         finally:
             state.restoring_project = False
+            self._refresh_progress()
 
     def _activate_header_session(self, index):
         session_id = self.session_selector.itemData(index)

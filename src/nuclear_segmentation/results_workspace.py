@@ -200,7 +200,7 @@ class ResultsWorkspace(QTabWidget):
         z_content = QWidget()
         z_columns = QHBoxLayout(z_content)
         z_panel.results.layout().setSizeConstraint(QLayout.SizeConstraint.SetMinAndMaxSize)
-        z_columns.addWidget(z_panel.results, 1)
+        z_columns.addWidget(z_panel.results, 1, Qt.AlignmentFlag.AlignTop)
         z_columns.addWidget(z_panel.profiles, 2)
         z_page.setWidget(z_content)
         page("z_correction", "Z correction", z_page, "preprocessing")
@@ -268,7 +268,7 @@ class ResultsWorkspace(QTabWidget):
             return empty
         status = panel.result_status.text()
         pair = self.window.project_state.matching_pair
-        if pair.attempted or pair.job is not None or pair.error is not None:
+        if pair.attempted_for_selected_pair or pair.job is not None or pair.error is not None:
             return status
         return "No matching results calculated. " + status
 

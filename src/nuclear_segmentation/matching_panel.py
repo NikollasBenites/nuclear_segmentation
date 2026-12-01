@@ -776,7 +776,7 @@ class MatchingDisplay(QObject):
         panel.class_colors.setEnabled(result is not None)
         panel.table_model.show_result(result)
         lines = []
-        if context.executed_settings is not None:
+        if context.has_automatic_record and context.executed_settings is not None:
             settings = context.executed_settings
             lines.append(f"Last completed settings · Best ≥ {settings.match_min}, second ≤ {settings.second_max}, "
                          f"total ≥ {settings.minimum_total_overlap_fraction}")

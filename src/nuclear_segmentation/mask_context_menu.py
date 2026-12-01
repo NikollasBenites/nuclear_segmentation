@@ -103,6 +103,8 @@ class MaskContextMenu:
                 and self._label_at(hit.layer, hit.position, hit.axes, hit.direction) == hit.label)
 
     def _available(self, hit):
+        if self.window.interface.presentation.association:
+            return {}
         workflow = self.window.navigation.current_workflow
         subpage = self.window.navigation.current_subpage
         edit = self.panel.edit
