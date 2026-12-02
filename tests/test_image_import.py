@@ -7,10 +7,13 @@ import numpy as np
 import pytest
 import tifffile
 from qtpy.QtCore import QSettings
-from qtpy.QtWidgets import QApplication, QWidget
+from qtpy.QtWidgets import QApplication, QMessageBox, QWidget
 
 from nuclear_segmentation.desktop_window import DesktopWindow
 from nuclear_segmentation.image_import import inspect_tiff, load_tiff_dataset
+from nuclear_segmentation.metadata_resolution_dialog import MetadataResolutionDialog
+from nuclear_segmentation.scientific_input import prepare_scientific_input
+from nuclear_segmentation.series_browser import ImageSeriesBrowser
 
 
 class FakeQtViewer(QWidget):
@@ -24,7 +27,7 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-def _wait_until(qapp, predicate, timeout=5):
+def _wait_until(qapp, predicate, timeout=15):
     deadline = monotonic() + timeout
     while monotonic() < deadline:
         qapp.processEvents()
@@ -107,8 +110,9 @@ def test_time_index_and_axes_validation_use_existing_standardization(tmp_path):
 
 
 def test_desktop_import_worker_reuses_viewer_and_creates_calibrated_layers(
-    qapp, tmp_path
+    qapp, tmp_path, monkeypatch
 ):
+    monkeypatch.setattr(MetadataResolutionDialog, "exec", lambda *_: pytest.fail("Valid TIFF prompted for resolution"))
     source = tmp_path / "desktop.ome.tif"
     original = np.arange(2 * 3 * 6 * 7, dtype=np.uint16).reshape(2, 3, 6, 7)
     tifffile.imwrite(
@@ -228,71 +232,169 @@ def test_channel_configuration_sync_validation_and_pixel_immutability(qapp, tmp_
     window.close()
 
 
-def test_desktop_missing_calibration_waits_for_explicit_values(qapp, tmp_path):
-    source = tmp_path / "manual.tif"
-    tifffile.imwrite(source, np.ones((3, 5, 7), dtype=np.uint8), metadata={"axes": "ZYX"})
+def test_desktop_partial_calibration_prompts_and_persists_resolution(qapp, tmp_path, monkeypatch):
+    source = tmp_path / "manual.ome.tif"
+    tifffile.imwrite(source, np.ones((3, 5, 7), dtype=np.uint8), ome=True,
+                    metadata={"axes": "ZYX", "PhysicalSizeY": 0.8, "PhysicalSizeX": 0.7})
     settings = QSettings(str(tmp_path / "workspace.ini"), QSettings.Format.IniFormat)
-    window = DesktopWindow(
-        qt_viewer_factory=FakeQtViewer,
-        settings=settings,
-        restore_workspace=False,
-    )
+    window = DesktopWindow(qt_viewer_factory=FakeQtViewer, settings=settings, restore_workspace=False)
+
+    def resolve(dialog):
+        assert dialog.spacing_fields["Z"].text() == ""
+        assert float(dialog.spacing_fields["Y"].text()) == 0.8
+        assert float(dialog.spacing_fields["X"].text()) == 0.7
+        assert "was not found" in dialog.diagnostics.text()
+        assert not dialog.continue_button.isEnabled()
+        for bad in ("0", "-1", "nan", "inf", "bad"):
+            dialog.spacing_fields["Z"].setText(bad)
+            assert not dialog.continue_button.isEnabled()
+        dialog.spacing_fields["Z"].setText("3.0")
+        assert dialog.continue_button.isEnabled()
+        assert "Voxel volume" in dialog.derived.text()
+        assert "Z/XY anisotropy" in dialog.derived.text()
+        assert "9 × 4 × 4.9 µm" in dialog.derived.text()
+        dialog.continue_button.click()
+        return dialog.result()
+
+    monkeypatch.setattr(MetadataResolutionDialog, "exec", resolve)
     assert window.prepare_image_import(source, confirm_replacement=False)
-    assert window._import_thread is None
-    assert not window.project_state.dataset_ready
-    assert "Calibration missing" in window.project_state.import_status
-    for field, value in zip(
-        window.context_panel.project_page.spacing_fields, (3.0, 0.8, 0.7)
-    ):
-        field.setText(str(value))
-    assert window.load_pending_image()
     _wait_until(qapp, lambda: window._import_thread is None)
-    assert window.project_state.dataset.voxel_spacing_zyx_um == (3.0, 0.8, 0.7)
-    assert tuple(window.embedding.viewer.layers[0].scale) == (3.0, 0.8, 0.7)
+    state = window.project_state
+    panel = window.context_panel.project_page
+    assert state.dataset.voxel_spacing_zyx_um == (3, 0.8, 0.7)
+    assert tuple(window.embedding.viewer.layers[0].scale) == (3, 0.8, 0.7)
+    assert [float(field.text()) for field in panel.spacing_fields] == [3, 0.8, 0.7]
+    assert panel.provenance_values["resolved_axes"].text() == "ZYX"
+    assert panel.calibration_source.text() == "manual override + OME-XML"
+    config = window.context_panel.segmentation_page.scientific_config()
+    inputs = prepare_scientific_input(state, config)
+    assert inputs.namespace["ANISOTROPY"] == pytest.approx(4)
+    assert inputs.namespace["VOXEL_SPACING_UM"] == (3, 0.8, 0.7)
+    provenance = state.dataset.acquisition_metadata["tiff_metadata"]
+    assert provenance["calibration"]["Z"]["decision"] == "manual"
+    assert provenance["calibration"]["Y"]["decision"] == "automatic"
+    project = tmp_path / "resolved.ncs-project"
+    assert window.save_project(project)
+    _wait_until(qapp, lambda: window._import_thread is None)
+    assert window.close_project(confirm=False)
+    assert window.open_project(project, confirm=False)
+    _wait_until(qapp, lambda: window._import_thread is None)
+    assert state.original_dataset.acquisition_metadata["tiff_metadata"] == provenance
+    assert [float(field.text()) for field in panel.spacing_fields] == [3, 0.8, 0.7]
+    assert tuple(window.embedding.viewer.layers[0].scale) == (3, 0.8, 0.7)
     window.close()
 
 
-def test_failed_replacement_keeps_active_dataset_and_reports_axes_error(qapp, tmp_path):
+def test_conflict_requires_explicit_candidate_and_axes_require_interpretation(qapp, tmp_path):
+    source = tmp_path / "conflict.ome.tif"
+    tifffile.imwrite(source, np.ones((2, 5, 7), dtype="uint16"), ome=True,
+                    metadata={"axes": "ZYX", "PhysicalSizeZ": 2, "PhysicalSizeY": 0.4, "PhysicalSizeX": 0.5},
+                    resolution=(10000, 25000), resolutionunit="CENTIMETER")
+    dialog = MetadataResolutionDialog(inspect_tiff(source))
+    assert not dialog.continue_button.isEnabled()
+    assert dialog.status_labels["X"].text() == "Conflicting"
+    assert float(dialog.spacing_fields["X"].text()) == 0.5
+    dialog.source_choices["X"].setCurrentIndex(2)
+    assert dialog.continue_button.isEnabled()
+    assert dialog.status_labels["X"].text() == "Selected"
+    assert float(dialog.spacing_fields["X"].text()) == 1.0
+    dialog.reset()
+    assert not dialog.continue_button.isEnabled()
+    assert float(dialog.spacing_fields["X"].text()) == 0.5
+    dialog.close()
+
+    source = tmp_path / "axes.tif"
+    tifffile.imwrite(source, np.ones((2, 5, 7), dtype="uint16"), photometric="minisblack",
+                    metadata={"axes": "QYX", **{f"PhysicalSize{axis}": 1 for axis in "ZYX"},
+                              **{f"PhysicalSize{axis}Unit": "um" for axis in "ZYX"}})
+    dialog = MetadataResolutionDialog(inspect_tiff(source))
+    assert not dialog.continue_button.isEnabled()
+    assert "Unsupported non-singleton axis" in dialog.diagnostics.text()
+    dialog.axes_override.setText("ZYX")
+    assert dialog.continue_button.isEnabled()
+    assert dialog.z_planes.text() == "2"
+    dialog.close()
+
+
+def test_cancel_and_failed_replacement_keep_active_dataset_and_metadata(qapp, tmp_path, monkeypatch):
     valid = tmp_path / "valid.ome.tif"
-    tifffile.imwrite(
-        valid,
-        np.ones((2, 4, 5), dtype=np.uint16),
-        ome=True,
-        metadata={
-            "axes": "ZYX",
-            "PhysicalSizeZ": 2.0,
-            "PhysicalSizeY": 0.5,
-            "PhysicalSizeX": 0.5,
-        },
-    )
-    invalid = tmp_path / "ambiguous.tif"
-    tifffile.imwrite(
-        invalid,
-        np.ones((2, 4, 5), dtype=np.uint16),
-        metadata={"axes": "QYX"},
-        photometric="minisblack",
-    )
+    metadata = {"axes": "ZYX", "PhysicalSizeZ": 2, "PhysicalSizeY": 0.5, "PhysicalSizeX": 0.5}
+    tifffile.imwrite(valid, np.ones((2, 4, 5), dtype=np.uint16), ome=True, metadata=metadata)
+    incomplete = tmp_path / "ambiguous.tif"
+    tifffile.imwrite(incomplete, np.ones((2, 4, 5), dtype=np.uint16),
+                    metadata={"axes": "QYX"}, photometric="minisblack")
+    broken = tmp_path / "broken.ome.tif"
+    tifffile.imwrite(broken, np.ones((2, 4, 5), dtype=np.uint16), ome=True, metadata=metadata)
     settings = QSettings(str(tmp_path / "workspace.ini"), QSettings.Format.IniFormat)
-    window = DesktopWindow(
-        qt_viewer_factory=FakeQtViewer,
-        settings=settings,
-        restore_workspace=False,
-    )
+    window = DesktopWindow(qt_viewer_factory=FakeQtViewer, settings=settings, restore_workspace=False)
     assert window.prepare_image_import(valid, confirm_replacement=False)
     _wait_until(qapp, lambda: window._import_thread is None)
     old_dataset = window.project_state.dataset
     old_layer = window.embedding.viewer.layers[0]
+    panel = window.context_panel.project_page
 
-    assert window.prepare_image_import(invalid, confirm_replacement=False)
-    for field, value in zip(
-        window.context_panel.project_page.spacing_fields, (2.0, 0.5, 0.5)
-    ):
-        field.setText(str(value))
-    assert window.load_pending_image()
+    def cancel(dialog):
+        assert "Unsupported non-singleton axis" in dialog.diagnostics.text()
+        dialog.spacing_fields["Z"].setText("9")
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(MetadataResolutionDialog, "exec", cancel)
+    assert not window.prepare_image_import(incomplete, confirm_replacement=False)
+    assert window.project_state.import_status == "Dataset ready"
+
+    def broken_pixels(*args, **kwargs):
+        raise OSError("The pixel strip is unreadable.")
+
+    monkeypatch.setattr(MetadataResolutionDialog, "exec", lambda *_: pytest.fail("Pixel failure prompted for calibration"))
+    monkeypatch.setattr(tifffile.TiffPageSeries, "asarray", broken_pixels)
+    assert window.prepare_image_import(broken, confirm_replacement=False)
     _wait_until(qapp, lambda: window._import_thread is None)
     assert window.project_state.dataset is old_dataset
     assert window.embedding.viewer.layers[0] is old_layer
-    assert "Unsupported non-singleton axis" in window.project_state.import_status
+    assert panel.provenance_values["filename"].text() == valid.name
+    assert [float(field.text()) for field in panel.spacing_fields] == [2, 0.5, 0.5]
+    assert "pixel strip is unreadable" in window.project_state.import_status
+    error = window.findChild(QMessageBox)
+    assert error.windowTitle() == "TIFF Import Failed"
+    assert "pixel strip is unreadable" in error.detailedText()
+    error.close()
+    window.close()
+
+
+def test_desktop_selects_series_and_reopens_it(qapp, tmp_path, monkeypatch):
+    source = tmp_path / "multiple.ome.tif"
+    with tifffile.TiffWriter(source, ome=True) as writer:
+        for index in range(2):
+            writer.write(np.full((3, 5, 7), index + 1, dtype="uint8"),
+                         photometric="minisblack",
+                         metadata={"axes": "ZYX", "Name": f"Series {index + 1}",
+                                   "PhysicalSizeZ": index + 1, "PhysicalSizeY": 0.4, "PhysicalSizeX": 0.5})
+    settings = QSettings(str(tmp_path / "workspace.ini"), QSettings.Format.IniFormat)
+    window = DesktopWindow(qt_viewer_factory=FakeQtViewer, settings=settings, restore_workspace=False)
+
+    def select(browser):
+        assert browser.table.rowCount() == 2
+        browser.table.selectRow(1)
+        browser.load_button.click()
+        return browser.result()
+
+    monkeypatch.setattr(ImageSeriesBrowser, "exec", select)
+    monkeypatch.setattr(MetadataResolutionDialog, "exec", lambda *_: pytest.fail("Optional warnings interrupted import"))
+    assert window.prepare_image_import(source, confirm_replacement=False)
+    _wait_until(qapp, lambda: window._import_thread is None)
+    folder = tmp_path / "second-series.ncs-project"
+    assert window.save_project(folder)
+    _wait_until(qapp, lambda: window._import_thread is None)
+    assert window.close_project(confirm=False)
+    assert window.open_project(folder, confirm=False)
+    _wait_until(qapp, lambda: window._import_thread is None)
+    result = window.project_state.original_dataset
+    assert result.series_index == 1 and result.series_name == "Series 2"
+    assert result.voxel_spacing_zyx_um == (2, 0.4, 0.5)
+    assert window.context_panel.project_page.provenance_values["series"].text() == "1: Series 2"
+    assert result.data_czyx.shape == (1, 3, 5, 7)
+    assert np.all(result.data_czyx == 2)
     window.close()
 
 

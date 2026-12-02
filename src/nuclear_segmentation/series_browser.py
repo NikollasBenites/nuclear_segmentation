@@ -1,4 +1,4 @@
-"""Application-owned Leica image-series selection dialog."""
+"""Application-owned image-series selection dialog."""
 from __future__ import annotations
 
 from qtpy.QtCore import Qt
@@ -18,15 +18,16 @@ def _available(value, suffix="") -> str:
 
 
 class ImageSeriesBrowser(QDialog):
-    """Choose one LIF acquisition without reading every series volume."""
+    """Choose one acquisition without reading every series volume."""
 
-    def __init__(self, source_path, series, parent=None):
+    def __init__(self, source_path, series, parent=None, *, source_format="Leica LIF"):
         super().__init__(parent)
         self.setWindowTitle("Image Series Browser")
         self.resize(1050, 440)
         self.series = tuple(series)
         layout = QVBoxLayout(self)
-        source = QLabel(f"Leica LIF: {source_path}")
+        source = QLabel(f"{source_format} · {source_path}")
+        source.setTextFormat(Qt.TextFormat.PlainText)
         source.setWordWrap(True)
         layout.addWidget(source)
         self.table = QTableWidget(len(self.series), 9)

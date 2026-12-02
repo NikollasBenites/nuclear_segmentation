@@ -223,10 +223,11 @@ def scientific_export(qapp, tmp_path):
         restore_workspace=False,
     )
 
-    def measure(*, crop=False, marker=False, correction=False, nominal=60, max_id=37):
+    def measure(*, crop=False, marker=False, correction=False, nominal=60, max_id=37,
+                source_dataset=None, working_spacing=None):
         state = window.project_state
         image = np.arange(1, 2 * 6 * 8 * 9 + 1, dtype=np.uint16).reshape(2, 6, 8, 9)
-        source = ImportedDataset(
+        source = source_dataset or ImportedDataset(
             source_path=tmp_path / ("microscopy_" + "sample" * 30) / "source.lif",
             source_format="LIF", series_index=2,
             series_identifier="series-2", series_name="Selected series",
@@ -246,6 +247,8 @@ def scientific_export(qapp, tmp_path):
             state.apply_crop(
                 (1, 7, 2, 8), ((1, 2), (1, 7), (6, 7), (6, 2)), include, "polygon",
             )
+        if working_spacing is not None:
+            state.set_calibration(working_spacing)
         if marker:
             state.set_perinuclear_markers([{
                 "channel_index": 1, "ring_inner_um": 0.0, "ring_outer_um": 1.0,
@@ -695,3 +698,30 @@ def test_edited_export_preserves_raw_and_uses_committed_marker_geometry(scientif
     np.testing.assert_array_equal(tifffile.imread(destination / "cellpose_raw_masks.tif"), raw)
     np.testing.assert_array_equal(tifffile.imread(destination / "Marker_associated_dapi_nuclei.tif"),
                                   expected)
+
+
+def test_scientific_export_preserves_tiff_resolution_and_recalibrated_crop(scientific_export, qapp, tmp_path):
+    from nuclear_segmentation.image_import import load_tiff_dataset, load_verified_image
+
+    source = tmp_path / "partial.ome.tif"
+    pixels = np.arange(1, 2 * 6 * 8 * 9 + 1, dtype=np.uint16).reshape(2, 6, 8, 9)
+    tifffile.imwrite(source, pixels, ome=True, photometric="minisblack", metadata={
+        "axes": "CZYX", "PhysicalSizeY": 0.5, "PhysicalSizeX": 0.75,
+        "Channel": {"Name": ["DNA", "Marker"]},
+    })
+    dataset = load_verified_image(source, lambda: load_tiff_dataset(source, calibration_overrides={"Z": 2}))
+    window, measure = scientific_export
+    state, _ = measure(crop=True, source_dataset=dataset, working_spacing=(3, 0.6, 0.8))
+    assert state.original_dataset.voxel_spacing_zyx_um == (2, 0.5, 0.75)
+    assert state.working_dataset.voxel_spacing_zyx_um == (3, 0.6, 0.8)
+    for key, field in window.context_panel.export_page.scientific_options.items():
+        field.setChecked(key == "csv")
+    folder = tmp_path / "resolved-export"
+    assert window.image_export.export_scientific(folder)
+    _wait(qapp, lambda: not window.image_export.busy)
+    record = json.loads((folder / "analysis_config.json").read_text())
+    assert record["input"]["tiff_metadata"] == dataset.acquisition_metadata["tiff_metadata"]
+    assert record["input"]["tiff_metadata"]["calibration"]["Z"]["decision"] == "manual"
+    assert record["calibration"]["voxel_spacing_zyx_um"] == [3, 0.6, 0.8]
+    assert record["mask_grid"]["crop"]["voxel_spacing_zyx_um"] == [3, 0.6, 0.8]
+    assert record["mask_grid"]["crop"]["spatial_offset_yx_um"] == [0.6, 1.6]

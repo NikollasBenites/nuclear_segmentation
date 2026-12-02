@@ -419,6 +419,13 @@ class ImageExportController(QObject):
                 "standardized_axes": "CZYX",
                 "standardized_shape": source.standardized_shape,
                 "dtype": source.dtype,
+                **({
+                    "tiff_metadata": deepcopy(source.acquisition_metadata["tiff_metadata"]),
+                    "acquisition_metadata": {
+                        key: deepcopy(value) for key, value in source.acquisition_metadata.items()
+                        if key not in {"tiff_metadata", "standardized_axes", "axes_interpreted_before_reorder"}
+                    },
+                } if "tiff_metadata" in source.acquisition_metadata else {}),
             },
             OME_ZARR_CACHE_INFO={"storage_backend": "in-memory desktop dataset", "enabled": False},
             Z_CORRECTIONS=z_corrections,

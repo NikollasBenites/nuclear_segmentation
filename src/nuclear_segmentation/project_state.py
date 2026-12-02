@@ -68,6 +68,16 @@ class CropProvenance:
     roi_pixel_count: int
     roi_area_um2: float
 
+def _crop_physical_geometry(spacing, bounds, vertices, pixel_count):
+    _, y_step, x_step = spacing
+    y0, _, x0, _ = bounds
+    return {
+        "voxel_spacing_zyx_um": spacing,
+        "spatial_offset_yx_um": (y0 * y_step, x0 * x_step),
+        "original_vertices_yx_um": tuple((y * y_step, x * x_step) for y, x in vertices),
+        "roi_area_um2": pixel_count * y_step * x_step,
+    }
+
 
 @dataclass
 class SegmentationSession:
@@ -514,23 +524,17 @@ class ProjectState(QObject):
             (float(vertex[0]), float(vertex[1])) for vertex in selection_vertices
         )
         cropped_vertices = tuple((y - y0, x - x0) for y, x in vertices)
-        physical_vertices = tuple(
-            (y * spacing[1], x * spacing[2]) for y, x in vertices
-        )
         pixel_count = int(np.count_nonzero(roi_mask))
         provenance = CropProvenance(
             original_shape_czyx=self.original_dataset.standardized_shape,
             cropped_shape_czyx=tuple(int(value) for value in cropped.shape),
             bounding_box_y0_y1_x0_x1=(y0, y1, x0, x1),
             selection_vertices_yx=vertices,
-            voxel_spacing_zyx_um=spacing,
-            spatial_offset_yx_um=(y0 * spacing[1], x0 * spacing[2]),
             selection_type=str(selection_type),
             cropped_vertices_yx=cropped_vertices,
-            original_vertices_yx_um=physical_vertices,
             roi_mask_shape_yx=tuple(int(value) for value in roi_mask.shape),
             roi_pixel_count=pixel_count,
-            roi_area_um2=pixel_count * spacing[1] * spacing[2],
+            **_crop_physical_geometry(spacing, bounds, vertices, pixel_count),
         )
         metadata = dict(self.original_dataset.acquisition_metadata)
         metadata["crop"] = {
@@ -541,7 +545,7 @@ class ProjectState(QObject):
             "spatial_offset_yx_um": list(provenance.spatial_offset_yx_um),
             "selection_type": provenance.selection_type,
             "cropped_vertices_yx": [list(vertex) for vertex in cropped_vertices],
-            "original_vertices_yx_um": [list(vertex) for vertex in physical_vertices],
+            "original_vertices_yx_um": [list(vertex) for vertex in provenance.original_vertices_yx_um],
             "roi_mask_shape_yx": list(provenance.roi_mask_shape_yx),
             "roi_pixel_count": provenance.roi_pixel_count,
             "roi_area_um2": provenance.roi_area_um2,
@@ -567,16 +571,22 @@ class ProjectState(QObject):
         if self.original_dataset is None:
             raise ValueError("No original dataset is available.")
         if self.crop_provenance is None:
-            return self.original_dataset
+            return self.working_dataset
         self.working_dataset = self.original_dataset
-        self.dataset = self.original_dataset
+        if (self.original_dataset.voxel_spacing_zyx_um != self.voxel_spacing_zyx_um
+                or self.original_dataset.calibration_source != self.calibration_source):
+            self.working_dataset = replace(
+                self.original_dataset, voxel_spacing_zyx_um=self.voxel_spacing_zyx_um,
+                calibration_source=self.calibration_source,
+            )
+        self.dataset = self.working_dataset
         self.crop_provenance = None
         self.roi_mask_yx = None
         self.working_offset_yx = (0, 0)
         self.invalidate_segmentation(reason="working crop changed", operation="reset shared working crop")
         self.invalidate_normalization()
         self.invalidate_z_corrections(grid_changed=True)
-        return self.original_dataset
+        return self.working_dataset
 
     def set_normalization_preview(self, report: dict[str, Any]) -> None:
         self.normalization_preview = dict(report)
@@ -890,6 +900,28 @@ class ProjectState(QObject):
         changed = self.voxel_spacing_zyx_um != values
         self.voxel_spacing_zyx_um = values
         self.calibration_source = str(source)
+        if self.working_dataset is not None and (
+            self.working_dataset.voxel_spacing_zyx_um != values
+            or self.working_dataset.calibration_source != self.calibration_source
+        ):
+            metadata = self.working_dataset.acquisition_metadata
+            if changed and self.crop_provenance is not None:
+                previous = self.crop_provenance
+                crop = replace(previous, **_crop_physical_geometry(
+                    values, previous.bounding_box_y0_y1_x0_x1, previous.selection_vertices_yx,
+                    previous.roi_pixel_count,
+                ))
+                self.crop_provenance = crop
+                metadata = dict(metadata, crop=dict(
+                    metadata["crop"], spatial_offset_yx_um=list(crop.spatial_offset_yx_um),
+                    original_vertices_yx_um=[list(vertex) for vertex in crop.original_vertices_yx_um],
+                    roi_area_um2=crop.roi_area_um2,
+                ))
+            self.working_dataset = replace(
+                self.working_dataset, voxel_spacing_zyx_um=values,
+                calibration_source=self.calibration_source, acquisition_metadata=metadata,
+            )
+            self.dataset = self.working_dataset
         if changed:
             self.invalidate_segmentation(reason="voxel calibration changed", operation="apply shared voxel calibration")
             self.invalidate_z_corrections(grid_changed=True)

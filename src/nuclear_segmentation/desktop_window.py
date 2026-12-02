@@ -34,7 +34,8 @@ from .crop_workspace import CropWorkspaceController
 from .combo_popup import DesktopComboPopups
 from .analysis_objectives import ASSOCIATION_ANALYSIS, ASSOCIATION_STAGES, MODES, Presentation, SESSION_ANALYSIS, SESSION_STAGES
 from .interface_profiles import InterfaceProfiles
-from .image_import import TiffImportWorker, inspect_tiff
+from .image_import import TiffImportWorker, inspect_tiff_catalog
+from .metadata_resolution_dialog import MetadataResolutionDialog
 from .image_display_panel import ImageDisplayPanel
 from .image_preparation_workspace import ImagePreparationController
 from .image_export_workspace import ImageExportController
@@ -789,7 +790,6 @@ class DesktopWindow(QMainWindow):
             if layer in self.embedding.viewer.layers:
                 layer.scale = calibrated_spacing
                 layer.translate = translation
-        self.context_panel.project_page.calibration_source.setText("manual override")
         self.statusBar().showMessage("Manual Z/Y/X calibration applied", 5000)
 
     def open_image_dialog(self, *, title="Open microscopy image") -> bool:
@@ -1260,9 +1260,7 @@ class DesktopWindow(QMainWindow):
             project = self.context_panel.project_page
             project.time_index.setValue(dataset.time_index)
             project.axes_override.setText(dataset.axes_override or "")
-            for field, spacing in zip(project.spacing_fields, state.voxel_spacing_zyx_um, strict=True):
-                field.setText(f"{spacing:g}")
-            project.calibration_source.setText(state.calibration_source)
+            project.set_calibration(state.voxel_spacing_zyx_um, state.calibration_source)
             prep = self.context_panel.preprocessing_page
             channel, method = payload["projection_settings"]
             prep.channel_combo.setCurrentIndex(prep.channel_combo.findData(channel))
@@ -1501,20 +1499,35 @@ class DesktopWindow(QMainWindow):
             self._start_worker(worker)
             return True
         try:
-            inspection = inspect_tiff(source)
+            catalog, stamp = inspect_tiff_catalog(source)
         except Exception as error:
-            self._show_import_error(str(error))
+            self._show_tiff_import_error(str(error))
             return False
-        self._pending_import_path = source
-        panel = self.context_panel.project_page
+        if len(catalog) == 1:
+            inspection = catalog[0]
+        else:
+            browser = ImageSeriesBrowser(source, catalog, self, source_format=catalog[0].source_format)
+            if browser.exec() != ImageSeriesBrowser.DialogCode.Accepted:
+                return False
+            inspection = browser.selected_series
+        if not inspection.supported:
+            self._show_tiff_import_error(inspection.limitation)
+            return False
+        options = {"series_index": inspection.index, "inspection_stamp": stamp}
+        if inspection.needs_resolution:
+            dialog = MetadataResolutionDialog(inspection, self)
+            if dialog.exec() != MetadataResolutionDialog.DialogCode.Accepted:
+                return False
+            options.update(dialog.import_options)
+        if self._pending_lif_series is not None:
+            self.context_panel.project_page.set_dataset(self.project_state.dataset)
+        self._pending_import_path = None
         self._pending_lif_series = None
-        panel.set_inspection(inspection)
-        panel.set_pending(True)
-        self.set_workflow("project")
-        if inspection.voxel_spacing_zyx_um is None:
-            self._request_import_calibration()
-            return True
-        return self.load_pending_image()
+        self.project_state.set_import_status(f"Loading {source.name}…")
+        worker = TiffImportWorker(source, options)
+        worker.succeeded.connect(self._apply_imported_dataset)
+        self._start_worker(worker, failure_handler=self._show_tiff_import_error)
+        return True
 
     def _request_import_calibration(self):
         self.toggle_context_action.setChecked(True)
@@ -1539,27 +1552,24 @@ class DesktopWindow(QMainWindow):
         )
         panel.set_loading(True)
         self.open_image_action.setEnabled(False)
-        if self._pending_lif_series is None:
-            worker = TiffImportWorker(self._pending_import_path, options)
-        else:
-            options.pop("axes_override", None)
-            self._show_lif_loading_dialog()
-            worker = LifImportWorker(
-                self._pending_import_path,
-                self._pending_lif_series.index,
-                options,
-                self._bioimage_factory,
-            )
+        options.pop("axes_override", None)
+        self._show_lif_loading_dialog()
+        worker = LifImportWorker(
+            self._pending_import_path,
+            self._pending_lif_series.index,
+            options,
+            self._bioimage_factory,
+        )
         worker.succeeded.connect(self._apply_imported_dataset)
         self._start_worker(worker)
         return True
 
-    def _start_worker(self, worker, *, project=False) -> None:
+    def _start_worker(self, worker, *, project=False, failure_handler=None) -> None:
         thread = QThread(self)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         if not project:
-            worker.failed.connect(self._show_import_error)
+            worker.failed.connect(failure_handler or self._show_import_error)
         diagnostic = getattr(worker, "diagnostic", None)
         if diagnostic is not None:
             diagnostic.connect(self._record_import_diagnostic)
@@ -1685,7 +1695,9 @@ class DesktopWindow(QMainWindow):
             for layer in added:
                 if layer in viewer.layers:
                     viewer.layers.remove(layer)
-            self._show_import_error(f"Could not create image layers: {error}")
+            show_error = (self._show_tiff_import_error if restored is None
+                          and dataset.source_format in ("TIFF", "OME-TIFF") else self._show_import_error)
+            show_error(f"Could not create image layers: {error}")
             return False
         self.crop_workspace.clear_workspace_for_new_project()
         self.normalization.clear_project()
@@ -1719,6 +1731,8 @@ class DesktopWindow(QMainWindow):
         )
         self._finish_loading_dialog()
         self.screens.setCurrentWidget(self.workspace_page)
+        if restored is None and self.navigation.current_workflow != "project":
+            self.set_workflow("project")
         return True
 
     def _display_working_dataset(self, dataset) -> None:
@@ -1849,6 +1863,14 @@ class DesktopWindow(QMainWindow):
             layer.events.name.disconnect(name_callback)
             layer.events.visible.disconnect(visible_callback)
         self._channel_layer_callbacks.clear()
+
+    def _show_tiff_import_error(self, message: str) -> None:
+        self._show_import_error(message)
+        box = QMessageBox(QMessageBox.Icon.Critical, "TIFF Import Failed",
+                          "NuCytoSeg could not import the selected TIFF series.", parent=self)
+        box.setDetailedText(message)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
 
     def _show_import_error(self, message: str) -> None:
         self._record_import_diagnostic(f"import_failed: {message}")

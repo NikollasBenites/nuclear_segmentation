@@ -1,8 +1,11 @@
 """Functional Phase 2A project/import controls."""
 from __future__ import annotations
 
+import json
+
 from qtpy.QtCore import QSignalBlocker, Qt, Signal
 from qtpy.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -12,6 +15,7 @@ from qtpy.QtWidgets import (
     QMessageBox,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QSizePolicy,
@@ -80,6 +84,7 @@ class ProjectPanel(QWidget):
             ("format", "Format"),
             ("series", "Series"),
             ("original_axes", "Original axes"),
+            ("resolved_axes", "Resolved axes"),
             ("original_dimensions", "Original dimensions"),
             ("standardized", "CZYX dimensions"),
             ("dtype", "Data type"),
@@ -103,15 +108,21 @@ class ProjectPanel(QWidget):
             label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             provenance_form.addWidget(label, row, 0)
             provenance_form.addWidget(value, row, 1)
+        self.metadata_report = QPushButton("View TIFF Metadata Report…")
+        self.metadata_report.clicked.connect(self._show_tiff_metadata)
+        self.metadata_report.hide()
+        provenance_form.addWidget(self.metadata_report, provenance_form.rowCount(), 0, 1, 2)
         layout.addWidget(provenance)
 
         calibration, calibration_form = self._section(
             "calibration", "Calibration and Axes"
         )
         self.axes_override = QLineEdit()
-        self.axes_override.setPlaceholderText("Auto from TIFF metadata")
+        self.axes_override.setReadOnly(True)
+        self.axes_override.setPlaceholderText("Auto from metadata")
         calibration_form.addRow("Axes override", self.axes_override)
         self.time_index = QSpinBox()
+        self.time_index.setReadOnly(True)
         self.time_index.setRange(0, 1_000_000)
         calibration_form.addRow("Time index", self.time_index)
         self.spacing_fields = []
@@ -147,6 +158,7 @@ class ProjectPanel(QWidget):
         layout.addStretch(1)
 
         project_state.changed.connect(self.set_dataset)
+        project_state.calibration_changed.connect(self.set_calibration)
         project_state.import_status_changed.connect(self.status_label.setText)
         project_state.sessions_changed.connect(self.refresh_sessions)
         project_state.active_session_changed.connect(self.refresh_sessions)
@@ -318,28 +330,10 @@ class ProjectPanel(QWidget):
         self.load_button.setEnabled(not loading and self._pending)
         self.availability_changed.emit(not loading and (self._pending or self.project_state.dataset_ready))
 
-    def set_inspection(self, inspection) -> None:
-        self.provenance_values["filename"].setText(inspection.source_path.name)
-        self.provenance_values["path"].setText(str(inspection.source_path))
-        self.provenance_values["path"].setToolTip(str(inspection.source_path))
-        self.provenance_values["format"].setText(inspection.source_format)
-        self.provenance_values["original_axes"].setText(inspection.reported_axes)
-        self.provenance_values["original_dimensions"].setText(
-            str(inspection.reported_shape)
-        )
-        self._metadata_spacing_available = inspection.voxel_spacing_zyx_um is not None
-        self._spacing_manually_edited = False
-        if self._metadata_spacing_available:
-            for field, value in zip(self.spacing_fields, inspection.voxel_spacing_zyx_um):
-                field.setText(f"{value:g}")
-            self.calibration_source.setText(inspection.calibration_source)
-        else:
-            self.expand_section("calibration")
-            for field in self.spacing_fields:
-                field.clear()
-            self.calibration_source.setText("Manual calibration required")
-
     def set_lif_series(self, source_path, series) -> None:
+        self.metadata_report.hide()
+        self.axes_override.clear()
+        self.time_index.setReadOnly(False)
         values = self.provenance_values
         values["filename"].setText(source_path.name)
         values["path"].setText(str(source_path))
@@ -379,25 +373,73 @@ class ProjectPanel(QWidget):
         values["format"].setText(dataset.source_format)
         values["series"].setText(f"{dataset.series_index}: {dataset.series_name}")
         values["original_axes"].setText(dataset.reported_axes)
+        tiff_metadata = dataset.acquisition_metadata.get("tiff_metadata", {})
+        self.metadata_report.setVisible(bool(tiff_metadata))
+        values["resolved_axes"].setText(tiff_metadata.get("resolved_axes", dataset.axes_override or dataset.reported_axes))
+        metadata_notes = tiff_metadata.get("axes_diagnostics", []) + tiff_metadata.get("warnings", [])
+        values["resolved_axes"].setToolTip("\n".join(metadata_notes))
         values["original_dimensions"].setText(str(dataset.reported_shape))
         values["standardized"].setText(str(dataset.standardized_shape))
         values["dtype"].setText(dataset.dtype)
         values["channels"].setText(str(len(dataset.channels)))
         values["planes"].setText(str(dataset.standardized_shape[1]))
-        for field, value in zip(self.spacing_fields, dataset.voxel_spacing_zyx_um):
-            field.setText(f"{value:g}")
-        self.calibration_source.setText(dataset.calibration_source)
+        calibration = tiff_metadata.get("calibration", {})
+        self.axes_override.setText(dataset.axes_override or "")
+        self.time_index.setReadOnly(True)
+        self.time_index.setMaximum(max(dataset.time_index, 0))
+        self.time_index.setValue(dataset.time_index)
+        self.set_calibration(self.project_state.voxel_spacing_zyx_um, self.project_state.calibration_source)
+        for axis, field in zip("ZYX", self.spacing_fields):
+            record = calibration.get(axis)
+            field.setToolTip("\n".join(
+                [f"Imported {axis} spacing {record['spacing_um']:g} µm · {record['source']}",
+                 *record["diagnostics"]]
+            ) if record else "")
         self.set_pending(False)
         self.availability_changed.emit(True)
 
+    def set_calibration(self, spacing, source) -> None:
+        for field, value in zip(self.spacing_fields, spacing):
+            field.setText(str(value))
+        self.calibration_source.setText(source)
+
+    def _show_tiff_metadata(self) -> None:
+        state = self.project_state
+        source = state.original_dataset
+        if source is None or "tiff_metadata" not in source.acquisition_metadata:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("TIFF Metadata Report")
+        dialog.resize(680, 550)
+        layout = QVBoxLayout(dialog)
+        report = QPlainTextEdit()
+        report.setReadOnly(True)
+        report.setPlainText(json.dumps({
+            "file": str(source.source_path),
+            "acquisition_metadata": source.acquisition_metadata,
+            "working_calibration": {
+                "spacing_zyx_um": state.voxel_spacing_zyx_um, "source": state.calibration_source,
+            },
+        }, ensure_ascii=False, indent=2, allow_nan=False))
+        layout.addWidget(report)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        copy = buttons.addButton("Copy Metadata Report", QDialogButtonBox.ButtonRole.ActionRole)
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(report.toPlainText()))
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+
     def clear_project(self) -> None:
+        self.metadata_report.hide()
         for value in self.provenance_values.values():
             value.setText("Not loaded")
             value.setToolTip("")
         self.axes_override.clear()
+        self.time_index.setReadOnly(True)
         self.time_index.setValue(0)
         for field in self.spacing_fields:
             field.clear()
+            field.setToolTip("")
         self.calibration_source.setText("Not loaded")
         self._metadata_spacing_available = False
         self._spacing_manually_edited = False
