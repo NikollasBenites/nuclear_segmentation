@@ -17,6 +17,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from .visual_components import action
 from .collapsible_section import CollapsibleSection
 from .image_preparation import ROUTE_LABELS, validate_preparation_options
 from .results_panel import ScientificResultsSection
@@ -77,7 +78,7 @@ class ImagePreparationPanel(QWidget):
         self.scope_combo.addItem(
             "Working bounding box (includes exterior fill)", "working_bbox"
         )
-        self.clip = QCheckBox("Clip normalized output to 0–1")
+        self.clip = QCheckBox("Clip output to 0–1")
         self.clip.setChecked(True)
         add_stacked_combo_row(form, "Configure channel", self.inspect_combo)
         add_stacked_combo_row(form, "Processing route", self.route_combo)
@@ -87,7 +88,7 @@ class ImagePreparationPanel(QWidget):
         form.addRow(self.clip)
         layout.addLayout(form)
         actions = QGridLayout()
-        self.preview_button = QPushButton("Generate Prepared Previews")
+        self.preview_button = action("Prepare Previews", "image", "primary")
         self.clear_button = QPushButton("Clear Prepared Previews")
         self.clear_button.setEnabled(False)
         actions.addWidget(self.preview_button, 0, 0)
@@ -222,8 +223,8 @@ class ImagePreparationPanel(QWidget):
     def set_status(self, message: str) -> None:
         self.status.setText(str(message).splitlines()[0])
 
-    def set_results(self, text: str) -> None:
-        self.results.set_results(text)
+    def set_results(self, text: str, metrics=()) -> None:
+        self.results.set_results(text, metrics)
 
     def set_preview_available(self, available: bool) -> None:
         self.clear_button.setEnabled(bool(available))

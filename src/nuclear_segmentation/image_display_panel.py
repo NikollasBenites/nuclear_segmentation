@@ -5,17 +5,19 @@ import numpy as np
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QLabel,
-    QPushButton,
     QScrollArea,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
+from .channel_panel import COLORMAPS
 from .collapsible_section import CollapsibleSection
+from .visual_components import action
 
 
 class ImageDisplayPanel(QWidget):
@@ -32,7 +34,7 @@ class ImageDisplayPanel(QWidget):
         self._syncing = False
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        self.section = CollapsibleSection("image_display", "Image Display")
+        self.section = CollapsibleSection("image_display", "Layer Properties")
         form = QFormLayout()
         form.setContentsMargins(10, 8, 10, 10)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -44,9 +46,10 @@ class ImageDisplayPanel(QWidget):
         self.maximum = self._value_editor()
         self.minimum_slider = self._slider()
         self.maximum_slider = self._slider()
-        form.addRow("Minimum", self.minimum)
+        self.form = form
+        form.addRow("Contrast minimum", self.minimum)
         form.addRow("", self.minimum_slider)
-        form.addRow("Maximum", self.maximum)
+        form.addRow("Contrast maximum", self.maximum)
         form.addRow("", self.maximum_slider)
 
         self.gamma = QDoubleSpinBox()
@@ -54,6 +57,13 @@ class ImageDisplayPanel(QWidget):
         self.gamma.setDecimals(3)
         self.gamma.setSingleStep(0.05)
         form.addRow("Gamma", self.gamma)
+        self.colormap = QComboBox()
+        self.colormap.addItems(COLORMAPS)
+        self.colormap.setAccessibleName("Selected layer colormap")
+        self.colormap.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.colormap.setMinimumContentsLength(7)
+        self.colormap.activated.connect(self._choose_colormap)
+        form.addRow("Colormap", self.colormap)
         self.visibility = QCheckBox("Visible")
         form.addRow(self.visibility)
         self.opacity = QDoubleSpinBox()
@@ -61,11 +71,12 @@ class ImageDisplayPanel(QWidget):
         self.opacity.setDecimals(3)
         self.opacity.setSingleStep(0.05)
         self.opacity_slider = self._slider()
+        self.opacity_percent = QLabel()
         form.addRow("Opacity", self.opacity)
-        form.addRow("", self.opacity_slider)
+        form.addRow(self.opacity_percent, self.opacity_slider)
 
-        self.auto_button = QPushButton("Auto Contrast (1–99%)")
-        self.reset_button = QPushButton("Reset Contrast")
+        self.auto_button = action("Auto Contrast (1–99%)", "sliders")
+        self.reset_button = action("Reset Contrast", "reset")
         form.addRow(self.auto_button)
         form.addRow(self.reset_button)
         self.scope = QLabel("Display settings do not modify image pixels.")
@@ -129,7 +140,7 @@ class ImageDisplayPanel(QWidget):
         self._disconnect_layer()
         self.layer = active if active in self.viewer.layers and type(active).__name__.lower() in {"image", "labels"} else None
         if self.layer is not None:
-            events = ("contrast_limits", "gamma") if self._is_image(active) else ()
+            events = ("contrast_limits", "gamma", "colormap") if self._is_image(active) else ()
             for name in (*events, "opacity", "visible", "name"):
                 emitter = getattr(self.layer.events, name, None)
                 if emitter is not None:
@@ -163,8 +174,9 @@ class ImageDisplayPanel(QWidget):
         self.layer_name.setText(self.layer.name)
         image = self._is_image(self.layer)
         for widget in (self.minimum, self.maximum, self.minimum_slider, self.maximum_slider,
-                       self.gamma, self.auto_button, self.reset_button):
+                       self.gamma, self.colormap, self.auto_button, self.reset_button):
             widget.setEnabled(image)
+            self.form.setRowVisible(widget, image)
         self.scope.setText("Display settings do not modify image pixels." if image else "Mask display settings")
         self.visibility.setChecked(self.layer.visible)
         if image:
@@ -175,9 +187,22 @@ class ImageDisplayPanel(QWidget):
             self.minimum_slider.setValue(self._to_slider(low, range_low, range_high))
             self.maximum_slider.setValue(self._to_slider(high, range_low, range_high))
             self.gamma.setValue(float(self.layer.gamma))
+            name = self.layer.colormap.name
+            if self.colormap.findText(name) < 0:
+                self.colormap.addItem(name)
+            self.colormap.setCurrentText(name)
         self.opacity.setValue(float(self.layer.opacity))
         self.opacity_slider.setValue(round(float(self.layer.opacity) * self._SLIDER_STEPS))
+        self.opacity_percent.setText(f"{self.layer.opacity:.0%}")
         self._syncing = False
+
+    def _choose_colormap(self, index):
+        if self._syncing or not self._is_image(self.layer):
+            return
+        name = self.colormap.itemText(index)
+        self.layer.colormap = name
+        if self.layer.metadata.get("nucytoseg_imported"):
+            self.project_state.update_channel(int(self.layer.metadata["channel_index"]), colormap=name)
 
     def _to_slider(self, value: float, low: float, high: float) -> int:
         return round(np.clip((value - low) / (high - low), 0.0, 1.0) * self._SLIDER_STEPS)

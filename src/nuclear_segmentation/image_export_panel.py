@@ -18,6 +18,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from .visual_components import action
 from .collapsible_section import CollapsibleSection
 from .image_preparation_panel import ImagePreparationPanel
 from .results_panel import ScientificResultsSection
@@ -122,8 +123,7 @@ class ImageExportPanel(QWidget):
         outer.addWidget(self.context_message)
         self.activate_nuclear = QPushButton("Activate pair’s nuclear session")
         outer.addWidget(self.activate_nuclear)
-        self.export_object_table = QPushButton("Export Cytoplasmic Measurements…")
-        self.export_object_table.setProperty("priority", "primary")
+        self.export_object_table = action("Export Cytoplasmic Measurements…", "export", "primary")
         outer.addWidget(self.export_object_table)
         options = CollapsibleSection("scientific_export_options", "Scientific Export Options")
         outputs = QVBoxLayout()
@@ -168,8 +168,7 @@ class ImageExportPanel(QWidget):
         options.set_content_layout(outputs)
         self.scientific_options_section = options
         outer.addWidget(options)
-        self.scientific_button = QPushButton("Export Scientific Results")
-        self.scientific_button.setProperty("priority", "primary")
+        self.scientific_button = action("Export Scientific Results", "export", "primary")
         self.scientific_button.setEnabled(False)
         outer.addWidget(self.scientific_button)
         self.scientific_progress = QProgressBar()
@@ -249,7 +248,7 @@ class ImageExportPanel(QWidget):
         layout.addWidget(self.format_combo)
         layout.addWidget(QLabel("Pixel type"))
         layout.addWidget(self.pixel_type_combo)
-        self.export_button = QPushButton("Export TIFF…")
+        self.export_button = action("Export TIFF…", "export", "primary")
         self.export_button.setEnabled(False)
         layout.addWidget(self.export_button)
         self.status = QLabel("Generate prepared channel previews before exporting.")
@@ -423,13 +422,13 @@ class ImageExportPanel(QWidget):
     def set_status(self, message: str) -> None:
         self.status.setText(str(message).splitlines()[0])
 
-    def set_results(self, text: str, *, scientific_folder=None) -> None:
+    def set_results(self, text: str, *, scientific_folder=None, metrics=()) -> None:
         if scientific_folder is not None:
-            self.scientific_results.set_results(f"Scientific Results\nStatus: Completed\n{text}")
+            self.scientific_results.set_results(f"Scientific Results\nStatus: Completed\n{text}", metrics)
             self._scientific_folder = scientific_folder
             self.open_export_folder.show()
         else:
-            self.results.set_results(f"Multichannel TIFF\nStatus: Completed\n{text}")
+            self.results.set_results(f"Multichannel TIFF\nStatus: Completed\n{text}", metrics)
 
     def clear_scientific_history(self) -> None:
         self.scientific_results.set_results("No scientific export completed.")

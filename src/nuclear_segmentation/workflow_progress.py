@@ -36,6 +36,10 @@ def statuses(window):
         values["quality_control"] = values["quantification"]
     elif not context.nuclear:
         values["quantification"] = values["mask_review"]
+    if not s.dataset_ready:
+        values.update({key: "Unavailable" for key in values if key not in {"project", "preprocessing"}})
+    elif context.nuclear and s.quantification_is_current and (s.quantification_result or {}).get("density_status") != "valid":
+        values["quantification"] = "Requires attention"
     if s.active_session.measurement_error and not s.filtering_is_current:
         values["mask_review"] = "Failed"
         if not context.association:

@@ -34,7 +34,7 @@ def open_candidates(window, *, excluded=False):
     result = run_job(window.project_state.matching_pair)
     panel.explorer_mode.setCurrentIndex(1)
     ui = panel.candidate_explorer
-    assert ui.objects.model().rows == [(13, "MATCH", 2, (23, 99))]
+    assert ui.objects.model().rows == [(13, "MATCH", 2, (23, 99), "Not Reviewed", 1)]
     rows = {r[0]: r for r in ui.candidates.model().rows}
     assert rows[23][1:3] == (4, .8) and rows[99][1:3] == (1, .2)
     assert rows[99][4] == (2, 7)
@@ -190,7 +190,7 @@ def test_subset_accounting_manual_links_and_no_match(window_pair):
     pair.review.decide(result, 7, "Matched", 42)
     panel.explorer_mode.setCurrentIndex(1)
     ui = panel.candidate_explorer
-    assert ui.objects.model().rows == [(13, "MATCH", 3, (23, 42, 99))]
+    assert ui.objects.model().rows == [(13, "MATCH", 3, (23, 42, 99), "Not Reviewed", 1)]
     selection = replace(ui.selection(), ids=(23, 42))
     assert selection.is_current(pair)
     summary = selection.summary(pair.review)

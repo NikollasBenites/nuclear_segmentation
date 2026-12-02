@@ -4,6 +4,7 @@ from __future__ import annotations
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QLabel, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
+from .visual_components import action
 from .workflow_navigation import WORKFLOWS
 from .project_panel import ProjectPanel
 from .preprocessing_panel import PreprocessingPanel
@@ -63,7 +64,7 @@ class ContextPanel(QWidget):
                 self.quality_control_page = ProjectLivePlots(project_state)
                 page = QWidget()
                 controls = QVBoxLayout(page)
-                self.show_graphs_button = QPushButton("Show Graphs")
+                self.show_graphs_button = action("Show Graphs", "bars")
                 controls.addWidget(self.show_graphs_button)
                 controls.addStretch(1)
             elif key == "export":

@@ -478,7 +478,12 @@ class ZCorrectionController(QObject):
                 f"Measurement routing: {'corrected' if options['measurement'] else 'original'}",
             )
         )
-        self.panel.set_results(index, text)
+        self.panel.set_results(index, text, (
+            ("Selected channel", self._channel(index).name),
+            ("Correction preview", "Current" if current else "Outdated"),
+            ("Z planes", f"{len(gain):,}"),
+            ("Gain range", f"{np.nanmin(gain):.4g}–{np.nanmax(gain):.4g}×"),
+        ))
         if report.get("legacy_recorded"):
             self.panel.clear_profiles()
             return

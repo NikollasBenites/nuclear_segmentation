@@ -6,11 +6,12 @@ from weakref import ReferenceType, ref
 
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, QSignalBlocker, Qt, Signal
 from qtpy.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QLabel, QPushButton, QTableView,
+    QAbstractItemView, QCheckBox, QComboBox, QHeaderView, QLabel, QTableView,
     QVBoxLayout, QWidget,
 )
 
 from .automatic_matching import AutomaticMatchingResult
+from .visual_components import action, navigation_row
 
 
 @dataclass(frozen=True)
@@ -128,7 +129,7 @@ class InspectionTable(QAbstractTableModel):
         return 0 if parent.isValid() else len(self.headers)
 
     def headerData(self, section, orientation, role):
-        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
+        if orientation == Qt.Orientation.Horizontal and role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             return self.headers[section]
         return super().headerData(section, orientation, role)
 
@@ -138,7 +139,7 @@ class InspectionTable(QAbstractTableModel):
         value = self.rows[index.row()][index.column()]
         if role == Qt.ItemDataRole.UserRole:
             return value
-        if self.headers[index.column()] == "Fraction of nucleus" and role == Qt.ItemDataRole.DisplayRole:
+        if self.headers[index.column()] == "Fraction of nucleus":
             return f"{value:.2%}"
         if isinstance(value, tuple):
             return ", ".join(map(str, value))
@@ -156,7 +157,18 @@ def inspection_table(layout, title, headers):
     view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     view.verticalHeader().hide()
+    view.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    view.setAlternatingRowColors(True)
+    view.setMinimumHeight(90)
+    view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    # Reserve the gutter while switching workflows so saved columns keep their position.
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
     view.setModel(InspectionTable(headers, view))
+    view.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    font = view.fontMetrics()
+    for column, header in enumerate(headers):
+        view.setColumnWidth(column, font.horizontalAdvance(header) + 28)
     layout.addWidget(view)
     return view
 
@@ -177,6 +189,7 @@ class AssociationExplorer(QWidget):
         self.accepted.setAccessibleName("Accepted nuclear associations per cytoplasmic object")
         self.accepted.addItems(["All retained objects", "Zero accepted nuclei", "One accepted nucleus", "Several accepted nuclei"])
         self.accepted.setCurrentIndex(3)
+        layout.addWidget(QLabel("Accepted Association Count"))
         layout.addWidget(self.accepted)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -185,12 +198,7 @@ class AssociationExplorer(QWidget):
             "Cyto ID", "Accepted nuclei", "Associated nuclear IDs", "Overlapping candidates", "Volume (µm³)"))
         self.objects.setSortingEnabled(True)
         self.objects.sortByColumn(1, Qt.SortOrder.DescendingOrder)
-        nav = QHBoxLayout()
-        layout.addLayout(nav)
-        self.previous = QPushButton("Previous Object")
-        self.next = QPushButton("Next Object")
-        for button in (self.previous, self.next):
-            nav.addWidget(button)
+        self.previous, self.next = navigation_row(layout, "cytoplasmic object")
         layout.addWidget(QLabel("Overlapping nuclear candidates"))
         self.candidates = inspection_table(layout, "Overlapping nuclear candidates", (
             "Nucleus ID", "Automatic class", "Auto-linked cyto ID", "Intersection (voxels)",
@@ -198,21 +206,22 @@ class AssociationExplorer(QWidget):
         self.candidates.setSortingEnabled(True)
         self.candidates.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self.candidates.model().sorted_rows.connect(self._restore_candidate)
-        self.previous_nucleus = QPushButton("Previous Nucleus")
-        self.next_nucleus = QPushButton("Next Nucleus")
+        self.previous_nucleus, self.next_nucleus = navigation_row(layout, "nuclear candidate")
         for control, delta in ((self.previous_nucleus, -1), (self.next_nucleus, 1)):
-            layout.addWidget(control)
             control.clicked.connect(lambda _, d=delta: self.candidates.selectRow(self.candidates.currentIndex().row() + d))
         self.follow = QCheckBox("Follow selected object")
         self.follow.setChecked(True)
         layout.addWidget(self.follow)
         self.selection_changed.connect(self._candidate_controls)
-        self.focus = QPushButton("Focus Selected Object")
-        self.review = QPushButton("Nuclear-guided Watershed…")
-        self.isolate = QPushButton("Isolate Associated Masks")
+        self.focus = action("Focus Selected Object", "focus", "inspection")
+        self.review = action("Guided Watershed…", "segment", "analysis")
+        self.review.setAccessibleName("Nuclear-guided Watershed")
+        self.review.setToolTip("Use the selected nuclei as guides for watershed.")
+        self.isolate = action("Isolate Masks", "select", "inspection")
         self.isolate.setToolTip("Show the selected cytoplasmic object and its accepted nuclei.")
-        self.include = QCheckBox("Include other overlapping nuclei")
-        self.restore = QPushButton("Show All Masks")
+        self.include = QCheckBox("Include other candidates")
+        self.include.setToolTip("Include other overlapping nuclei during isolation.")
+        self.restore = action("Restore Display", "restore")
         for control in (self.focus, self.review, self.isolate, self.include, self.restore):
             layout.addWidget(control)
 
@@ -261,15 +270,9 @@ class AssociationExplorer(QWidget):
             self.clear_inspection(True)
             return
         rows = self.objects.model().rows
-        if not rows and self.selection is not None:
-            self.clear_inspection(True)
-            return
         if rows:
             selected = self.selection.cytoplasmic_id if self.selection else None
             pos = next((i for i, r in enumerate(rows) if r.label_id == selected), None)
-            if pos is None and selected is not None:
-                self.clear_inspection(True)
-                return
             if pos is None:
                 pos = 0
             with QSignalBlocker(self.objects.selectionModel()):
@@ -280,12 +283,12 @@ class AssociationExplorer(QWidget):
             self.candidates.model().replace(())
             if self.index:
                 message = ("No multiple associations." if self.accepted.currentIndex() == 3
-                           else "No automatically linked cytoplasmic objects.")
+                           else "No cytoplasmic objects match the inspection filters.")
                 result = self.index.result
                 if not result.nuclei or not result.associations:
                     message += (f" Current result contains {len(result.nuclei):,} retained nuclei and "
                                 f"{len(result.associations):,} retained cytoplasmic objects.")
-                self.status.setText(message)
+                self.status.setText(message + " · 0 filtered objects")
             self._controls(-1)
             self.selection_changed.emit()
 

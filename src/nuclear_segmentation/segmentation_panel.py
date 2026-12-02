@@ -11,6 +11,8 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from .visual_components import MetricGrid
+from .ui_icons import icon
 from .collapsible_section import CollapsibleSection
 from .config import defaults, validate_config
 from .model_selector import ModelSelector
@@ -69,7 +71,10 @@ class SegmentationPanel(QWidget):
         self.model_selector = ModelSelector(self._defaults["MODEL_NAME"])
         self.model_name = self.model_selector.combo.lineEdit()
         self.device = QComboBox()
-        self.device.addItem("Automatic (CUDA → Apple MPS → CPU)", "auto")
+        self.device.addItem("Automatic", "auto")
+        device_priority = "Select CUDA, Apple MPS, or CPU in that order, based on availability."
+        self.device.setItemData(0, device_priority, Qt.ItemDataRole.ToolTipRole)
+        self.device.setToolTip(device_priority)
         self.device.addItem("CPU", "cpu")
         self.mode = QComboBox()
         self.mode.addItem("3D segmentation", True)
@@ -159,6 +164,7 @@ class SegmentationPanel(QWidget):
         self.execution_log.hide()
         content.addWidget(self.execution_log)
         self.execute_button = QPushButton("Run Segmentation")
+        self.execute_button.setIcon(icon("segment", tone="on_accent"))
         self.execute_button.setProperty("priority", "primary")
         self.execute_button.setEnabled(False)
         self.execute_button.setToolTip("Run the existing Cellpose pipeline on the current working image.")
@@ -174,6 +180,8 @@ class SegmentationPanel(QWidget):
         )
         results = QVBoxLayout()
         results.setContentsMargins(10, 8, 10, 10)
+        self.result_metrics = MetricGrid()
+        results.addWidget(self.result_metrics)
         self.result_summary = QLabel()
         self.result_summary.setWordWrap(True)
         self.result_summary.setTextInteractionFlags(
@@ -263,6 +271,8 @@ class SegmentationPanel(QWidget):
         for section in self._configuration_sections:
             section.hide()
         self.return_to_results_button.hide()
+        count = result.get("object_count")
+        self.result_metrics.set_metrics((("Objects detected", f"{count:,}" if count is not None else "Unavailable"),))
         self.result_summary.setText(self._format_result_summary(result))
         self.executed_parameters.setText(self._format_executed_parameters(result))
         self.view_parameters_button.setChecked(False)

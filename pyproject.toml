@@ -29,7 +29,7 @@ nucytoseg = "nuclear_segmentation.desktop:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-nuclear_segmentation = ["defaults.json", "stages/*.py"]
+nuclear_segmentation = ["defaults.json", "stages/*.py", "icons/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

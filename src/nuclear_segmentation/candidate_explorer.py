@@ -3,12 +3,13 @@ from collections import defaultdict
 from dataclasses import dataclass
 from weakref import ref
 
-from qtpy.QtCore import QModelIndex, QItemSelectionModel, QSignalBlocker, Signal
-from qtpy.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QLabel, QPushButton,
+from qtpy.QtCore import QModelIndex, QItemSelectionModel, QSignalBlocker, Qt, Signal
+from qtpy.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QLabel,
                             QVBoxLayout, QWidget)
 
 from .association_review import STATES
 from .matching_explorer import ResultSelection, inspection_table
+from .visual_components import action, navigation_row
 
 
 @dataclass(frozen=True)
@@ -56,44 +57,60 @@ class CandidateExplorer(QWidget):
         form = QVBoxLayout(self)
         form.setContentsMargins(0, 0, 0, 0)
         self.minimum_fraction = 0.0
+        self.dashboard_population = None
         self.accepted = QComboBox()
         self.accepted.setAccessibleName("Accepted cytoplasmic association")
         self.accepted.addItems(["Any accepted count", "Zero accepted", "One accepted"])
         self.review_filter = QComboBox()
         self.review_filter.setAccessibleName("Manual review status")
         self.review_filter.addItems(["All review states", *STATES, "Requires Review"])
+        form.addWidget(QLabel("Accepted Association Count"))
         form.addWidget(self.accepted)
+        form.addWidget(QLabel("Manual Review Status"))
         form.addWidget(self.review_filter)
         self.classes = QComboBox()
         self.classes.setAccessibleName("Automatic classification")
         self.classes.addItems(["All classes", "MATCH", "AMBIGUOUS", "NO_MATCH"])
+        form.addWidget(QLabel("Automatic Classification"))
         form.addWidget(self.classes)
-        self.multiple = QCheckBox("Only multiple candidates")
+        self.multiple = QCheckBox("Multiple Candidates Only")
         self.multiple.setChecked(True)
         form.addWidget(self.multiple)
+        self.position = QLabel()
+        self.position.setWordWrap(True)
+        form.addWidget(self.position)
         self.objects = inspection_table(form, "Retained nuclei",
-                ("Nucleus ID", "Automatic class", "Candidate count", "Candidate IDs"))
+                ("Nucleus ID", "Automatic class", "Candidate count", "Candidate IDs",
+                 "Manual review", "Accepted associations"))
         self.objects.setSortingEnabled(True)
-        self._navigation(form, self.objects, "Nucleus")
+        self.objects.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        self.object_nav = self._navigation(form, self.objects, "nucleus")
         instruction = QLabel("Select candidate rows for merge review")
         instruction.setWordWrap(True)
         form.addWidget(instruction)
         self.candidates = inspection_table(form, "Cytoplasmic candidates",
-                ("Cyto ID", "Intersection (voxels)", "Fraction of nucleus", "Cyto volume (µm³)", "Other auto-linked nuclei"))
+                ("Cyto ID", "Intersection (voxels)", "Fraction of nucleus", "Cyto volume (µm³)",
+                 "Other auto-linked nuclei", "Intersection (µm³)", "Automatically accepted"))
         self.candidates.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.candidates.setSortingEnabled(True)
+        self.candidates.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self.candidates.model().sorting_rows.connect(self._save_candidate_selection)
         self.candidates.model().sorted_rows.connect(self._restore_candidates)
-        self._navigation(form, self.candidates, "Object")
-        self.focus = QPushButton("Focus Selected Object")
+        self.candidate_nav = self._navigation(form, self.candidates, "candidate")
+        self.focus = action("Focus Selected Object", "focus", "inspection")
         self.focus.clicked.connect(lambda: self.focus_requested.emit())
         self.follow = QCheckBox("Follow selected object")
         self.follow.setChecked(True)
-        self.isolate = QCheckBox("Isolate nucleus and candidates")
+        self.isolate = QCheckBox("Isolate this selection")
+        self.isolate.setToolTip("Show only this nucleus and its selected or overlapping candidates.")
+        self.restore = action("Restore Display", "restore")
+        self.restore.setEnabled(False)
+        self.restore.clicked.connect(lambda: self.isolate.setChecked(False))
+        self.isolate.toggled.connect(self.restore.setEnabled)
         self.summary = QLabel("Run automatic matching to inspect candidate masks.")
         self.summary.setWordWrap(True)
-        self.review = QPushButton("Guided Merge…")
-        for widget in (self.follow, self.focus, self.isolate, self.summary, self.review):
+        self.review = action("Guided Merge…", "link", "analysis")
+        for widget in (self.follow, self.focus, self.isolate, self.restore, self.summary, self.review):
             form.addWidget(widget)
         self.review.setEnabled(False)
         self.accepted.currentIndexChanged.connect(self._filter)
@@ -107,18 +124,36 @@ class CandidateExplorer(QWidget):
         self.candidates.clicked.connect(self._candidate_changed)
         self.candidates.selectionModel().selectionChanged.connect(self._selection_changed)
         self.isolate.toggled.connect(lambda: self.changed.emit())
+        self._update_navigation()
 
     @staticmethod
     def _navigation(form, view, noun):
-        for text, delta in (("Previous", -1), ("Next", 1)):
-            button = QPushButton(f"{text} {noun}")
+        buttons = navigation_row(form, noun)
+        for button, delta in zip(buttons, (-1, 1), strict=True):
             button.clicked.connect(lambda _, d=delta: view.selectRow(view.currentIndex().row() + d))
-            form.addWidget(button)
+        return view, buttons
+
+    def focus_population(self, labels):
+        if labels != self.dashboard_population:
+            self.dashboard_population = labels
+            self._filter()
+
+    def _update_navigation(self):
+        row, total = self.objects.currentIndex().row(), self.objects.model().rowCount()
+        self.position.setText(f"{row + 1} of {total:,} filtered nuclei · ID {self.nucleus}" if self.nucleus is not None
+                              else f"{total:,} nuclei match the inspection filters")
+        for table, (previous, following) in (self.object_nav, self.candidate_nav):
+            pos = table.currentIndex().row()
+            previous.setEnabled(pos > 0)
+            following.setEnabled(pos + 1 < table.model().rowCount())
+        self.focus.setEnabled(self.nucleus is not None)
+        self.isolate.setEnabled(self.nucleus is not None)
 
     def set_result(self, result, review):
         if result is self.result:
             return
         self.awaiting_choice = False
+        self.dashboard_population = None
         self.result, self.decisions = result, review
         self.by_nucleus = defaultdict(dict)
         self.linked = defaultdict(list)
@@ -138,10 +173,14 @@ class CandidateExplorer(QWidget):
             count = self.accepted.currentIndex()
             if count and count - 1 != int(r.accepted_cytoplasmic_id is not None):
                 continue
-            if self.review_filter.currentIndex() and self.decisions.status(self.result, r.nuclear_id) != self.review_filter.currentText():
+            if self.dashboard_population is not None and r.nuclear_id not in self.dashboard_population:
+                continue
+            status = self.decisions.status(self.result, r.nuclear_id) if self.decisions else None
+            if self.review_filter.currentIndex() and status != self.review_filter.currentText():
                 continue
             if (not self.multiple.isChecked() or len(ids) >= 2) and self.classes.currentText() in ("All classes", r.auto_class):
-                rows.append((r.nuclear_id, r.auto_class, len(ids), tuple(sorted(ids))))
+                rows.append((r.nuclear_id, r.auto_class, len(ids), tuple(sorted(ids)),
+                             status, int(r.accepted_cytoplasmic_id is not None)))
         self.objects.model().replace(rows)
         self._restore_nucleus()
 
@@ -158,28 +197,29 @@ class CandidateExplorer(QWidget):
             return
         rows = self.objects.model().rows
         pos = next((i for i, r in enumerate(rows) if r[0] == self.nucleus), None)
-        if pos is None and self.nucleus is not None:
-            self.clear_inspection(True)
+        if not rows:
+            self.clear_inspection(False)
             return
-        if pos is None:
-            pos = 0
         with QSignalBlocker(self.objects.selectionModel()):
-            self.objects.selectRow(pos)
-        self._object_changed(self.objects.currentIndex())
+            self.objects.selectRow(0 if pos is None else pos)
+        self._object_changed(self.objects.currentIndex(), keep_candidate=pos is not None)
+        self._update_navigation()
 
     def _navigate_object(self, index):
         if index.isValid():
             self._object_changed(index)
             self.navigated.emit()
 
-    def _object_changed(self, index):
+    def _object_changed(self, index, *, keep_candidate=False):
         if index.isValid():
             self.awaiting_choice = False
-        self.focus_role = "nuclear"
         nucleus = self.objects.model().rows[index.row()][0] if index.isValid() else None
         if nucleus is not None and self.nucleus == nucleus:
+            if not keep_candidate:
+                self.focus_role = "nuclear"
             self.changed.emit()
             return
+        self.focus_role = "nuclear"
         self.nucleus = nucleus
         self._replace_candidates()
         self._selection_changed()
@@ -203,7 +243,8 @@ class CandidateExplorer(QWidget):
                 linked = self.linked[cyto]
                 rows.append((cyto, count, count / stats.nuclear_voxels[self.nucleus],
                              stats.cytoplasmic_voxels[cyto] * stats.voxel_volume_um3,
-                             tuple(n for n in linked if n != self.nucleus)))
+                             tuple(n for n in linked if n != self.nucleus),
+                             count * stats.voxel_volume_um3, self.nucleus in linked))
         self.candidates.model().replace(rows)
 
     def _save_candidate_selection(self):
@@ -231,6 +272,7 @@ class CandidateExplorer(QWidget):
 
     def _candidate_changed(self):
         self.focus_role = "cytoplasmic" if self.candidates.currentIndex().isValid() else "nuclear"
+        self._update_navigation()
         self.changed.emit()
         if self.candidates.currentIndex().isValid():
             self.navigated.emit()
@@ -263,4 +305,5 @@ class CandidateExplorer(QWidget):
         else:
             message = "No nuclei in this view."
         self.summary.setText(message)
+        self._update_navigation()
         self.changed.emit()

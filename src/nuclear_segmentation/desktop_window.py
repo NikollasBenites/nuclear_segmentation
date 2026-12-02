@@ -29,7 +29,7 @@ from qtpy.QtWidgets import (
 
 from .collapsible_section import CollapsibleSection
 from .context_panel import ContextPanel
-from .design_system import THEMES, apply_theme
+from .design_system import BASE_POINTS, DEFAULT_POINTS, THEMES, apply_theme
 from .crop_workspace import CropWorkspaceController
 from .combo_popup import DesktopComboPopups
 from .analysis_objectives import ASSOCIATION_ANALYSIS, ASSOCIATION_STAGES, MODES, Presentation, SESSION_ANALYSIS, SESSION_STAGES
@@ -131,10 +131,10 @@ class DesktopWindow(QMainWindow):
         viewer_layout.setSpacing(0)
         viewer_layout.addWidget(self.embedding, 1)
         edge = QHBoxLayout()
-        self.navigation_edge_button = QToolButton()
+        self.navigation_edge_button = ResultsPreviewButton("Tools")
         self.results_collapse_button = ResultsPreviewButton()
         self.results_collapse_button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        self.context_collapse_button = QToolButton()
+        self.context_collapse_button = ResultsPreviewButton("Params")
         for button, title in ((self.navigation_edge_button, "Tools"), (self.results_collapse_button, "Results / Preview"),
                               (self.context_collapse_button, "Parameters")):
             button.setProperty("panelEdge", True)
@@ -160,6 +160,7 @@ class DesktopWindow(QMainWindow):
         QVBoxLayout(self.graph_window)
         self.context_panel.show_graphs_button.clicked.connect(lambda: self.results.detach_graph())
         self.context_panel.matching_page.graphs.clicked.connect(self._show_matching_graphs)
+        self.context_panel.matching_page.inspection_table_requested.connect(self._show_matching_table)
         self.context_container = self._build_context_container()
         self.mask_selection = MaskSelectionController(self.embedding.viewer, self)
         self.crop_workspace = CropWorkspaceController(
@@ -297,6 +298,8 @@ class DesktopWindow(QMainWindow):
         self.mask_selection.selection_cleared.connect(self.mask_display.selection_cleared)
         self.filtering.display_updated.connect(self._sync_mask_display)
         self.project_state.segmentation_result_changed.connect(self._sync_mask_display)
+        review_panel.population_requested.connect(self.mask_display.show_population)
+        self.mask_display.population_changed.connect(review_panel.present_population)
         review_panel.show_raw_requested.connect(lambda: self.mask_display.show("raw"))
         review_panel.show_all_requested.connect(lambda: self.mask_display.show("filtered"))
         review_panel.show_selected_requested.connect(lambda: self.mask_display.show("selected"))
@@ -316,7 +319,6 @@ class DesktopWindow(QMainWindow):
         self.geometry_panel = GeometryPanel(self, review_panel)
         self.association_panel = AssociationPanel(self)
         self.context_panel.association_page.layout().insertWidget(0, self.association_panel)
-        self.navigation.tools.insertWidget(2, self.association_panel.appearance_section)
         self.project_state.association_review_changed.connect(self._mark_project_dirty)
         self.project_state.matching_result_changed.connect(self._mark_project_dirty)
         self.context_panel.matching_page.candidate_explorer.review.clicked.connect(self.geometry_panel.handoff_merge)
@@ -417,6 +419,11 @@ class DesktopWindow(QMainWindow):
         self.set_workflow(self.interface.presentation.stages[0])
         self.statusBar().showMessage("NuCytoSeg ready — open an image to begin")
         self.set_theme(self.workspace_settings.settings.value("appearance/theme", "Dark"))
+        matching = self.matching_display
+        matching.panel.apply_appearance_options(self.workspace_settings.association_appearance())
+        matching.appearance_defaults = matching.panel.appearance_options()
+        self.pair_appearance.set_expanded(self.workspace_settings.settings.value(
+            "appearance/association_expanded", False, type=bool))
         if restore_workspace:
             self.restore_layout()
         if show_welcome and not load_demo:
@@ -426,6 +433,10 @@ class DesktopWindow(QMainWindow):
         if self.navigation.current_workflow == "preprocessing" and self.navigation.current_subpage == "z_correction":
             self.results.setCurrentWidget(self.results.pages["z_correction"])
             self.toggle_results_action.setChecked(True)
+
+    def _show_matching_table(self, key):
+        self.results.setCurrentWidget(self.results.pages[key])
+        self.toggle_results_action.setChecked(True)
 
     def _show_matching_graphs(self):
         for plot in (self.results.graphs, self.results.comparison_graphs):
@@ -484,8 +495,8 @@ class DesktopWindow(QMainWindow):
                                     if section.key == "visualization")
         self.pair_appearance.header.setText("Association display")
         self.pair_appearance.set_expanded(False)
-        tools.insertWidget(1, self.navigation.legend)
-        tools.insertWidget(2, self.pair_appearance)
+        tools.insertWidget(1, self.pair_appearance)
+        tools.insertWidget(2, self.navigation.legend)
         self.image_display_panel.section.set_expanded(False)
 
         inspectors = QWidget()
@@ -574,7 +585,7 @@ class DesktopWindow(QMainWindow):
         assistant_toggle.setChecked(self.assistant_action.isChecked())
         assistant_toggle.toggled.connect(self.assistant_action.setChecked)
         self.assistant_action.toggled.connect(assistant_toggle.setChecked)
-        assistant_toggle.setText("?")
+        assistant_toggle.setIcon(icon("help"))
         assistant_toggle.setAccessibleName("Toggle Workflow Assistant")
         assistant_toggle.setToolTip("Show or hide the Workflow Assistant")
         layout.addWidget(assistant_toggle)
@@ -603,7 +614,7 @@ class DesktopWindow(QMainWindow):
     def _create_actions(self) -> None:
         self.open_image_action = QAction("Open Image…", self)
         self.open_image_action.setShortcut("Ctrl+Shift+O")
-        self.open_image_action.setIcon(icon("open", accent=True))
+        self.open_image_action.setIcon(icon("open", tone="on_accent"))
         self.open_image_action.triggered.connect(self.open_image_dialog)
 
         self.close_project_action = QAction("Close Project", self)
@@ -679,6 +690,7 @@ class DesktopWindow(QMainWindow):
         self.workspace_menu.addAction(self.reset_layout_action)
         tools_menu = self.menuBar().addMenu("Tools")
         tools_menu.addAction("Preferences…", self.interface.preferences)
+        tools_menu.addAction("Restore Default Appearance", self.restore_default_appearance)
         from . import processing_presets, export_profiles, syglass_files
         tools_menu.addAction("Compare Returned syGlass Mask…", partial(syglass_files.choose_comparison, self))
         tools_menu.addAction("Open External syGlass Project…", partial(syglass_files.launch, self))
@@ -699,7 +711,9 @@ class DesktopWindow(QMainWindow):
         self.active_session_title.setMaximumWidth(240)
         self.statusBar().addPermanentWidget(self.active_session_title, 1)
         self._update_session_title()
-        self.layer_status = QLabel("Layer: none")
+        self.layer_status = ElidedLabel("Layer: none")
+        self.layer_status.setMinimumWidth(90)
+        self.layer_status.setMaximumWidth(275)
         self.z_status = QLabel("Z: —")
         for widget in (self.workflow_status, self.layer_status, self.z_status):
             widget.setContentsMargins(8, 0, 8, 0)
@@ -708,7 +722,9 @@ class DesktopWindow(QMainWindow):
         self._update_z_status()
 
     def _update_active_layer_status(self, layer) -> None:
-        self.layer_status.setText(f"Layer: {layer.name}" if layer is not None else "Layer: none")
+        text = f"Layer: {layer.name}" if layer is not None else "Layer: none"
+        self.layer_status.setText(text)
+        self.layer_status.setToolTip(text)
 
     def _confirm_shared_science(self, title, description, impact):
         if not self._project_idle():
@@ -914,6 +930,7 @@ class DesktopWindow(QMainWindow):
         self._capture_session_controls()
         snapshot = snapshot_state(state)
         snapshot.update(
+            association_display=self.matching_display.panel.display_controls.checkpoint_filters(state.matching_pair.current_result),
             projection_settings=(prep.channel_combo.currentData(), prep.method_combo.currentData()),
             z_settings={channel.index: z_panel.options_for(channel.index) for channel in state.channels},
             z_inspected=z_panel.current_index(),
@@ -1154,7 +1171,10 @@ class DesktopWindow(QMainWindow):
             state.restore_sessions(restored["sessions"], restored["active_session_id"])
             self._display_active_session()
             association_checkpoint.install(state, restored.get("association_state"))
-            self.context_panel.matching_page.sync_thresholds(state.matching_pair.pending_settings)
+            matching = self.context_panel.matching_page
+            matching.sync_thresholds(state.matching_pair.pending_settings)
+            matching.display_controls.restore_checkpoint_filters(state.matching_pair.current_result,
+                                                                 payload.get("association_display"))
             self.set_workflow("project")
             return True
         finally:
@@ -1812,6 +1832,8 @@ class DesktopWindow(QMainWindow):
         if self.geometry_panel.busy and key != "proofreading":
             return
         previous = self.navigation.current_workflow
+        if previous != key:
+            self.mask_display.clear_population()
         review = self.association_panel
         target = None
         view = None
@@ -1862,8 +1884,9 @@ class DesktopWindow(QMainWindow):
         if view is not None:
             location = self.matching_display.location()
             (location.view if target and location else view).restore(self.embedding.viewer)
-        self.pair_appearance.setVisible(key == "matching")
-        review.appearance_section.setVisible(review.active)
+        association_display = key in {"matching", "association_review"}
+        self.pair_appearance.setVisible(association_display)
+        self.context_panel.matching_page.show_inputs.setVisible(key == "matching")
         self.return_to_association.setVisible(key == "proofreading" and self._association_handoff)
         label = self.context_panel.workflow_label
         self.context_title.setText(self.context_panel.workflow_title)
@@ -2001,12 +2024,25 @@ class DesktopWindow(QMainWindow):
         else:
             self.statusBar().showMessage("Save a custom layout first.", 4000)
 
+    def _workspace_sections(self):
+        return (self.tool_section, self.layers_section, self.image_display_panel.section, self.pair_appearance)
+
+    def _detachable_panels(self):
+        return {
+            "dashboard": (self.results.dashboard_window, self.results.toggle_dashboard),
+            "orthogonal": (self.results.section_window, self.results.toggle_sections),
+            "graphs": (self.graph_window, self.results.detach_graph),
+        }
+
     def workspace_snapshot(self) -> WorkspaceSnapshot:
         return WorkspaceSnapshot(
             geometry=self.saveGeometry(),
             window_state=self.saveState(),
             splitter_sizes=tuple(self.splitter.sizes()),
             layers_split=bytes(self._expanded_layers_split or self.layers_splitter.saveState()),
+            shell_sections=tuple((section.key, section.expanded) for section in self._workspace_sections()),
+            detached_geometry=tuple((key, dialog.saveGeometry())
+                                    for key, (dialog, _) in self._detachable_panels().items() if dialog.isVisible()),
             expanded_left=self._panel_widths[0] if self.navigation.collapsed or self.navigation.isHidden() else self.navigation.width(),
             expanded_right=self._panel_widths[1] if self.context_container.isHidden() else self.context_container.width(),
             navigation_collapsed=self.navigation.collapsed,
@@ -2038,6 +2074,10 @@ class DesktopWindow(QMainWindow):
         self.toggle_context_action.setChecked(snapshot.context_visible)
         if len(snapshot.splitter_sizes) == 3 and sum(snapshot.splitter_sizes) > 0:
             self.splitter.setSizes(list(snapshot.splitter_sizes))
+        sections = dict(snapshot.shell_sections)
+        for section in self._workspace_sections():
+            if section.key in sections:
+                section.set_expanded(sections[section.key])
         self._restore_layers_split(snapshot.layers_split or self._default_layers_split)
         self._panel_widths = [snapshot.expanded_left, snapshot.expanded_right]
         self.navigation.restore_subpages(snapshot.workflow_subpages)
@@ -2048,6 +2088,15 @@ class DesktopWindow(QMainWindow):
         for section in self.context_panel.mask_review_page.proofreading_page.findChildren(CollapsibleSection):
             if section.key in states:
                 section.set_expanded(states[section.key], emit=False)
+        detached = dict(snapshot.detached_geometry)
+        for key, (dialog, detach) in self._detachable_panels().items():
+            if key in detached:
+                if not dialog.isVisible():
+                    detach()
+                if not dialog.restoreGeometry(detached[key]) or not geometry_intersects_screen(dialog):
+                    move_to_available_screen(dialog)
+            elif dialog.isVisible():
+                dialog.close()
         return restored
 
     def _restore_layers_split(self, state):
@@ -2140,9 +2189,29 @@ class DesktopWindow(QMainWindow):
         with QSignalBlocker(self.theme_combo):
             self.theme_combo.setCurrentText(name)
         self.workspace_settings.settings.setValue("appearance/theme", name)
-        apply_theme(self, name)
+        points = self.workspace_settings.font_points()
+        apply_theme(self, name, points)
         self.results.orthogonal.schedule()
+        for plot in (self.results.graphs, self.results.comparison_graphs):
+            plot.refresh_appearance()
+        self.context_panel.preprocessing_page.z_correction_panel.refresh_appearance()
         self.interface.sync()
+
+    def set_font_points(self, points):
+        if points in BASE_POINTS:
+            self.results.size_matching_columns(points)
+            self.workspace_settings.settings.setValue("appearance/points", points)
+            self.set_theme(self.theme_combo.currentText())
+
+    def restore_default_appearance(self):
+        self.workspace_settings.settings.remove("appearance")
+        self.set_font_points(DEFAULT_POINTS)
+        self.set_theme("Dark")
+        self.matching_display.reset_display()
+        self.matching_display.appearance_defaults = self.matching_display.panel.appearance_options()
+        self.association_panel._reset_display()
+        self.pair_appearance.set_expanded(False)
+        self.statusBar().showMessage("Default appearance restored", 4000)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -2151,7 +2220,7 @@ class DesktopWindow(QMainWindow):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if hasattr(self, "close_project_button"):
-            style = (Qt.ToolButtonStyle.ToolButtonIconOnly if self.width() < 1180
+            style = (Qt.ToolButtonStyle.ToolButtonIconOnly if self.width() < 1350
                      else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             self.open_image_button.setToolButtonStyle(style)
             self.close_project_button.setToolButtonStyle(style)
@@ -2159,7 +2228,7 @@ class DesktopWindow(QMainWindow):
             # Reserve sidebar space for the workflow at the minimum window height.
             extra = max(0, event.size().height() - self.minimumHeight())
             controls = self.image_display_panel.controls_scroll
-            controls.setFixedHeight(min(72 + extra // 2, controls.widget().sizeHint().height()))
+            controls.setFixedHeight(min(110 + extra // 2, controls.widget().sizeHint().height()))
 
     def closeEvent(self, event) -> None:
         if (self.matching_display.execution.busy or self.geometry_panel.busy
@@ -2195,6 +2264,8 @@ class DesktopWindow(QMainWindow):
             self._closed = True
             self._finish_loading_dialog()
             self.save_layout()
+            self.workspace_settings.save_association_appearance(self.matching_display.panel.appearance_options())
+            self.workspace_settings.settings.setValue("appearance/association_expanded", self.pair_appearance.expanded)
             self.embedding.viewer.dims.events.current_step.disconnect(self._update_z_status)
             self.association_panel.active = False
             self.association_panel.refresh()

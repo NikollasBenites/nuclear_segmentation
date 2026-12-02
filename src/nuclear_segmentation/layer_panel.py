@@ -5,9 +5,11 @@ from collections.abc import Callable
 from typing import Any
 
 from qtpy.QtCore import QSize, Qt, Signal
-from qtpy.QtGui import QStandardItem, QStandardItemModel
+import numpy as np
+from qtpy.QtGui import QColor, QIcon, QPixmap, QStandardItem, QStandardItemModel
 from qtpy.QtWidgets import QAbstractItemView, QTreeView, QVBoxLayout, QWidget
 
+from .mask_selection import INTERNAL_HIGHLIGHT_KEY
 from .matching_pair import MATCHING_LAYER
 from .ui_icons import icon
 
@@ -24,8 +26,8 @@ class LayerTreeModel(QStandardItemModel):
         self.viewer = viewer
         self._syncing = False
         self._disposed = False
-        self._callbacks: dict[Any, tuple[Callable, Callable]] = {}
-        self.setHorizontalHeaderLabels(["Layer", "Type", "Visible"])
+        self._callbacks: dict[Any, tuple[Callable, Callable, Callable | None]] = {}
+        self.setHorizontalHeaderLabels(["Layer", "Type", "Visible", "Color"])
         self.itemChanged.connect(self._on_item_changed)
         for name in ("inserted", "removed", "moved", "reordered"):
             emitter = getattr(viewer.layers.events, name, None)
@@ -65,10 +67,17 @@ class LayerTreeModel(QStandardItemModel):
         for layer, callbacks in self._callbacks.items():
             layer.events.name.disconnect(callbacks[0])
             layer.events.visible.disconnect(callbacks[1])
+            if callbacks[2] is not None:
+                layer.events.colormap.disconnect(callbacks[2])
         self._callbacks.clear()
 
+    @staticmethod
+    def _internal(layer):
+        return (getattr(layer, "metadata", None) or {}).get(INTERNAL_HIGHLIGHT_KEY, False)
+
     def _rebuild_from_event(self, event=None) -> None:
-        self.rebuild()
+        if not self._internal(getattr(event, "value", None)):
+            self.rebuild()
 
     def rebuild(self) -> None:
         if self._disposed:
@@ -95,11 +104,11 @@ class LayerTreeModel(QStandardItemModel):
             type_cell.setEditable(False)
             visibility_cell = QStandardItem("")
             visibility_cell.setEditable(False)
-            self.appendRow((group, type_cell, visibility_cell))
+            self.appendRow((group, type_cell, visibility_cell, QStandardItem()))
             groups[title] = group
         for layer in reversed(self.viewer.layers):
             metadata = getattr(layer, "metadata", {}) or {}
-            if metadata.get("nucytoseg_selection_highlight", False):
+            if self._internal(layer):
                 continue
             name_item = QStandardItem(layer.name)
             name_item.setData(layer, LAYER_ROLE)
@@ -114,8 +123,7 @@ class LayerTreeModel(QStandardItemModel):
             name_item.setIcon(icon(icon_name))
             if metadata.get(MATCHING_LAYER):
                 name_item.setEditable(False)
-            else:
-                name_item.setToolTip("Double-click or press F2 to rename this layer")
+            self._describe_layer(name_item, layer)
             type_item = QStandardItem(type(layer).__name__)
             type_item.setEditable(False)
             type_item.setData(layer, LAYER_ROLE)
@@ -124,18 +132,33 @@ class LayerTreeModel(QStandardItemModel):
             visibility_item.setSelectable(True)
             visibility_item.setData(layer, VISIBILITY_LAYER_ROLE)
             self._set_visibility_appearance(visibility_item, layer.visible)
-            groups[self.group_for(layer)].appendRow(
-                (name_item, type_item, visibility_item)
-            )
+            color_item = QStandardItem()
+            color_item.setEditable(False)
+            color_item.setData(layer, LAYER_ROLE)
+            if layer_type == "image":
+                self._set_colormap(color_item, layer)
+            groups[self.group_for(layer)].appendRow((name_item, type_item, visibility_item, color_item))
             name_callback = lambda event, current=layer: self._sync_layer(current)
             visible_callback = lambda event, current=layer: self._sync_layer(current)
             layer.events.name.connect(name_callback)
             layer.events.visible.connect(visible_callback)
-            self._callbacks[layer] = (name_callback, visible_callback)
+            colormap_callback = None
+            if layer_type == "image":
+                colormap_callback = name_callback
+                layer.events.colormap.connect(colormap_callback)
+            self._callbacks[layer] = (name_callback, visible_callback, colormap_callback)
         for group in tuple(groups.values()):
             if group.rowCount() == 0:
                 self.removeRow(group.row())
         self._syncing = False
+
+    @staticmethod
+    def _describe_layer(item, layer):
+        hint = " · Press F2 to rename" if item.isEditable() else ""
+        text = f"{layer.name} · {type(layer).__name__}"
+        if type(layer).__name__.lower() == "image":
+            text += f" · {layer.colormap.name}"
+        item.setToolTip(text + hint)
 
     def item_for_layer(self, layer) -> QStandardItem | None:
         for row in range(self.rowCount()):
@@ -156,6 +179,14 @@ class LayerTreeModel(QStandardItemModel):
         item.setToolTip("Hide layer" if visible else "Show layer")
         item.setAccessibleText("Layer visible" if visible else "Layer hidden")
 
+    @staticmethod
+    def _set_colormap(item, layer):
+        pixmap = QPixmap(12, 12)
+        pixmap.fill(QColor.fromRgbF(*map(float, layer.colormap.map(np.array([1.]))[0])))
+        item.setIcon(QIcon(pixmap))
+        item.setToolTip(f"{layer.name} · {layer.colormap.name}")
+        item.setAccessibleText(f"Colormap {layer.colormap.name}")
+
     def toggle_visibility(self, layer) -> bool:
         """Toggle one layer without affecting ViewerModel selection."""
         if layer not in self.viewer.layers:
@@ -171,6 +202,9 @@ class LayerTreeModel(QStandardItemModel):
             return
         self._syncing = True
         item.setText(layer.name)
+        self._describe_layer(item, layer)
+        if type(layer).__name__.lower() == "image":
+            self._set_colormap(item.parent().child(item.row(), 3), layer)
         visibility_item = self.visibility_item_for_layer(layer)
         if visibility_item is not None:
             self._set_visibility_appearance(visibility_item, layer.visible)
@@ -183,7 +217,7 @@ class LayerTreeModel(QStandardItemModel):
         if layer is None or layer not in self.viewer.layers:
             return
         self._syncing = True
-        if layer.name != item.text():
+        if item.column() == 0 and layer.name != item.text():
             layer.name = item.text()
         self._syncing = False
 
@@ -213,8 +247,8 @@ class LayerPanel(QWidget):
         layout.setContentsMargins(0, 8, 0, 0)
         self.tree = QTreeView()
         self.tree.setObjectName("layerTree")
-        self.tree.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-        self.tree.setIconSize(QSize(27, 27))
+        self.tree.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.tree.setIconSize(QSize(22, 22))
         self.tree.setAlternatingRowColors(False)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tree.setEditTriggers(
@@ -231,6 +265,8 @@ class LayerPanel(QWidget):
         header.setSectionResizeMode(0, header.ResizeMode.Stretch)
         header.setSectionResizeMode(1, header.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, header.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, header.ResizeMode.ResizeToContents)
+        self.tree.setHeaderHidden(True)
         self.tree.selectionModel().currentChanged.connect(self._on_current_changed)
         self.tree.clicked.connect(self._on_tree_clicked)
         viewer.layers.selection.events.active.connect(self._on_active_changed)
@@ -242,6 +278,8 @@ class LayerPanel(QWidget):
         self._on_active_changed()
 
     def _after_structure_changed(self, event=None) -> None:
+        if self.model._internal(getattr(event, "value", None)):
+            return
         self.tree.expandAll()
         self._on_active_changed()
 
@@ -269,6 +307,8 @@ class LayerPanel(QWidget):
         if self._disposed:
             return
         layer = self.viewer.layers.selection.active
+        if self.model._internal(layer):
+            return
         item = self.model.item_for_layer(layer)
         if item is not None:
             self._syncing = True

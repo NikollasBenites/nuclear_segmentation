@@ -7,6 +7,7 @@ import numpy as np
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import QFormLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from .visual_components import action
 from . import matched_quantification
 from .collapsible_section import CollapsibleSection
 from .core import (
@@ -146,9 +147,9 @@ class QuantificationPanel(QWidget):
         root.addWidget(self.status)
         self.context_note = self._label()
         root.addWidget(self.context_note)
-        self.show_dashboard = QPushButton("Show Quantification Dashboard")
+        self.show_dashboard = action("Show Quantification Dashboard", "bars")
         root.addWidget(self.show_dashboard)
-        self.inspect = QPushButton("Inspect counting volume…")
+        self.inspect = action("Inspect counting volume…", "focus", "inspection")
         self.inspect.clicked.connect(self.open_inspector)
         root.addWidget(self.inspect)
         self.metric_button = QPushButton("Inspect compartment measurements…")

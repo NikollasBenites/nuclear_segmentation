@@ -6,7 +6,7 @@ from qtpy.QtWidgets import QWidget, QVBoxLayout, QComboBox, QLabel, QHBoxLayout,
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 
-from .design_system import style_plot_type
+from .design_system import THEMES, style_plot, style_plot_type
 from .sampling_geometry import SamplingGeometry, annotate
 from .reviewed_qc import REVIEW_PLOTS, draw_review
 from .matching_plots import DECISION_SPACE, MatchingPlotData, PLOTS, VOLUME_HISTOGRAM
@@ -268,26 +268,15 @@ class LivePlots(QWidget):
         self._apply_canvas_theme()
         self.canvas.draw_idle()
 
+    def refresh_appearance(self):
+        self._apply_canvas_theme()
+        self.canvas.draw_idle()
+
     def _apply_canvas_theme(self):
-        style_plot_type(self.figure)
-        if not self.ns.get('dark_theme'):
-            return
-        background, foreground, grid = '#0f1923', '#dce7f1', '#607589'
-        self.figure.set_facecolor(background)
-        for ax in self.figure.axes:
-            ax.set_facecolor(background)
-            ax.tick_params(colors=foreground)
-            ax.xaxis.label.set_color(foreground)
-            ax.yaxis.label.set_color(foreground)
-            ax.title.set_color(foreground)
-            for spine in ax.spines.values():
-                spine.set_color(grid)
-            legend = ax.get_legend()
-            if legend is not None:
-                legend.get_frame().set_facecolor(background)
-                legend.get_frame().set_edgecolor(grid)
-                for text in legend.get_texts():
-                    text.set_color(foreground)
+        if self.ns.get("dark_theme"):
+            style_plot(self.figure, THEMES["Dark"])
+        else:
+            style_plot_type(self.figure)
 
 
 class ProjectLivePlots(LivePlots):
@@ -344,6 +333,9 @@ class ProjectLivePlots(LivePlots):
         project_state.filtering_result_changed.connect(self.sync)
         project_state.scientific_roi_changed.connect(self.sync)
         self.sync()
+
+    def _apply_canvas_theme(self):
+        style_plot(self.figure)
 
     def set_presentation(self, presentation, basic):
         self.category.hide()

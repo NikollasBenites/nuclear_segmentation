@@ -1,10 +1,12 @@
 """Persistent views of controller-owned results in the horizontal inspection area."""
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, Qt
+from qtpy.QtGui import QFontMetrics
 from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QListView, QStackedWidget,
                             QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyleOptionToolButton,
                             QStylePainter, QTableView, QTabWidget, QToolButton,
                             QVBoxLayout, QWidget)
 
+from .design_system import application_font
 from .orthogonal_workspace import OrthogonalWorkspace
 from .quantification_dashboard import TITLE, QuantificationDashboard
 from .live_plots import ProjectLivePlots
@@ -82,10 +84,13 @@ class ResultRows(QStackedWidget):
 class ResultsPreviewButton(QToolButton):
     """Keep the panel toggle legible when both sidebars narrow the viewer."""
 
+    def __init__(self, compact_text="Results"):
+        super().__init__()
+        self.compact_text = compact_text
+
     def minimumSizeHint(self):
         size = self.sizeHint()
-        metrics = self.fontMetrics()
-        size.setWidth(size.width() - metrics.horizontalAdvance(self.text()) + metrics.horizontalAdvance("Results"))
+        size.setWidth(self.iconSize().width() + 12)
         return size
 
     def paintEvent(self, event):
@@ -94,7 +99,10 @@ class ResultsPreviewButton(QToolButton):
             return
         option = QStyleOptionToolButton()
         self.initStyleOption(option)
-        option.text = "Results"
+        if self.width() >= self.fontMetrics().horizontalAdvance(self.compact_text) + self.iconSize().width() + 10:
+            option.text = self.compact_text
+        else:
+            option.toolButtonStyle = Qt.ToolButtonStyle.ToolButtonIconOnly
         painter = QStylePainter(self)
         painter.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option)
 
@@ -205,12 +213,9 @@ class ResultsWorkspace(QTabWidget):
         z_page.setWidget(z_content)
         page("z_correction", "Z correction", z_page, "preprocessing")
 
-        for table in (matching.table, matching.explorer.objects, matching.explorer.candidates,
-                      matching.candidate_explorer.objects, matching.candidate_explorer.candidates):
-            model = table.model()
-            for column in range(model.columnCount()):
-                title = model.headerData(column, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
-                table.setColumnWidth(column, max(86, table.fontMetrics().horizontalAdvance(title) + 30))
+        self.matching_tables = (matching.table, matching.explorer.objects, matching.explorer.candidates,
+                                matching.candidate_explorer.objects, matching.candidate_explorer.candidates)
+        self.size_matching_columns(window.workspace_settings.font_points())
         self.orthogonal_page = QWidget()
         dock = QVBoxLayout(self.orthogonal_page)
         dock.setContentsMargins(0, 0, 0, 0)
@@ -256,6 +261,14 @@ class ResultsWorkspace(QTabWidget):
                            state.calibration_changed, context.segmentation_page.configuration_changed):
                 signal.connect(plot.update_sampling_annotations)
         self.refresh()
+
+    def size_matching_columns(self, points):
+        metrics = QFontMetrics(application_font(points - 1))
+        for table in self.matching_tables:
+            model = table.model()
+            for column in range(model.columnCount()):
+                title = model.headerData(column, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
+                table.setColumnWidth(column, max(86, metrics.horizontalAdvance(title) + 30))
 
     def _measurement_message(self):
         if self.measurement_model.frame is not None:

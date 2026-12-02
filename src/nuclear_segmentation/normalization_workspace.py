@@ -770,7 +770,11 @@ class NormalizationController(QObject):
         )
         lines.append(f"Status: Preview ready ({elapsed:.2f} s)")
         detail = "\n".join(lines)
-        self.panel.set_normalization_results(detail)
+        self.panel.set_normalization_results(detail, (
+            ("Normalization preview", "Ready"),
+            ("Reference limits", f"{full_low:.6g}–{full_high:.6g}"),
+            ("Relative gain", f"{gain:.6g}×" if gain is not None else "Unavailable"),
+        ))
         self.panel.set_normalization_status("Normalization preview ready", preview_ready=True)
         self.status_changed.emit("Normalization preview ready")
 

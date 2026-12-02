@@ -579,6 +579,7 @@ class ImageExportController(QObject):
             self.panel.set_results(
                 f"Destination: {path}\nComponents: {components}, scientific provenance JSON",
                 scientific_folder=path,
+                metrics=(("Scientific export", "Completed"), ("Scientific components", f"{len(details['outputs']):,}")),
             )
             self._scientific_status("Scientific export completed.")
             return
@@ -594,7 +595,9 @@ class ImageExportController(QObject):
                     f"Provenance: {path}.json",
                     "Display settings applied: no",
                 )
-            )
+            ),
+            metrics=(("TIFF export", "Completed"), ("Channels exported", f"{len(names):,}"),
+                     ("Pixel type", details.get("pixel_type") or "Unavailable"))
         )
         self._status(f"TIFF export completed: {path}")
 

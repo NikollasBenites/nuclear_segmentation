@@ -207,7 +207,8 @@ def test_async_reclassification_failure_and_read_only_colors(window_pair, qapp, 
     assert "Calculation failed" in panel.result_status.text() and "test scan error" in panel.result_status.text()
     assert context.current_result is None and panel.run.isEnabled()
     run()
-    assert panel.table_model.rowCount() == 1 and "MATCH · 1 (100.0%)" in panel.summary.text()
+    assert panel.table_model.rowCount() == 1
+    assert any(card.accessibleName() == "MATCH, 1 · 100.0%" for card in panel.result_actions.cards)
     panel.class_colors.click()
     layer = display.layers["nuclear"]
     assert np.shares_memory(layer.data, nuclear.filtering_result["filtered_masks"]) and not layer.editable

@@ -13,6 +13,7 @@ from qtpy.QtWidgets import (
 from .collapsible_section import CollapsibleSection
 from .ui_layout import add_stacked_combo_row
 from .numeric_controls import SyncedIntegerControl, SyncedNumericControl
+from .visual_components import MetricGrid, action
 
 
 class PerinuclearMarkerRow(QGroupBox):
@@ -85,6 +86,8 @@ class MaskReviewPanel(QWidget):
     accept_roi_requested = Signal()
     marker_configuration_changed = Signal(object)
 
+    population_requested = Signal(str, str, object)
+
     def __init__(self, project_state, parent=None):
         super().__init__(parent)
         self.project_state = project_state
@@ -126,7 +129,7 @@ class MaskReviewPanel(QWidget):
         section = CollapsibleSection("scientific_filters", "Scientific Filtering")
         layout = QVBoxLayout()
         layout.setContentsMargins(10, 8, 10, 10)
-        self.calculate_button = QPushButton("Calculate Measurements")
+        self.calculate_button = action("Calculate Measurements", "bars", "primary")
         self.calculate_button.clicked.connect(self.calculate_measurements_requested)
         self.measurement_status = self._value("Measurements have not been calculated.")
         layout.addWidget(self.calculate_button)
@@ -159,6 +162,9 @@ class MaskReviewPanel(QWidget):
         self.perinuclear_controls = {}
         self.filter_summary = self._value("Live filtering is unavailable.")
         layout.addWidget(self.filter_summary)
+        self.filter_metrics = MetricGrid()
+        self._filter_metric_key = None
+        layout.addWidget(self.filter_metrics)
         section.set_content_layout(layout)
         filtering.addWidget(section)
 
@@ -201,7 +207,7 @@ class MaskReviewPanel(QWidget):
             button = QPushButton(title)
             button.clicked.connect(lambda checked=False, boundary=key: self.boundary_requested.emit(boundary))
             form.addRow(button)
-        self.follow_boundary = QCheckBox("Follow boundary position in viewer")
+        self.follow_boundary = QCheckBox("Follow boundary in viewer")
         form.addRow(self.follow_boundary)
         self.counting_error = self._value("")
         self.counting_error.hide()
@@ -386,12 +392,15 @@ class MaskReviewPanel(QWidget):
         self.marker_section.setVisible(nuclear)
         self.filters_pending = False
         self.pages["roi_counting"].setEnabled(nuclear and self.project_state.dataset_ready)
-        self.calculate_button.setText(f"Calculate {role.title()} Measurements")
+        self.calculate_button.setText("Measure Nuclei" if role == "nuclear" else "Measure Cytoplasmic Objects")
+        self.calculate_button.setToolTip(f"Calculate {role} object measurements from the current segmentation.")
         if result is None:
             self.measurement_status.setText("Manual edits saved — recalculation required" if self.project_state.geometry_pending
                                             else "Measurements have not been calculated.")
             self.accept_roi_button.setEnabled(False)
             self.counting_error.hide()
+            self._filter_metric_key = None
+            self.filter_metrics.set_metrics(())
             self.filter_summary.setText("Live filtering is unavailable.")
             self.roi_status.setText("Provisional ROI unavailable.")
             for control, value in (
@@ -524,8 +533,21 @@ class MaskReviewPanel(QWidget):
         retained = len(result.get("retained_ids", ()))
         excluded = len(result.get("properties", ())) - retained
         self.filter_summary.setText(f"Retained masks: {retained:,} · Excluded masks: {excluded:,} ({qualifier})")
+        record = self.project_state.filtering_result
+        if self._filter_metric_key != (id(record), current):
+            self._filter_metric_key = id(record), current
+            self.filter_metrics.set_metrics((
+                (title, f"{count:,}", lambda _, t=title, k=key: self.population_requested.emit(t, k, record))
+                for title, key, count in (("Retained masks", "retained", retained), ("Excluded masks", "excluded", excluded))
+            ) if current and record is not None and record.get("properties") is not None else ())
+
+    def present_population(self, title):
+        for card in self.filter_metrics.cards:
+            card.setChecked(card.accessibleName().startswith(title + ",") and bool(title))
 
     def show_filter_error(self, message):
+        self._filter_metric_key = None
+        self.filter_metrics.set_metrics(())
         self.filter_summary.setText(message)
         self.counting_error.setText(message)
         self.counting_error.show()

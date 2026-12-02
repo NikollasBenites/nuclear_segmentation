@@ -1,6 +1,8 @@
 """Display preferences for session-owned napari Labels layers."""
 from __future__ import annotations
 
+import numpy as np
+from napari.utils.colormaps import DirectLabelColormap
 from qtpy.QtCore import QObject, Signal
 
 
@@ -9,6 +11,7 @@ class SessionMaskDisplay(QObject):
 
     changed = Signal()
     status = Signal(str)
+    population_changed = Signal(str)
 
     _keys = {
         "before": "nucytoseg_before_editing",
@@ -27,6 +30,7 @@ class SessionMaskDisplay(QObject):
         self._syncing = False
         self.suspended = False
         self._keep_hidden = False
+        self._population = None
         viewer.layers.events.inserted.connect(self._inserted)
         viewer.layers.events.removed.connect(self._removed)
 
@@ -123,6 +127,7 @@ class SessionMaskDisplay(QObject):
             self._syncing = False
 
     def suspend(self, *, keep_hidden=False):
+        self.clear_population()
         self.suspended = True
         self._keep_hidden = keep_hidden
         for layer in self.layers.values():
@@ -136,6 +141,12 @@ class SessionMaskDisplay(QObject):
     def sync(self, *, restore_selection=False):
         if self.suspended:
             return
+        if self._population:
+            record, _, layer, _, _ = self._population
+            if (self.state.filtering_is_current and record is self.state.filtering_result
+                    and layer in self.viewer.layers and self.state.owns_mask_layer(layer)):
+                return
+            self.clear_population(restore=False)
         mode = self._mode()
         filtered = self.layers.get("filtered")
         retained = self.state.proofreading_ids or ()
@@ -190,9 +201,66 @@ class SessionMaskDisplay(QObject):
                        "filtered": "Showing all retained masks."}[mode]
         self.status.emit(message)
 
+    @property
+    def population_title(self):
+        return self._population[1] if self._population else ""
+
+    def show_population(self, title, key, record):
+        """Render an inspection population over an existing calibrated labels layer."""
+        if self.suspended or not self.state.filtering_is_current or record is not self.state.filtering_result:
+            return
+        if self._population and self._population[1] == title:
+            self.clear_population()
+            return
+        self.clear_population()
+        layer = self.layers.get("filtered") if key == "retained" else (
+            self.layers.get("edited") or self.layers.get("raw"))
+        if layer is None or not self.state.owns_mask_layer(layer):
+            return
+        frame = record.get("properties")
+        if key == "retained":
+            ids = record["retained_ids"]
+        elif frame is None or (key != "excluded" and key not in frame):
+            return
+        elif key == "excluded":
+            ids = frame.index.difference(record["retained_ids"])
+        else:
+            ids = frame.index[frame[key].astype(bool)]
+        labels = np.asarray(ids, dtype=layer.data.dtype)
+        original = layer.colormap
+        colors = original.map(labels) if len(labels) else ()
+        color_dict = {int(label): tuple(color) for label, color in zip(labels, colors, strict=True)}
+        self._population = record, title, layer, original, self.viewer.layers.selection.active
+        self._syncing = True
+        try:
+            layer.show_selected_label = False
+            layer.colormap = DirectLabelColormap(color_dict={**color_dict, None: "transparent", 0: "transparent"})
+            for role, item in self.layers.items():
+                if role != "roi":
+                    item.visible = item is layer
+            self.viewer.layers.selection.active = layer
+        finally:
+            self._syncing = False
+        self.status.emit(f"Display filter · {title} · {len(labels):,} objects")
+        self.population_changed.emit(title)
+
+    def clear_population(self, *, restore=True):
+        if self._population is None:
+            return
+        _, _, layer, colormap, previous = self._population
+        self._population = None
+        if layer in self.viewer.layers:
+            layer.colormap = colormap
+        if restore:
+            self.sync(restore_selection=True)
+            if previous in self.viewer.layers and previous.visible:
+                self.viewer.layers.selection.active = previous
+        self.population_changed.emit("")
+
     def show(self, mode):
         if self.suspended:
             return
+        self.clear_population()
         if mode == "filtered" and (self._default_mode() != "filtered" or "filtered" not in self.layers):
             self.status.emit(f"Calculate current filtering results to show retained masks. Current display: {self._mode()}.")
             return
@@ -217,7 +285,7 @@ class SessionMaskDisplay(QObject):
         self.changed.emit()
 
     def selection_cleared(self, layer):
-        if not self.suspended and self._mode() in ("edited", "filtered") and layer is self.layers.get(self._mode()):
+        if self._population is None and not self.suspended and self._mode() in ("edited", "filtered") and layer is self.layers.get(self._mode()):
             self.preferences.pop("selected_id", None)
             self.preferences.pop("selected_layer", None)
         if self._mode() == "selected" and self.layers.get(self.preferences["selected_layer"]) is layer:
@@ -225,6 +293,8 @@ class SessionMaskDisplay(QObject):
             self.show(self._default_mode() if role == "filtered" else role)
 
     def selection_changed(self, layer, label):
+        if self._population is not None:
+            return
         mode = self._mode()
         if (not self.suspended and mode in ("edited", "filtered") and label is not None
                 and layer is self.layers.get(mode) and self.state.owns_mask_layer(layer)):
@@ -240,6 +310,7 @@ class SessionMaskDisplay(QObject):
             self.changed.emit()
 
     def dispose(self):
+        self.clear_population(restore=False)
         self.viewer.layers.events.inserted.disconnect(self._inserted)
         self.viewer.layers.events.removed.disconnect(self._removed)
         for layer in self.layers.values():

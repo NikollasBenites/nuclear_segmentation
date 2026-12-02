@@ -10,7 +10,8 @@ from qtpy.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, Q
 from .analysis_objectives import MODES, Presentation, saved_mode
 from .collapsible_section import CollapsibleSection
 from .matching_pair import MatchingSettings
-from .design_system import THEMES
+from .design_system import BASE_POINTS, THEMES
+from .visual_components import action
 
 
 def choice(title, items):
@@ -38,6 +39,7 @@ class InterfaceProfiles(QObject):
             self.profile = "Advanced"
         self.mode = saved_mode(self.settings)
         self.controls = []
+        self.font_controls = []
         self.disclosures = {}
         self._advanced_sections = {}
         self.last_stage = {}
@@ -134,12 +136,15 @@ class InterfaceProfiles(QObject):
         layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         profile = choice("Interface profile", ("Basic", "Advanced"))
         theme = choice("Application appearance", THEMES)
-        for title, control in (("Interface profile", profile), ("Appearance", theme)):
+        font = choice("Base font size", (f"{points} pt" for points in BASE_POINTS))
+        for title, control in (("Interface profile", profile), ("Appearance", theme), ("Base font size", font)):
             layout.addRow(title, control)
         self.controls.append((profile, theme))
+        self.font_controls.append(font)
         self.sync()
         profile.currentTextChanged.connect(self.set_profile)
         theme.currentTextChanged.connect(self.window.set_theme)
+        font.activated.connect(lambda index: self.window.set_font_points(BASE_POINTS[index]))
         return widget
 
     def sync(self):
@@ -147,8 +152,9 @@ class InterfaceProfiles(QObject):
         for combo, value in ((self.context_selector, self.mode), (self.selector, self.profile)):
             with QSignalBlocker(combo):
                 combo.setCurrentText(value)
-        for profile, appearance in self.controls:
-            for combo, value in ((profile, self.profile), (appearance, theme)):
+        points = f"{self.window.workspace_settings.font_points()} pt"
+        for controls, font in zip(self.controls, self.font_controls, strict=True):
+            for combo, value in zip((*controls, font), (self.profile, theme, points), strict=True):
                 with QSignalBlocker(combo):
                     combo.setCurrentText(value)
 
@@ -158,6 +164,9 @@ class InterfaceProfiles(QObject):
             self.dialog.setWindowTitle("NuCytoSeg Preferences")
             layout = QVBoxLayout(self.dialog)
             layout.addWidget(self.form())
+            reset = action("Restore Default Appearance", "reset")
+            reset.clicked.connect(self.window.restore_default_appearance)
+            layout.addWidget(reset)
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
             buttons.rejected.connect(self.dialog.close)
             layout.addWidget(buttons)

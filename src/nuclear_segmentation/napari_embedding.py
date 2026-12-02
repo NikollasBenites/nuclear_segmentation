@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy as np
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import QDir, Qt, Signal
 from qtpy.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -24,6 +24,9 @@ from qtpy.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+
+from .design_system import THEMES
 
 
 DISPLAY_NAME = "NuCytoSeg"
@@ -224,7 +227,7 @@ class EmbeddedNapariWidget(QWidget):
         super().__init__(parent)
         from napari import __version__ as napari_version
         from napari.components import ViewerModel
-        from napari.qt import QtViewer
+        from napari.qt import QtViewer, get_stylesheet
 
         if tuple(int(part) for part in napari_version.split(".")[:2]) < (0, 10):
             raise RuntimeError(
@@ -234,8 +237,18 @@ class EmbeddedNapariWidget(QWidget):
         self._demo_labels = None
         self._label_control_events_connected = False
         self.viewer = ViewerModel(title=DISPLAY_NAME)
+        self.viewer.canvas.background_color_override = THEMES["Dark"].viewer
         factory = qt_viewer_factory or QtViewer
         self.qt_viewer = factory(self.viewer, show_welcome_screen=False)
+        if qt_viewer_factory is None:
+            from napari.resources._icons import _theme_path
+
+            # Embedded QtViewer is created without napari's application window.
+            theme = self.viewer.theme
+            prefix = f"theme_{theme}"
+            if not QDir.searchPaths(prefix):
+                QDir.addSearchPath(prefix, str(_theme_path(theme)))
+            self.qt_viewer.setStyleSheet(get_stylesheet(theme))
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)

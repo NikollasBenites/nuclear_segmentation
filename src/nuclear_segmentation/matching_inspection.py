@@ -54,7 +54,7 @@ def center_on_voxel(viewer, layer, point):
     world = layer.data_to_world(point)
     for axis in viewer.dims.not_displayed:
         viewer.dims.set_point(axis, world[axis])
-    viewer.camera.center = tuple(world[axis] for axis in viewer.dims.displayed)
+    viewer.scene.camera.center = tuple(world[axis] for axis in viewer.dims.displayed)
 
 
 class MatchingInspection:

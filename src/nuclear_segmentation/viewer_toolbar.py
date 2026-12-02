@@ -4,6 +4,7 @@ from __future__ import annotations
 from qtpy.QtCore import QSize, Signal
 from qtpy.QtWidgets import QButtonGroup, QToolButton, QGridLayout, QWidget
 
+from .design_system import TOOLBAR_ICON
 from .matching_pair import MATCHING_LAYER
 from .ui_icons import icon
 
@@ -39,7 +40,7 @@ class ViewerToolbar(QWidget):
             button = QToolButton()
             button.setObjectName(f"viewerTool_{key}")
             button.setIcon(icon(icon_name))
-            button.setIconSize(QSize(30, 30))
+            button.setIconSize(QSize(TOOLBAR_ICON, TOOLBAR_ICON))
             button.setToolTip(tooltip)
             button.setFixedSize(38, 38)
             button.setAccessibleName(tooltip)

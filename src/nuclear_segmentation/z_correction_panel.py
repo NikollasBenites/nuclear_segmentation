@@ -20,7 +20,8 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from .design_system import style_plot_type
+from .visual_components import action
+from .design_system import style_plot
 from .collapsible_section import CollapsibleSection
 from .sampling_geometry import annotate
 from .results_panel import ScientificResultsSection
@@ -76,11 +77,11 @@ class ZCorrectionPanel(QWidget):
         self.inspect_combo = QComboBox()
         add_stacked_combo_row(form, "Inspect/settings channel", self.inspect_combo)
         self.segmentation = QCheckBox(
-            "Apply to segmentation input"
+            "Apply to segmentation"
         )
         self.segmentation.setToolTip("Use correction if this is the designated segmentation channel.")
         self.measurement = QCheckBox(
-            "Apply to channel measurements"
+            "Apply to measurements"
         )
         self.measurement.setToolTip("Use corrected intensities for measurements on this channel.")
         self.segmentation.setChecked(DEFAULTS["segmentation"])
@@ -125,15 +126,15 @@ class ZCorrectionPanel(QWidget):
         self.include_zeros.toggled.connect(self._profiles_setting_changed)
         layout.addWidget(self.include_zeros)
         actions = QGridLayout()
-        self.calculate_button = QPushButton("Calculate and Preview")
-        self.apply_button = QPushButton("Apply Z Correction")
+        self.calculate_button = action("Calculate and Preview", "sliders")
+        self.apply_button = action("Apply Z Correction", "check", "primary")
         self.reset_selected_button = QPushButton("Reset Selected")
         self.reset_selected_button.setToolTip("Reset the selected channels’ Z corrections.")
         self.reset_all_button = QPushButton("Reset All")
         self.reset_all_button.setToolTip("Reset Z corrections for every channel.")
         self.discard_preview_button = QPushButton("Discard Selected Previews")
         self.discard_preview_button.setToolTip("Discard calculated previews and keep applied corrections.")
-        self.profiles_button = QPushButton("Show Z Profiles")
+        self.profiles_button = action("Show Z Profiles", "bars")
         actions.addWidget(self.calculate_button, 0, 0, 1, 2)
         actions.addWidget(self.apply_button, 1, 0, 1, 2)
         actions.addWidget(self.reset_selected_button, 2, 0)
@@ -373,12 +374,12 @@ class ZCorrectionPanel(QWidget):
                 item.setText(f"{index}: {name} — {state}")
                 break
 
-    def set_results(self, channel_index: int, text: str) -> None:
+    def set_results(self, channel_index: int, text: str, metrics=()) -> None:
         position = self.results_channel_combo.findData(int(channel_index))
         if position >= 0:
             with QSignalBlocker(self.results_channel_combo):
                 self.results_channel_combo.setCurrentIndex(position)
-        self.results.set_results(text)
+        self.results.set_results(text, metrics)
 
     def set_profiles(self, channel_name: str, report: dict, spacing_z: float) -> None:
         """Render current diagnostic plots inside Z-Correction Results."""
@@ -410,10 +411,14 @@ class ZCorrectionPanel(QWidget):
             "P99 diagnostics are distinct from the correction reference percentile",
             fontsize="medium",
         )
-        style_plot_type(self.profile_figure)
+        style_plot(self.profile_figure)
         self.update_sampling_annotations()
         self.profiles.show()
         self.profile_toolbar.update()
+        self.profile_canvas.draw_idle()
+
+    def refresh_appearance(self):
+        style_plot(self.profile_figure)
         self.profile_canvas.draw_idle()
 
     def update_sampling_annotations(self, *_):

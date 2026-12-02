@@ -3,12 +3,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import QSize, Qt, Signal
+from qtpy.QtGui import QColor
 from qtpy.QtWidgets import (
     QButtonGroup, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton, QVBoxLayout, QWidget,
 )
 
+from .automatic_matching import COLORS
 from .collapsible_section import CollapsibleSection
+from .design_system import BUTTON_ICON, set_role, status_tone
+from .matching_appearance import EDGE_COLORS
+from .ui_icons import icon
+from .visual_components import Swatch
 
 
 @dataclass(frozen=True)
@@ -49,12 +55,13 @@ class WorkflowButton(QToolButton):
 
     compact_titles = {"Preprocessing": "Preprocess", "Segmentation": "Segment",
                       "Quantification": "Quantify", "Quality Control": "QC",
-                      "Automatic Matching": "Matching", "Association Review": "Review"}
+                      "Automatic Matching": "Matching", "Association Review": "Review",
+                      "Mask Review": "Masks", "Proofreading": "Edit", "Session Pair": "Pair"}
 
     def paintEvent(self, event):
         title = self.accessibleName()
         compact = self.compact_titles.get(title)
-        if compact is None or self.width() >= self.fontMetrics().horizontalAdvance(title) + 25:
+        if compact is None or self.width() >= self.fontMetrics().horizontalAdvance(title) + 37:
             super().paintEvent(event)
             return
         option = QStyleOptionToolButton()
@@ -94,6 +101,7 @@ class WorkflowNavigation(QWidget):
         layout.addWidget(self.tools_scroll, 1)
 
         self.stage_bar = QWidget()
+        self.stage_bar.setObjectName("workflowStages")
         self.stage_bar.setAccessibleName("Scientific workflow")
         stages = QHBoxLayout(self.stage_bar)
         stages.setContentsMargins(6, 3, 6, 3)
@@ -108,6 +116,9 @@ class WorkflowNavigation(QWidget):
             button.setObjectName(f"workflow_{workflow.key}")
             title = workflow.label
             button.setAccessibleName(title)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            button.setIcon(icon(workflow.icon_name))
+            button.setIconSize(QSize(BUTTON_ICON, BUTTON_ICON))
             button.setText(title.replace("&", "&&"))
             button.setCheckable(True)
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -145,17 +156,20 @@ class WorkflowNavigation(QWidget):
         self.legend = CollapsibleSection("association_legend", "Inspection legend")
         legend_layout = QVBoxLayout()
         self.legend.set_content_layout(legend_layout)
-        for color, description, title, glyph in (
-            ("#00ff00", "Green", "MATCH", "■"), ("#ffff00", "Yellow", "AMBIGUOUS", "■"),
-            ("#ff0000", "Red", "NO_MATCH", "■"), ("#ffffff", "White outline", "Selected object", "□"),
-            ("#00ffff", "Cyan outline", "Accepted association", "□"),
-            ("#be70ff", "Violet outline", "Other overlapping candidate", "□"),
-        ):
-            item = QLabel(f'<span style="color:{color}; background-color:#363636">{glyph}</span> {title}')
+        entries = [(QColor.fromRgbF(*COLORS[name]), description, name, False)
+                   for name, description in zip(COLORS, ("Green", "Yellow", "Red"), strict=True)]
+        entries += [(QColor(EDGE_COLORS[kind]), description, title, True) for kind, description, title in (
+            ("selected", "White outline", "Selected object"), ("accepted", "Cyan outline", "Accepted association"),
+            ("candidate", "Violet outline", "Other overlapping candidate"))]
+        for color, description, title, outline in entries:
+            row = QHBoxLayout()
+            row.addWidget(Swatch(color, outline))
+            item = QLabel(title)
             item.setAccessibleName(f"{description} · {title}")
             item.setToolTip(item.accessibleName())
             item.setWordWrap(True)
-            legend_layout.addWidget(item)
+            row.addWidget(item, 1)
+            legend_layout.addLayout(row)
         self.legend_selection = QLabel()
         self.legend_selection.setWordWrap(True)
         legend_layout.addWidget(self.legend_selection)
@@ -207,7 +221,11 @@ class WorkflowNavigation(QWidget):
         if workflow != self.current_workflow:
             return
         self._legend_context = workflow if message is not None else None
-        self.legend_selection.setText(message or "")
+        text = message or ""
+        prefix, separator, detail = text.rpartition(" · ")
+        if separator and "_" in detail and detail.isupper():
+            text = prefix + separator + detail.replace("_", " ").capitalize()
+        self.legend_selection.setText(text)
         self.legend_selection.setVisible(bool(message))
         self.legend.setVisible(message is not None and not self.collapsed)
 
@@ -249,3 +267,4 @@ class WorkflowNavigation(QWidget):
             button.setText(title.replace("&", "&&") + "\n" + status)
             button.setToolTip(f"{title} · {status}")
             button.setAccessibleDescription(status)
+            set_role(button, "tone", status_tone(status))

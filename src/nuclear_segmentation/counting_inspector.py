@@ -5,7 +5,7 @@ from matplotlib.figure import Figure
 from qtpy.QtCore import QSignalBlocker
 from qtpy.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QSpinBox, QVBoxLayout
 
-from .design_system import style_plot_type
+from .design_system import style_plot
 from .geometry_edit import effective_masks
 from .sampling_geometry import SamplingGeometry, annotate, overview
 
@@ -132,5 +132,5 @@ class CountingInspector(QDialog):
             f"{q['counting_rule']}. {q['eligible_sampling_planes']} effective planes "
             f"({self.planes.sum() * self.spacing[0]:g} µm), {q['roi_effective_volume_um3']:g} µm³, "
             f"{q['retained_masks']} eligible nuclei, {q['retained_nuclei_per_mm3']:g} nuclei/mm³.")
-        style_plot_type(self.figure)
+        style_plot(self.figure)
         self.canvas.draw_idle()

@@ -18,6 +18,9 @@ def appearance_control(layout, role):
     label = QLabel(title)
     box = QComboBox()
     box.setAccessibleName(title)
+    box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    box.setMinimumContentsLength(10)
+    box.setToolTip("Select filled masks, outlines only, or filled masks with outlines.")
     box.addItems(STYLES)
     label.setBuddy(box)
     layout.addWidget(label)
@@ -99,28 +102,35 @@ class MaskAppearance:
         return layer
 
     @staticmethod
-    def _colors(role, index, ids, *, outline=False):
+    def _colors(role, index, labels, ids, alpha, accepted, *, outline=False):
         def shade(color):
             # Keep the classification hue on small objects made entirely of edge voxels.
             return tuple(.65 * v for v in color[:3]) + (1.,) if outline else color
 
-        color = shade(ROLE_COLORS[role])
+        color = ROLE_COLORS[role]
         if index is None and ids is None:
-            return CyclicLabelColormap(colors=[(0, 0, 0, 0), color])
-        colors = dict.fromkeys(ids or (), color)
-        if index is not None:
-            colors = {i: shade(COLORS[index.nuclei[i].auto_class]) for i in (index.nuclei if ids is None else ids)}
+            return CyclicLabelColormap(colors=[(0, 0, 0, 0), shade(color)])
+        colors = {}
+        for label in (labels if ids is None or alpha else ids):
+            selected = ids is None or label in ids
+            hue = color
+            if index is not None:
+                hue = COLORS[index.nuclei[label].auto_class]
+            elif accepted is not None and selected:
+                hue = (0., 1., 1., 1.) if label in accepted else (.745, .439, 1., 1.)
+            colors[label] = (*shade(hue)[:3], 1. if selected else alpha)
         return DirectLabelColormap(color_dict={**colors, None: "transparent", 0: "transparent"})
 
-    def _population(self, source, role, style, index, ids, axes):
-        key = source, index, style, ids
+    def _population(self, source, role, style, index, labels, ids, axes, alpha, accepted):
+        key = source, index, style, ids, alpha, accepted
         changed = self.maps.get(role) != key
         if changed:
-            colors = self._colors(role, index, ids)
+            colors = self._colors(role, index, labels, ids, alpha, accepted)
             source.colormap = {None: "transparent"} if style == 1 else colors
             self.maps[role] = key
             if style:
-                self.colormaps[role] = colors if style == 1 else self._colors(role, index, ids, outline=True)
+                self.colormaps[role] = (colors if style == 1 else
+                                        self._colors(role, index, labels, ids, alpha, accepted, outline=True))
         edge_key = source, axes
         if role in self.edges and (not style or self.edges[role][0] != edge_key):
             self._remove(self.edges.pop(role)[1])
@@ -133,12 +143,21 @@ class MaskAppearance:
                 self.edges[role][1].colormap = self.colormaps[role]
             self._sync(self.edges[role][1], source)
 
-    def render(self, layers, styles, index, classified, marks, isolated=None):
+    def render(self, layers, styles, index, classified, marks, isolated=None, *,
+               selected=None, background_alpha=0., accepted=None):
         axes = tuple(self.viewer.dims.displayed)
+        scopes = selected or {}
+        if isolated is not None:
+            scopes = {role: frozenset(isolated.get(role, ())) for role in layers}
         for role, source in layers.items():
-            ids = None if isolated is None else frozenset(isolated.get(role, ()))
+            ids = scopes.get(role)
             class_index = index if classified and role == "nuclear" else None
-            self._population(source, role, styles[role].currentIndex(), class_index, ids, axes)
+            labels = (index.nuclei if role == "nuclear" else index.objects) if index else ()
+            self._population(source, role, styles[role].currentIndex(), class_index,
+                             labels, ids, axes, background_alpha, accepted if role == "cytoplasmic" else None)
+        if scopes and isolated is None:
+            marks = {(role, label): kind for (role, label), kind in marks.items()
+                     if role not in scopes or label in scopes[role] or (background_alpha and kind == "selected")}
         for item in set(self.marks) - marks.keys():
             self._remove(self.marks.pop(item)[1])
         for item, kind in marks.items():
@@ -154,7 +173,7 @@ class MaskAppearance:
                 padding = 2 if kind == "selected" else 1
                 geom = bounded_highlight(source, label, bounds, padding=padding)
                 counts = getattr(index.result.statistics, f"{role}_voxels")
-                if bounds is not None and geom[0].sum() != counts[label]:
+                if bounds is not None and (geom is None or geom[0].sum() != counts[label]):
                     geom = bounded_highlight(source, label, padding=padding)
                 if geom is None:
                     continue

@@ -219,7 +219,10 @@ class ImagePreparationController(QObject):
                 f"{index}: {channel.name} — {report['route_label']}{limits}; "
                 f"output {report['output_range'][0]:.6g}–{report['output_range'][1]:.6g}"
             )
-        self.panel.set_results("\n".join(result_lines))
+        self.panel.set_results("\n".join(result_lines), (
+            ("Prepared channels", f"{len(self.prepared_channels):,}"),
+            ("Preview status", "Current"),
+        ))
         self.panel.set_preview_available(True)
         self.prepared_changed.emit(tuple(self.prepared_channels))
         self._status(f"Prepared previews ready for {len(self.prepared_channels)} channel(s).")

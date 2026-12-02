@@ -7,10 +7,13 @@ import json
 from qtpy.QtCore import QByteArray, QSettings
 from qtpy.QtGui import QGuiApplication
 
+from .design_system import BASE_POINTS, DEFAULT_POINTS
+
 
 DEFAULT_RESULTS_HEIGHT = 0  # Choose a content-aware height until the user sizes the panel.
 SETTINGS_VERSION = 1
 SETTINGS_GROUP = f"workspace/v{SETTINGS_VERSION}"
+DETACHABLE_PANELS = ("dashboard", "orthogonal", "graphs")
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,8 @@ class WorkspaceSnapshot:
     workflow_subpages: tuple[tuple[str, str], ...] = ()
     proofreading_sections: tuple[tuple[str, bool], ...] = ()
     layers_split: bytes = b""
+    shell_sections: tuple[tuple[str, bool], ...] = ()
+    detached_geometry: tuple[tuple[str, QByteArray], ...] = ()
 
 
 class WorkspaceSettings:
@@ -39,6 +44,23 @@ class WorkspaceSettings:
 
     def __init__(self, settings: QSettings | None = None):
         self.settings = settings or QSettings("NuCytoSeg", "NuCytoSeg")
+
+    def font_points(self):
+        try:
+            points = int(self.settings.value("appearance/points", DEFAULT_POINTS))
+        except (TypeError, ValueError):
+            return DEFAULT_POINTS
+        return points if points in BASE_POINTS else DEFAULT_POINTS
+
+    def association_appearance(self):
+        try:
+            value = json.loads(str(self.settings.value("appearance/association", "{}")))
+        except (TypeError, ValueError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    def save_association_appearance(self, value):
+        self.settings.setValue("appearance/association", json.dumps(value))
 
     def _key(self, slot: str, name: str) -> str:
         return f"{SETTINGS_GROUP}/{slot}/{name}"
@@ -76,6 +98,12 @@ class WorkspaceSettings:
             geometry=geometry,
             window_state=state if isinstance(state, QByteArray) else QByteArray(),
             splitter_sizes=sizes,
+            shell_sections=self._sections(slot, "shell_sections"),
+            detached_geometry=tuple(
+                (key, geometry) for key in DETACHABLE_PANELS
+                if isinstance(geometry := self.settings.value(self._key(slot, f"detached/{key}")), QByteArray)
+                   and not geometry.isEmpty()
+            ),
             layers_split=bytes(self.settings.value(self._key(slot, "layers_split"), QByteArray(), type=QByteArray)),
             expanded_left=self.settings.value(self._key(slot, "expanded_left"), 235, type=int),
             expanded_right=self.settings.value(self._key(slot, "expanded_right"), 350, type=int),
@@ -117,6 +145,8 @@ class WorkspaceSettings:
             "results_height": snapshot.results_height,
             "results_tab": snapshot.results_tab,
             "project_sections": json.dumps(dict(snapshot.project_sections)),
+            "shell_sections": json.dumps(dict(snapshot.shell_sections)),
+            **{f"detached/{key}": dict(snapshot.detached_geometry).get(key, QByteArray()) for key in DETACHABLE_PANELS},
             "proofreading_sections": json.dumps(dict(snapshot.proofreading_sections)),
             "workflow_subpages": json.dumps(dict(snapshot.workflow_subpages)),
         }

@@ -31,6 +31,15 @@ optional perinuclear shells, and calibrated MNTB density. This release is based
 on the user-edited 0.3.0 source, including its support for no enabled shells.
 The package contains Python scripts only; no notebooks are required or bundled.
 
+### Appearance and association inspection
+
+- Switch Dark or Light in the header. Open **Tools → Preferences** to choose 14 pt or 13 pt. **Restore Default Appearance** restores the visual defaults. Use **Workspace → Reset Layout** to restore panel positions and sizes.
+- In **Association Analysis → Automatic Matching**, open **Association Display** in the viewer sidebar. Select any combination of MATCH, AMBIGUOUS, and NO_MATCH, then refine by no-match reason, manual review status, or multiple associations. **Hide** removes other masks from view. **Dim** keeps them visible at a percentage of their layer opacity.
+- Use the **Matching Results** cards to inspect a class, a reason, or multiple associations. Open **Retained objects** and **Candidates** in **Results / Preview** to inspect nuclear or cytoplasmic rows. **Ambiguous Only** scopes the viewer to automatic ambiguity. Choose **Nuclear-first → Automatic Classification → AMBIGUOUS** to navigate that class with **Previous** and **Next**.
+- **Focus Selected Object** centers the current object. **Isolate** temporarily overrides display filters. **Restore Display** returns to the previous filtering, and **Reset Display** restores the Association Display defaults.
+
+[Phase 3F interface and validation guide](PHASE_3F_VISUAL_DESIGN_AND_UX.md)
+
 ## Version 1.0.0: compact desktop interface
 
 This release reorganizes the UI without changing the analysis algorithms.

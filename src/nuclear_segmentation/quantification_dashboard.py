@@ -2,17 +2,17 @@
 
 from collections import Counter
 from dataclasses import dataclass
-from html import escape
 from math import isfinite
 
 from qtpy.QtCore import Qt, QSignalBlocker
-from qtpy.QtWidgets import QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from . import matched_quantification
 from .analysis_objectives import ASSOCIATION_ANALYSIS, SESSION_ANALYSIS
 from .association_review import STATES, reviewed_outcomes
 from .matching_pair import MATCHING_ROLES
 from .ui_layout import fit_combo_text
+from .visual_components import MetricGrid, StatusIndicator, action, note
 
 
 TITLE = "Quantification Dashboard"
@@ -156,52 +156,6 @@ def pair_report(state, outcome_view, classification, quantification, recovery):
     return Report("Current", message, metrics, detail)
 
 
-def note(text=""):
-    label = QLabel(text)
-    label.setTextFormat(Qt.TextFormat.PlainText)
-    label.setWordWrap(True)
-    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-    return label
-
-
-class MetricGrid(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(0, 4, 0, 4)
-        self.grid.setSpacing(6)
-        self._cells = []
-        self._columns = 0
-
-    def set_metrics(self, metrics):
-        for cell in self._cells:
-            self.grid.removeWidget(cell)
-            cell.deleteLater()
-        self._cells = []
-        for label, value in metrics:
-            cell = note()
-            cell.setTextFormat(Qt.TextFormat.RichText)
-            cell.setText(f"{escape(label)}<br><b>{escape(value)}</b>")
-            self._cells.append(cell)
-        self._reflow()
-        self.setVisible(bool(metrics))
-
-    def _column_count(self):
-        return min(4, max(1, self.width() // 195))
-
-    def _reflow(self):
-        self._columns = self._column_count()
-        for index, cell in enumerate(self._cells):
-            self.grid.addWidget(cell, index // self._columns, index % self._columns)
-        for column in range(4):
-            self.grid.setColumnStretch(column, int(column < self._columns))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self._columns != self._column_count():
-            self._reflow()
-
-
 class QuantificationDashboard(QWidget):
     def __init__(self, window):
         super().__init__()
@@ -230,8 +184,8 @@ class QuantificationDashboard(QWidget):
         self.interpretation.currentTextChanged.connect(self.refresh)
         header.addWidget(self.interpretation)
         header.addStretch(1)
-        self.expand = QPushButton("Expand")
-        self.detach = QPushButton("Detach")
+        self.expand = action("Expand", "expand")
+        self.detach = action("Detach", "export")
         header.addWidget(self.expand)
         header.addWidget(self.detach)
 
@@ -256,7 +210,7 @@ class QuantificationDashboard(QWidget):
             combo.activated.connect(lambda _, role=role: self.select_pair(role))
             form.addRow(role.title(), combo)
         layout.addWidget(self.pair_controls)
-        self.status = note()
+        self.status = StatusIndicator()
         layout.addWidget(self.status)
         controls = QHBoxLayout()
         layout.addLayout(controls)
@@ -274,7 +228,10 @@ class QuantificationDashboard(QWidget):
         controls.addWidget(self.qc)
         controls.addStretch(1)
         self.values = MetricGrid()
+        self.exclusion_cards = MetricGrid()
+        window.mask_display.population_changed.connect(self.present_population)
         layout.addWidget(self.values)
+        layout.addWidget(self.exclusion_cards)
         self.compartment_text = note()
         layout.addWidget(self.compartment_text)
         self.detail = note()
@@ -402,14 +359,36 @@ class QuantificationDashboard(QWidget):
         if self._measurement_summary:
             details += (("Measurement population", "Retained objects"),)
             details += self._measurement_summary if not basic else self._measurement_summary[:1]
-        new = report, details
+        new = report, details, id(current), id(state.quantification_result), state.quantification_is_current
         if new == self._rendered:
             return
         self._rendered = new
-        self.status.setText(f"{report.status} · {report.message}")
-        self.values.set_metrics(report.metrics)
+        self.status.show_status(report.status, f"{report.status} · {report.message}")
+        display_metrics = []
+        for title, value in report.metrics:
+            key = "retained" if title.startswith("Retained ") else "excluded" if title.startswith("Excluded ") else None
+            if current is not None and current.get("properties") is not None and key:
+                display_metrics.append((title, value, lambda _, t=title, k=key: window.mask_display.show_population(t, k, current)))
+            else:
+                display_metrics.append((title, value))
+        self.values.set_metrics(display_metrics)
+        population = current.get("properties") if current is not None else None
+        q = state.quantification_result if state.quantification_is_current and context.nuclear and not context.association else {}
+        cards = []
+        if q and population is not None:
+            for title, key in (("Guard-zone exclusions", "excluded_by_z_guard"), ("Sampling exclusions", "excluded_by_sampling_roi")):
+                if key in q and key in population:
+                    cards.append((title, number(q[key]), lambda _, t=title, k=key: window.mask_display.show_population(t, k, current)))
+        self.exclusion_cards.set_metrics(cards)
+        self.present_population(window.mask_display.population_title)
         self.detail.setText("\n".join(f"{label} · {value}" for label, value in details))
         self.detail.setVisible(bool(details))
+
+    def present_population(self, title):
+        for grid in (self.values, self.exclusion_cards):
+            for card in grid.cards:
+                if isinstance(card, QPushButton):
+                    card.setChecked(bool(title) and card.accessibleName().startswith(title + ","))
 
     def showEvent(self, event):
         super().showEvent(event)

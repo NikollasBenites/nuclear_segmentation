@@ -4,13 +4,15 @@ from __future__ import annotations
 from weakref import ref
 
 import numpy as np
+from qtpy.QtGui import QColor
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, QObject, QSignalBlocker, Qt, Signal
 from qtpy.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSpinBox,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QMessageBox, QProgressBar, QSpinBox,
     QStackedWidget, QTableView, QVBoxLayout, QWidget,
 )
 
-from .automatic_matching import MatchingSettings
+from .association_display import AssociationDisplayControls, DEFAULT_DIM, DisplayCriteria, REASON_LABELS
+from .automatic_matching import COLORS, MatchingSettings
 from .matching_appearance import MaskAppearance, appearance_control, relationships
 from .candidate_explorer import CandidateExplorer
 from .matching_explorer import AssociationExplorer, ResultSelection
@@ -20,7 +22,7 @@ from .matching_execution import MatchingExecution
 from .collapsible_section import CollapsibleSection
 from .mask_selection import pick_world_label
 from .matching_pair import MATCHING_LAYER, MATCHING_ROLES
-from .ui_icons import icon
+from .visual_components import MetricGrid, ProportionBar, StatusIndicator, action
 
 
 class MatchingTable(QAbstractTableModel):
@@ -88,6 +90,7 @@ class MatchingTable(QAbstractTableModel):
 
 
 class MatchingPanel(QWidget):
+    inspection_table_requested = Signal(str)
     _default_opacity = 60
 
     def __init__(self):
@@ -113,11 +116,14 @@ class MatchingPanel(QWidget):
         compatibility = self._section(root, "compatibility", "Compatibility")
         self.compatibility = self._note(compatibility)
         visualization = self._section(root, "visualization", "Visualization")
-        self.show_inputs = QPushButton(icon("labels"), "Show Matching Inputs")
+        self.show_inputs = action("Show Pair Masks", "labels")
+        self.show_inputs.setToolTip("Show the retained nuclear and cytoplasmic masks for the selected pair.")
         visualization.addWidget(self.show_inputs)
+        self.display_controls = AssociationDisplayControls(visualization)
         for role in MATCHING_ROLES:
             self.styles[role] = appearance_control(visualization, role)
-            visible = self.visibility[role] = QCheckBox(f"Show {role} masks")
+            visible = self.visibility[role] = QCheckBox(f"{role.title()} masks")
+            visible.setAccessibleName(f"Show {role} masks")
             visualization.addWidget(visible)
             label = QLabel(f"{role.title()} opacity")
             opacity = self.opacity[role] = QSpinBox()
@@ -127,7 +133,8 @@ class MatchingPanel(QWidget):
             label.setBuddy(opacity)
             visualization.addWidget(label)
             visualization.addWidget(opacity)
-        self.class_colors = QCheckBox("Color nuclei by automatic class")
+        self.class_colors = QCheckBox("Class colors")
+        self.class_colors.setToolTip("Color nuclei by their automatic classifications.")
         visualization.addWidget(self.class_colors)
         self.pick_target = QComboBox()
         self.pick_target.setAccessibleName("Mask selection target")
@@ -139,21 +146,24 @@ class MatchingPanel(QWidget):
         self.custom_advanced.setText("Custom advanced settings active")
         self.custom_advanced.setToolTip("Expand Scientific matching thresholds to inspect the next run settings.")
         self.custom_advanced.hide()
-        automatic = self._section(root, "automatic", "Scientific matching thresholds")
-        self.total_minimum = self._fraction(automatic, "Minimum total overlap fraction")
-        self.minimum = self._fraction(automatic, "Minimum best overlap fraction")
-        self.maximum = self._fraction(automatic, "Maximum second-best overlap fraction")
-        self.defaults = QPushButton("Restore Defaults")
-        automatic.addWidget(self.defaults)
-        self.run = QPushButton("Run Automatic Matching")
-        self.run.setProperty("priority", "primary")
+        self.run = action("Run Automatic Matching", "link", "primary")
         root.addWidget(self.run)
         self.progress = QProgressBar()
         self.progress.setAccessibleName("Automatic matching progress")
         root.addWidget(self.progress)
         results = self._section(root, "results", "Matching Results")
-        self.result_status = self._note(results)
+        self.result_status = StatusIndicator()
+        results.addWidget(self.result_status)
+        self.result_metrics = MetricGrid()
+        self.result_actions = MetricGrid()
+        self.proportions = ProportionBar()
+        self.metric_filters = ()
+        self.dashboard_result = None
+        results.addWidget(self.result_metrics)
+        results.addWidget(self.proportions)
+        results.addWidget(self.result_actions)
         self.summary = self._note(results)
+        self.summary.setObjectName("secondaryText")
         self.table = QTableView()
         self.table.setAccessibleName("Automatic classifications by nuclear ID")
         self.table_model = MatchingTable(self.table)
@@ -161,9 +171,18 @@ class MatchingPanel(QWidget):
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self.table.verticalHeader().hide()
+        self.table.setMinimumHeight(90)
+        self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self.table.setAlternatingRowColors(True)
         results.addWidget(self.table)
-        self.graphs = QPushButton("Show Matching Graphs")
+        self.graphs = action("View Matching Graphs", "bars")
         results.addWidget(self.graphs)
+        automatic = self._section(root, "automatic", "Scientific matching thresholds")
+        self.total_minimum = self._fraction(automatic, "Minimum total overlap fraction")
+        self.minimum = self._fraction(automatic, "Minimum best overlap fraction")
+        self.maximum = self._fraction(automatic, "Maximum second-best overlap fraction")
+        self.defaults = action("Restore Defaults", "restore")
+        automatic.addWidget(self.defaults)
         associations = self._section(root, "associations", "Association Explorer")
         self.explorer = AssociationExplorer()
         self.explorer_mode = QComboBox()
@@ -173,10 +192,10 @@ class MatchingPanel(QWidget):
         associations.addWidget(self.explorer_mode)
         associations.addWidget(QLabel("Direct mask selection target"))
         associations.addWidget(self.pick_target)
-        self.cross_correction = QPushButton()
+        self.cross_correction = action("", "segment", "analysis")
         self.cross_correction.hide()
-        self.edit_selected = QPushButton("Edit selected geometry…")
-        self.review_selected = QPushButton("Review association…")
+        self.edit_selected = action("Edit selected geometry…", "paint", "inspection")
+        self.review_selected = action("Review association…", "review", "analysis")
         associations.addWidget(self.edit_selected)
         associations.addWidget(self.cross_correction)
         associations.addWidget(self.review_selected)
@@ -187,7 +206,7 @@ class MatchingPanel(QWidget):
         self.display_overlap.setAccessibleName("Minimum candidate overlap for display only")
         self.display_overlap.setToolTip("Fraction of the complete nucleus. Filters candidate rows only.")
         advanced = self._section(associations, "candidate_display", "Candidate display filter")
-        advanced.addWidget(QLabel("Minimum overlap shown (% of nucleus)"))
+        advanced.addWidget(QLabel("Minimum Candidate Overlap (% of nucleus)"))
         advanced.addWidget(self.display_overlap)
 
         self.display_overlap.valueChanged.connect(lambda value: self.explorer.set_display_fraction(value / 100))
@@ -197,6 +216,14 @@ class MatchingPanel(QWidget):
         pages.addWidget(self.candidate_explorer)
         associations.addWidget(pages)
         self.explorer_mode.currentIndexChanged.connect(pages.setCurrentIndex)
+        self.explorer_mode.activated.connect(lambda: self.inspection_table_requested.emit("objects"))
+        for text, key in (("Open Objects Table", "objects"), ("Open Candidates Table", "candidates")):
+            button = action(text, "other")
+            button.clicked.connect(lambda _, key=key: self.inspection_table_requested.emit(key))
+            associations.insertWidget(4, button)
+        self.reset_explorer = action("Reset Explorer Filters", "reset")
+        self.reset_explorer.clicked.connect(self.reset_inspection_filters)
+        associations.addWidget(self.reset_explorer)
         self.defaults.clicked.connect(self.reset_thresholds)
         root.addStretch(1)
         self.reset_appearance()
@@ -209,7 +236,7 @@ class MatchingPanel(QWidget):
             self._inspecting = current
             # Keep both population summaries accessible when a valid result is empty.
             self.sections["compatibility"].set_expanded(not current)
-            self.sections["results"].set_expanded(False)
+            self.sections["results"].set_expanded(current)
             self.sections["associations"].set_expanded(current)
 
     @staticmethod
@@ -217,6 +244,7 @@ class MatchingPanel(QWidget):
         control = QLineEdit()
         control.setAccessibleName(title)
         label = QLabel(title)
+        label.setWordWrap(True)
         label.setBuddy(control)
         layout.addWidget(label)
         layout.addWidget(control)
@@ -234,8 +262,26 @@ class MatchingPanel(QWidget):
             self.minimum.setText(str(settings.match_min) if settings else "")
             self.maximum.setText(str(settings.second_max) if settings else "")
 
+    def reset_inspection_filters(self):
+        ui = self.candidate_explorer
+        with QSignalBlocker(self.explorer.accepted):
+            self.explorer.accepted.setCurrentIndex(0)
+        for control in (ui.accepted, ui.classes, ui.review_filter):
+            with QSignalBlocker(control):
+                control.setCurrentIndex(0)
+        with QSignalBlocker(ui.multiple):
+            ui.multiple.setChecked(False)
+        ui.dashboard_population = None
+        self.display_overlap.setValue(0)
+        self.explorer._filter()
+        ui._filter()
+
     def reset_appearance(self):
-        self.sync_thresholds(MatchingSettings())
+        self.reset_mask_options()
+        self.display_controls.restore_options()
+        self.display_controls.apply_filters()
+
+    def reset_mask_options(self):
         with QSignalBlocker(self.class_colors):
             self.class_colors.setChecked(False)
         for role in MATCHING_ROLES:
@@ -244,6 +290,35 @@ class MatchingPanel(QWidget):
                 self.styles[role].setCurrentIndex(0)
                 visible.setChecked(True)
                 opacity.setValue(self._default_opacity)
+
+    def appearance_options(self):
+        controls = self.display_controls
+        return {
+            "mode": controls.mode.currentData(), "dim_percent": controls.dim.value(),
+            "related": bool(controls.cytoplasmic.currentData()),
+            "classified": self.class_colors.isChecked(),
+            **{role: [self.styles[role].currentIndex(), self.visibility[role].isChecked(),
+                      self.opacity[role].value()] for role in MATCHING_ROLES},
+        }
+
+    def apply_appearance_options(self, options):
+        self.reset_mask_options()
+        self.display_controls.apply_filters()
+        for role in MATCHING_ROLES:
+            values = options.get(role)
+            if not isinstance(values, list) or len(values) != 3:
+                continue
+            style, visible, opacity = values
+            if type(style) is int and type(visible) is bool and type(opacity) is int:
+                with QSignalBlocker(self.styles[role]), QSignalBlocker(self.visibility[role]), QSignalBlocker(self.opacity[role]):
+                    self.styles[role].setCurrentIndex(min(max(0, style), self.styles[role].count() - 1))
+                    self.visibility[role].setChecked(visible)
+                    self.opacity[role].setValue(opacity)
+        with QSignalBlocker(self.class_colors):
+            self.class_colors.setChecked(options.get("classified") is True)
+        dim = options.get("dim_percent")
+        self.display_controls.restore_options(options.get("mode"), dim if type(dim) is int else DEFAULT_DIM,
+                                              options.get("related") is True)
 
     @staticmethod
     def _section(root, key, title):
@@ -280,6 +355,7 @@ class MatchingDisplay(QObject):
         self._pair = state.matching_pair
         self._displayed = None
         self._default_preferences = ExplorerPreferences.capture(panel)
+        self.appearance_defaults = panel.appearance_options()
         self._preferences_key = None
         self.locations = {}
         self.review_choices = {}
@@ -290,6 +366,8 @@ class MatchingDisplay(QObject):
         self._showing = False
         self._syncing = False
         self._isolated_ids = None
+        self._pick_ids = {}
+        self._dashboard_query = None
         self.renderer = MaskAppearance(viewer, state)
         self.inspection = MatchingInspection(self)
         viewer.mouse_drag_callbacks.append(self._pick)
@@ -312,6 +390,8 @@ class MatchingDisplay(QObject):
         panel.maximum.textChanged.connect(self._settings_changed)
         panel.run.clicked.connect(self.execution.start)
         panel.class_colors.toggled.connect(self._toggle_colors)
+        panel.display_controls.changed.connect(self._display_changed)
+        panel.display_controls.defaults_requested.connect(self.reset_display)
         self._state_signals = (
             state.sessions_changed, state.channels_changed, state.matching_selection_changed,
             state.segmentation_result_changed, state.filtering_result_changed,
@@ -327,11 +407,10 @@ class MatchingDisplay(QObject):
             panel.opacity[role].valueChanged.connect(lambda value, role=role: self._set_opacity(role, value))
 
     def _review_changed(self):
+        self.panel.display_controls.invalidate()
         ui = self.panel.candidate_explorer
-        if ui.review_filter.currentIndex():
+        if self._active and ui.result is self._pair.current_result:
             ui._filter()
-        else:
-            ui._selection_changed()
         self.render()
 
     def set_active(self, active):
@@ -422,7 +501,7 @@ class MatchingDisplay(QObject):
         start = np.array(event.pos)
         direction = event.view_direction
         axes = tuple(event.dims_displayed)
-        ids = None if self._isolated_ids is None else self._isolated_ids[role]
+        ids = self._pick_ids.get(role)
         value = pick_world_label(layer, event.position, axes, direction, visible_ids=ids)
         if not value:
             return
@@ -433,6 +512,8 @@ class MatchingDisplay(QObject):
             yield
         if (event.type == "mouse_release" and not event.modifiers and self._active
                 and self.layers.get(role) is layer and self._pair.current_result is result
+                and layer.visible and layer.opacity
+                and (self._pick_ids.get(role) is None or value in self._pick_ids[role])
                 and np.abs(event.pos - start).sum() < QApplication.startDragDistance()):
             self.select_object(role, int(value))
 
@@ -456,12 +537,21 @@ class MatchingDisplay(QObject):
                 ui.isolate.setChecked(was_isolated)
             if nuclear and ui.classes.currentText() not in ("All classes", index.nuclei[label].auto_class):
                 ui.classes.setCurrentIndex(0)
-            if not any(row[0] == label for row in ui.objects.model().rows):
-                ui.accepted.setCurrentIndex(0)
-                if nuclear:
+            if nuclear:
+                row = index.nuclei[label]
+                if ui.accepted.currentIndex() and ui.accepted.currentIndex() - 1 != int(row.accepted_cytoplasmic_id is not None):
+                    ui.accepted.setCurrentIndex(0)
+                if ui.review_filter.currentIndex() and ui.review_filter.currentText() != self._pair.review.status(index.result, label):
                     ui.review_filter.setCurrentIndex(0)
+                if ui.multiple.isChecked() and len(index.by_nucleus[label]) < 2:
                     ui.multiple.setChecked(False)
-            pos = next(i for i, row in enumerate(ui.objects.model().rows) if row[0] == label)
+                if ui.dashboard_population is not None and label not in ui.dashboard_population:
+                    ui.focus_population(None)
+            elif ui.accepted.currentIndex() and ui.accepted.currentIndex() - 1 != min(index.objects[label].accepted_count, 2):
+                ui.accepted.setCurrentIndex(0)
+            pos = next((i for i, row in enumerate(ui.objects.model().rows) if row[0] == label), None)
+            if pos is None:
+                return
             ui.objects.selectRow(pos)
             if nuclear:
                 ui._object_changed(ui.objects.currentIndex())
@@ -548,6 +638,14 @@ class MatchingDisplay(QObject):
             self._unavailable = ""
         message = message or self._unavailable
         self._isolated_ids = isolated
+        controls = self.panel.display_controls
+        population = controls.populations(index, self._pair.review)
+        selected, dim, accepted = controls.effects(population, isolated)
+        self._pick_ids = {} if dim else selected
+        controls.summarize(index, population, focus, isolated, selected, dim,
+                           self.panel.visibility["nuclear"].isChecked())
+        for card, query in zip(self.panel.result_actions.cards, self.panel.metric_filters, strict=True):
+            card.setChecked(controls.criteria == query)
         # Offer the opposite inspection direction when it has an applicable correction.
         cross = self.panel.cross_correction
         use_watershed = bool(focus and focus[0] == "cytoplasmic" and self.panel.explorer_mode.currentIndex() == 1)
@@ -555,7 +653,8 @@ class MatchingDisplay(QObject):
                          and len(index.by_nucleus[focus[1]]) >= 2)
         cross.setVisible(use_watershed or use_merge)
         if use_watershed or use_merge:
-            cross.setText(f"Nuclear-guided Watershed · {focus[1]}" if use_watershed else f"Inspect merge candidates · {focus[1]}")
+            cross.setText("Guided Watershed" if use_watershed else "Inspect Merge Candidates")
+            cross.setToolTip(f"Inspect correction options for object {focus[1]}.")
         self.panel.edit_selected.setEnabled(bool(focus and index))
         self.panel.review_selected.setEnabled(bool(index))
         self.panel.selection_status.setText(message)
@@ -570,7 +669,54 @@ class MatchingDisplay(QObject):
                 table.setCurrentIndex(QModelIndex())
                 table.clearSelection()
         if len(self.layers) == 2:
-            self.renderer.render(self.layers, self.panel.styles, index, self.panel.class_colors.isChecked(), marks, isolated)
+            classified = self.panel.class_colors.isChecked() or controls.constrained
+            self.renderer.render(self.layers, self.panel.styles, index, classified, marks, isolated,
+                                 selected=selected, background_alpha=dim, accepted=accepted)
+
+    def _display_changed(self):
+        if self._active and not self._syncing:
+            if self._dashboard_query != self.panel.display_controls.criteria:
+                self._dashboard_query = None
+                self.panel.candidate_explorer.focus_population(None)
+            if self._pair.current_result is not None and len(self.layers) != len(MATCHING_ROLES):
+                self.show()
+            else:
+                self.render()
+
+    def reset_display(self):
+        self._syncing = True
+        try:
+            self.inspection.reset()
+            self.panel.candidate_explorer.isolate.setChecked(False)
+            self.panel.reset_appearance()
+            for role, layer in self.layers.items():
+                layer.visible = self.panel.visibility[role].isChecked()
+                layer.opacity = self.panel.opacity[role].value() / 100
+        finally:
+            self._syncing = False
+        self.render()
+
+    def _dashboard_filter(self, query):
+        if self.panel.dashboard_result is not self._pair.current_result:
+            return
+        self.inspection.reset()
+        self.panel.candidate_explorer.isolate.setChecked(False)
+        controls = self.panel.display_controls
+        if query == controls.criteria:
+            controls.apply_filters()
+            return
+        self._dashboard_query = query
+        with QSignalBlocker(controls):
+            controls.apply_filters(query.classes, reason=query.reason, multiple=query.multiple)
+        if query.multiple:
+            self.panel.explorer_mode.setCurrentIndex(0)
+            self.panel.explorer.accepted.setCurrentIndex(3)
+        else:
+            ui = self.panel.candidate_explorer
+            self.panel.explorer_mode.setCurrentIndex(1)
+            ui.focus_population(controls.populations(self.panel.explorer.index, self._pair.review).nuclei)
+        self._display_changed()
+        self.panel.inspection_table_requested.emit("objects")
 
     def _stop_showing(self):
         self._remove_layers()
@@ -687,7 +833,9 @@ class MatchingDisplay(QObject):
             self.panel.explorer.include.setChecked(False)
             self._pair = self.state.matching_pair
             self._requested = False
-            self.panel.reset_appearance()
+            with QSignalBlocker(self.panel.display_controls):
+                self.panel.apply_appearance_options(self.appearance_defaults)
+            self.panel.sync_thresholds(MatchingSettings())
             self.panel.table_model.show_result(None)
             self.panel.summary.clear()
             self.panel.result_status.clear()
@@ -790,14 +938,6 @@ class MatchingDisplay(QObject):
         elif result is not None:
             total = len(result.nuclei)
             status = "Current automatic result." if total else "Current empty result · Zero nuclei to classify."
-            lines.append(f"Total retained nuclei · {total:,}")
-            for name, count in result.class_counts.items():
-                fraction = f"{count / total:.1%}" if total else "—"
-                lines.append(f"{name} · {count:,} ({fraction})")
-            for reason, count in result.no_match_reason_counts.items():
-                lines.append(f"  {reason} · {count:,}")
-            lines.append(f"Multiple associations · {result.multiple_objects:,} cytoplasmic objects, "
-                         f"{result.nuclei_in_multiple:,} nuclei")
             if not pair.cytoplasmic.retained_ids:
                 lines.append("The retained cytoplasmic population is empty.")
             if not pair.cytoplasmic.retained_ids or result.class_counts["NO_MATCH"]:
@@ -806,11 +946,48 @@ class MatchingDisplay(QObject):
             status = "Outdated · Check the selected inputs and run with the displayed settings."
         else:
             status = "Ready to run automatic matching." if pair else "Select compatible inputs to run automatic matching."
+        if context.pending_settings is not None and context.executed_settings is not None:
+            pending = context.pending_settings
+            if pending != context.executed_settings:
+                lines.append(f"Pending settings · Best ≥ {pending.match_min}, second ≤ {pending.second_max}, "
+                             f"total ≥ {pending.minimum_total_overlap_fraction}")
         if self.execution.busy and context.job is None and result is None:
             status += " Waiting for the previous worker to finish."
-        panel.result_status.setText(status)
+        kind = ("Current" if result is not None else "Failed" if context.error is not None
+                else "Running" if context.job is not None else "Outdated" if context.attempted_for_selected_pair
+                else "Pending")
+        panel.result_status.show_status(kind, status)
+        self._dashboard(result)
         panel.summary.setText("\n".join(lines))
         self.results_presented.emit()
+
+    def _dashboard(self, result):
+        panel = self.panel
+        if result is panel.dashboard_result:
+            return
+        panel.dashboard_result = result
+        if result is None:
+            panel.metric_filters = ()
+            panel.result_actions.set_metrics(())
+            panel.result_metrics.set_metrics(())
+            panel.proportions.set_pieces(())
+            return
+        total = len(result.nuclei)
+        panel.result_metrics.set_metrics((("Total retained nuclei", f"{total:,}"),))
+        groups = []
+        for name, count in result.class_counts.items():
+            value = f"{count:,} · {count / total:.1%}" if total else f"{count:,}"
+            groups.append((name, value, DisplayCriteria(frozenset({name}))))
+        for reason, count in result.no_match_reason_counts.items():
+            groups.append((REASON_LABELS.get(reason, reason), f"{count:,}",
+                           DisplayCriteria(frozenset({"NO_MATCH"}), reason=reason)))
+        groups.append(("Multiple associations", f"{result.multiple_objects:,} objects · {result.nuclei_in_multiple:,} nuclei",
+                       DisplayCriteria(frozenset(COLORS), multiple=True)))
+        panel.metric_filters = tuple(query for _, _, query in groups)
+        panel.result_actions.set_metrics((title, value, lambda _, q=query: self._dashboard_filter(q))
+                                         for title, value, query in groups)
+        panel.proportions.set_pieces((result.class_counts[name], QColor.fromRgbF(*color))
+                                    for name, color in COLORS.items())
 
     def _show_pair(self, pair):
         if not self._showing:

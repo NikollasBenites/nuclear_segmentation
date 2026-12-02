@@ -28,6 +28,7 @@ def test_reviewed_checkpoint_round_trip_and_qc(project, tmp_path):
     with pytest.raises(ValueError,match="evidence"):
         checkpoint.validate(state,invalid)
     folder = tmp_path/"Associations"
+    panel.display_controls.apply_filters(("NO_MATCH",), reason="BELOW_MINIMUM_OVERLAP")
     save(window,app,folder)
     window.close_project(confirm=False)
     open_saved(window,app,folder)
@@ -36,8 +37,10 @@ def test_reviewed_checkpoint_round_trip_and_qc(project, tmp_path):
     current = pair.current_result
     assert current.settings == result.settings and panel.total_minimum.text() == "0.25"
     window.set_workflow("matching")
-    assert "BELOW_MINIMUM_OVERLAP · 1" in panel.summary.text()
+    assert any(card.accessibleName() == "Below minimum overlap, 1" for card in panel.result_actions.cards)
     assert current.nuclei == result.nuclei and panel.minimum.text() == "0.71"
+    assert panel.display_controls.criteria.classes == {"NO_MATCH"}
+    assert panel.display_controls.criteria.reason == "BELOW_MINIMUM_OVERLAP"
     assert pair.review.status(current,2) == "Matched"
     assert pair.review.records[pair.review.key(2)]["cytoplasmic_id"] == 23
     assert pair.review.events == review.events

@@ -1,8 +1,17 @@
-"""Window-scoped Qt chrome. Scientific layers and plot palettes have separate owners."""
+"""Semantic tokens and styles for the application-owned Qt interface."""
 from dataclasses import dataclass
+from pathlib import Path
 
-from qtpy.QtGui import QColor, QPalette
+from qtpy.QtGui import QColor, QFontDatabase, QPalette
 from qtpy.QtWidgets import QApplication
+
+BASE_POINTS = (13, 14)
+DEFAULT_POINTS = 14
+SPACE = 8
+SECTION_SPACE = 16
+RADIUS = 7
+BUTTON_ICON = 19
+TOOLBAR_ICON = 23
 
 
 @dataclass(frozen=True)
@@ -11,98 +20,288 @@ class Colors:
     surface: str
     raised: str
     field: str
+    line: str
     text: str
     muted: str
-    line: str
     accent: str
     highlight: str
-    disabled: str
+    information: str
+    analysis: str
+    success: str
+    warning: str
     destructive: str
-    close_fill: str
+    neutral: str
+    viewer: str
+    on_accent: str
+
+    @property
+    def control_border(self):
+        return blend(self.muted, self.line, .70)
+
+    @property
+    def hover(self):
+        return blend(self.text, self.raised, .08)
+
+    @property
+    def pressed(self):
+        return blend(self.text, self.raised, .16)
+
+    @property
+    def selection(self):
+        return blend(self.highlight, self.raised, .12)
+
+    @property
+    def disabled(self):
+        return blend(self.muted, self.surface, .76)
 
 
 THEMES = {
-    "Dark": Colors("#121a20", "#19242b", "#24333b", "#10191e", "#e5eef0",
-                   "#adbec4", "#42535a", "#156575", "#80d9d5", "#96a5aa", "#ffac9e", "#a52d3b"),
-    "Light": Colors("#eaf0f1", "#fafcfc", "#e1ebed", "#ffffff", "#172d35",
-                    "#445d66", "#a8b9bd", "#126070", "#075d68", "#63747b", "#912f24", "#a12434"),
+    "Dark": Colors("#10161D", "#19232D", "#202D39", "#25333F", "#344653",
+                   "#E8EEF4", "#A0B2C3", "#22B8CF", "#FB923C", "#60A5FA",
+                   "#A78BFA", "#34D399", "#FDE047", "#FB7185", "#94A3B8",
+                   "#000000", "#10161D"),
+    "Light": Colors("#F3F5F8", "#FFFFFF", "#F9FAFC", "#E9EEF3", "#CDD6DF",
+                    "#17232F", "#526477", "#087F91", "#C2410C", "#2563EB",
+                    "#7C3AED", "#047857", "#8A6508", "#BE123C", "#64748B",
+                    "#000000", "#FFFFFF"),
 }
 
 
+def blend(foreground, background, amount):
+    a, b = QColor(foreground), QColor(background)
+    return QColor(*(round(x * amount + y * (1 - amount))
+                    for x, y in zip(a.getRgb()[:3], b.getRgb()[:3], strict=True))).name()
+
+
+def current_colors():
+    app = QApplication.instance()
+    return THEMES.get(app.property("nucytosegTheme") if app else None, THEMES["Dark"])
+
+
+def set_role(widget, name, value):
+    """Refresh selectors after a semantic property changes at runtime."""
+    if widget.property(name) != value:
+        widget.setProperty(name, value)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+        widget.update()
+
+
+def status_tone(status):
+    return {
+        "Complete": "success", "Current": "success", "Available": "information",
+        "Running": "information", "Outdated": "warning", "Preliminary": "warning",
+        "Failed": "destructive", "Requires attention": "destructive",
+    }.get(status, "neutral")
+
+
+def application_font(points):
+    native = QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont)
+    if "Inter" in QFontDatabase.families():
+        native.setFamilies(["Inter", native.family()])
+    native.setPointSize(points)
+    return native
+
+
 def body_points():
-    """Use the desktop's font preference, with the shell's 11 pt readability floor."""
-    return max(11., QApplication.font().pointSizeF())
+    app = QApplication.instance()
+    return (app.property("nucytosegPoints") or DEFAULT_POINTS) if app else DEFAULT_POINTS
 
 
 def style_plot_type(figure):
     body = body_points()
-    label = max(10., body - 1)
     for axis in figure.axes:
         axis.title.set_fontsize(body)
         axes = [axis.xaxis, axis.yaxis]
         if hasattr(axis, "zaxis"):
             axes.append(axis.zaxis)
         for scale in axes:
-            scale.label.set_fontsize(label)
-            scale.set_tick_params(labelsize=label)
+            scale.label.set_fontsize(body - 1)
+            scale.set_tick_params(labelsize=body - 1)
         if legend := axis.get_legend():
             for text in legend.get_texts():
-                text.set_fontsize(label)
+                text.set_fontsize(body - 1)
 
 
-def apply_theme(window, name):
+def style_plot(figure, colors=None):
+    colors = colors or current_colors()
+    style_plot_type(figure)
+    figure.set_facecolor(colors.surface)
+    for axis in figure.axes:
+        axis.set_facecolor(colors.raised)
+        axis.tick_params(colors=colors.text)
+        axis.title.set_color(colors.text)
+        axis.xaxis.label.set_color(colors.text)
+        axis.yaxis.label.set_color(colors.text)
+        for spine in axis.spines.values():
+            spine.set_color(colors.muted)
+        for grid in (*axis.get_xgridlines(), *axis.get_ygridlines()):
+            grid.set_color(colors.muted)
+            grid.set_alpha(.24)
+        for text in axis.texts:
+            if text.get_color() in ("black", "#000000", "white", "#ffffff"):
+                text.set_color(colors.text)
+        if legend := axis.get_legend():
+            frame = legend.get_frame()
+            frame.set_facecolor(colors.surface)
+            frame.set_edgecolor(colors.line)
+            for text in legend.get_texts():
+                text.set_color(colors.text)
+    for text in figure.texts:
+        text.set_color(colors.text)
+
+
+def apply_theme(window, name, points=DEFAULT_POINTS):
     c = THEMES[name]
-    body = body_points()
+    app = QApplication.instance()
+    app.setProperty("nucytosegTheme", name)
+    app.setProperty("nucytosegPoints", points)
+    window.setFont(application_font(points))
     palette = QPalette(window.palette())
     roles = QPalette.ColorRole
     for role, value in (
         (roles.Window, c.surface), (roles.WindowText, c.text), (roles.Text, c.text),
         (roles.ButtonText, c.text), (roles.Button, c.raised), (roles.Base, c.field),
         (roles.AlternateBase, c.surface), (roles.ToolTipBase, c.field), (roles.ToolTipText, c.text),
-        (roles.Highlight, c.accent), (roles.HighlightedText, "#ffffff"),
-        (roles.PlaceholderText, c.muted), (roles.Link, c.highlight),
+        (roles.Highlight, c.selection), (roles.HighlightedText, c.text),
+        (roles.PlaceholderText, c.muted), (roles.Link, c.information),
     ):
         palette.setColor(role, QColor(value))
     for role in (roles.Text, roles.ButtonText, roles.WindowText):
         palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(c.disabled))
     window.setPalette(palette)
-    window.setStyleSheet(f"""
+    window.setStyleSheet(stylesheet(c, points))
+
+
+def stylesheet(c, points):
+    assets = Path(__file__).with_name("icons")
+    glyph_suffix = "-dark" if c is THEMES["Dark"] else ""
+    secondary = points - 1
+    primary_hover = blend(c.on_accent, c.accent, .10 if c is THEMES["Dark"] else .14)
+    primary_pressed = blend(c.on_accent, c.accent, .17 if c is THEMES["Dark"] else .20)
+    # Lighten dark-theme primaries to maintain contrast with their dark foreground.
+    if c is THEMES["Dark"]:
+        primary_hover = blend("#FFFFFF", c.accent, .15)
+        primary_pressed = blend("#FFFFFF", c.accent, .25)
+    tones = "".join(
+        f'[tone="{tone}"] {{ color: {getattr(c, tone)}; }}'
+        for tone in ("information", "success", "warning", "destructive", "neutral"))
+    return f"""
         QMainWindow, #desktopRoot {{ background: {c.background}; }}
-        QWidget {{ color: {c.text}; font-size: {body:g}pt; }}
-        QDialog, QMenu, QMenuBar, QStatusBar, #applicationHeader, #workflowNavigation,
-        #contextContainer, QScrollArea, #contextViewport, QTabWidget::pane {{ background: {c.surface}; }}
-        QMenuBar::item:selected, QMenu::item:selected, QTabBar::tab:selected,
-        QToolButton:checked {{ background: {c.accent}; color: white; }}
-        #applicationHeader, #contextPanelHeader, QTabBar::tab {{ border-bottom: 1px solid {c.line}; }}
-        #welcomeTitle {{ font-size: {body+20:g}pt; font-weight: bold; color: {c.highlight}; }}
-        #applicationName {{ font-size: {body+7:g}pt; font-weight: bold; }}
-        #panelTitle, #contextHeading, #navigationBrand {{ font-size: {body+4:g}pt; font-weight: bold; }}
-        #headerWorkflow, #applicationSubtitle, #panelKicker {{ color: {c.muted}; }}
+        QDialog {{ font-size: {points}pt; color: {c.text}; }}
+        QLabel {{ color: {c.text}; }}
+        QDialog, QMenu, QMenuBar, QStatusBar, QDockWidget::title, #applicationHeader,
+        #workflowNavigation, #workflowStages, #contextContainer, #contextViewport,
+        QScrollArea, QTabWidget::pane {{ background: {c.surface}; }}
+        #applicationHeader, #contextPanelHeader, #workflowStages {{ border-bottom: 1px solid {c.line}; }}
+        #welcomeTitle, #applicationName, #contextHeading {{ font-size: 18pt; font-weight: 600; }}
+        #welcomeTitle, #applicationName {{ color: {c.accent}; }}
+        #panelTitle, #navigationBrand, #sectionTitle {{ font-size: 15pt; font-weight: 600; }}
+        #headerWorkflow, #applicationSubtitle, #panelKicker, #metricCaption, #secondaryText, QStatusBar {{
+            color: {c.muted}; font-size: {secondary}pt;
+        }}
         #projectSection, #selectedMaskPanel, QHeaderView::section {{ background: {c.raised}; }}
-        #collapsibleSectionHeader {{ text-align: left; padding: 4px 6px; font-weight: bold; }}
-        QPushButton, QToolButton, QTabBar::tab {{ background: {c.raised}; border: 1px solid transparent;
-            border-radius: 4px; padding: 3px 6px; }}
-        QPushButton, QComboBox, QAbstractSpinBox, QLineEdit {{ min-height: 19px; }}
-        QPushButton:hover, QToolButton:hover {{ border-color: {c.line}; }}
-        #openImageButton, QPushButton[priority="primary"], QToolButton[priority="primary"] {{ background: {c.accent}; color: white; }}
-        QPushButton[priority="destructive"] {{ color: {c.destructive}; }}
-        QToolButton[priority="closeProject"]:enabled {{ background: {c.close_fill}; color: white; font-weight: bold; }}
-        QToolButton[priority="closeProject"]:enabled:hover, QToolButton[priority="closeProject"]:focus {{
-            border-color: white; }}
-        QComboBox, QAbstractSpinBox, QLineEdit, QPlainTextEdit, QAbstractItemView {{
-            background: {c.field}; border: 1px solid {c.line}; border-radius: 3px;
-            alternate-background-color: {c.surface}; selection-background-color: {c.accent};
-            selection-color: white; }}
-        QAbstractButton:focus, QComboBox:focus, QLineEdit:focus, QAbstractSpinBox:focus,
-        QAbstractItemView:focus {{ border: 1px solid {c.highlight}; }}
-        QToolTip {{ background: {c.field}; color: {c.text}; border: 1px solid {c.line}; padding: 4px; }}
-        QAbstractButton:disabled, QPushButton[priority]:disabled, #openImageButton:disabled,
-        QComboBox:disabled, QLineEdit:disabled {{ background: {c.surface}; color: {c.disabled}; }}
-        QSplitter::handle {{ background: {c.line}; width: 3px; height: 3px; }}
+        QPushButton, QToolButton, QTabBar::tab {{
+            background: {c.raised}; color: {c.text}; border: 1px solid {c.control_border};
+            border-radius: {RADIUS}px; padding: 5px 8px; min-height: 24px; icon-size: {BUTTON_ICON}px;
+        }}
+        QPushButton:hover, QToolButton:hover, QTabBar::tab:hover {{
+            background: {c.hover}; border-color: {c.muted};
+        }}
+        QPushButton:pressed, QToolButton:pressed {{ background: {c.pressed}; }}
+        QToolButton:checked, QPushButton:checked, QTabBar::tab:selected {{
+            background: {c.selection}; border-color: {c.highlight};
+        }}
+        QPushButton[priority="inspection"], QToolButton[priority="inspection"] {{
+            border-color: {c.highlight}; color: {c.highlight};
+        }}
+        QPushButton[priority="analysis"] {{ border-color: {c.analysis}; color: {c.analysis}; }}
+        QPushButton[priority="destructive"], QToolButton[priority="closeProject"] {{
+            border-color: {c.destructive}; color: {c.destructive};
+        }}
+        #openImageButton, QPushButton[priority="primary"], QToolButton[priority="primary"] {{
+            background: {c.accent}; border-color: {c.accent}; color: {c.on_accent}; font-weight: 600;
+        }}
+        #openImageButton:hover, QPushButton[priority="primary"]:hover, QToolButton[priority="primary"]:hover {{
+            background: {primary_hover};
+        }}
+        #openImageButton:pressed, QPushButton[priority="primary"]:pressed, QToolButton[priority="primary"]:pressed {{
+            background: {primary_pressed};
+        }}
+        QPushButton:disabled, QToolButton:disabled, QPushButton[priority]:disabled,
+        QToolButton[priority]:disabled, #openImageButton:disabled {{
+            background: {c.surface}; color: {c.disabled}; border-color: {c.line};
+        }}
+        #collapsibleSectionHeader {{ text-align: left; padding: 4px 7px; font-weight: 600; }}
+        #collapsibleSectionHeader:checked {{ background: {c.raised}; border-color: {c.control_border}; }}
+        #collapsibleSectionHeader:hover {{ background: {c.hover}; }}
+        #collapsibleSectionHeader:focus {{ border-color: {c.information}; }}
+        QToolButton[panelEdge="true"], #viewerToolbar QToolButton {{ padding: 2px; }}
+        #workflowStages QToolButton {{ padding: 3px 2px; font-size: {secondary}pt; }}
+        #workflowStages QToolButton[tone="success"] {{ border-bottom: 2px solid {c.success}; }}
+        #workflowStages QToolButton[tone="warning"] {{ border-bottom: 2px solid {c.warning}; }}
+        #workflowStages QToolButton[tone="destructive"] {{ border-bottom: 2px solid {c.destructive}; }}
+        #workflowStages QToolButton:checked {{
+            color: {c.text}; border: 1px solid {c.highlight}; border-bottom: 3px solid {c.highlight}; font-weight: 600;
+        }}
+        QComboBox, QAbstractSpinBox, QLineEdit, QPlainTextEdit, QTextEdit, QAbstractItemView {{
+            background: {c.field}; color: {c.text}; border: 1px solid {c.control_border};
+            border-radius: {RADIUS}px; alternate-background-color: {c.surface};
+            selection-background-color: {c.selection}; selection-color: {c.text};
+        }}
+        QComboBox, QAbstractSpinBox, QLineEdit {{ min-height: 24px; padding: 2px 4px; }}
+        QComboBox {{ padding-right: 23px; }}
+        QComboBox::drop-down {{ width: 22px; border: 0; }}
+        QComboBox::down-arrow {{ image: url("{assets / 'chevron.svg'}"); width: 14px; height: 14px; }}
+        QAbstractButton:focus, #workflowStages QToolButton:focus, #openImageButton:focus,
+        QPushButton[priority]:focus, QToolButton[priority]:focus,
+        QComboBox:focus, QLineEdit:focus, QAbstractSpinBox:focus, QAbstractItemView:focus {{
+            border: 1px solid {c.information};
+        }}
+        QComboBox:disabled, QLineEdit:disabled, QAbstractSpinBox:disabled {{
+            background: {c.surface}; color: {c.disabled}; border-color: {c.line};
+        }}
+        QCheckBox, QRadioButton {{ spacing: {SPACE}px; padding: 3px 1px; border: 1px solid transparent; }}
+        QCheckBox:disabled, QRadioButton:disabled {{ color: {c.disabled}; }}
+        QCheckBox::indicator, QRadioButton::indicator {{
+            width: 17px; height: 17px; background: {c.field}; border: 1px solid {c.control_border}; border-radius: 4px;
+        }}
+        QRadioButton::indicator {{ border-radius: 9px; }}
+        QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {c.highlight}; }}
+        QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
+            border-color: {c.highlight}; background: {c.selection};
+        }}
+        QCheckBox::indicator:checked {{ image: url("{assets / ("check" + glyph_suffix + ".svg")}"); }}
+        QRadioButton::indicator:checked {{ image: url("{assets / ("dot" + glyph_suffix + ".svg")}"); }}
+        QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{ border-color: {c.line}; }}
+        QMenuBar::item:selected, QMenu::item:selected {{ background: {c.selection}; color: {c.text}; }}
+        QMenu::item {{ padding: 5px 24px; }}
+        QMenu::separator {{ height: 1px; background: {c.line}; margin: 4px 8px; }}
+        QToolTip {{ background: {c.field}; color: {c.text}; border: 1px solid {c.control_border}; padding: 5px; }}
+        QSplitter::handle {{ background: {c.line}; width: 4px; height: 4px; }}
+        QSplitter::handle:hover, QSplitter#layersSplitter::handle:vertical:hover {{ background: {c.highlight}; }}
         QSplitter#layersSplitter::handle:vertical {{ height: 8px; background: {c.line}; }}
-        QSplitter#layersSplitter::handle:vertical:hover {{ background: {c.highlight}; }}
-        QToolButton[panelEdge="true"] {{ font-size: {body:g}pt; padding: 3px 2px; }}
-        #viewerToolbar QToolButton {{ padding: 2px; }}
-        QHeaderView::section {{ color: {c.text}; padding: 3px; border: 0; }}
-        QStatusBar {{ color: {c.muted}; min-height: 20px; }}
-    """)
+        QHeaderView::section {{ color: {c.text}; font-size: {secondary}pt; padding: 5px; border: 1px solid {c.line}; }}
+        QTreeView#layerTree::item:selected {{ border-left: 2px solid {c.highlight}; }}
+        QScrollBar:vertical {{ background: {c.surface}; width: 13px; margin: 0; }}
+        QScrollBar:horizontal {{ background: {c.surface}; height: 13px; margin: 0; }}
+        QScrollBar::handle {{ background: {c.control_border}; border: 2px solid {c.surface}; border-radius: 6px; min-height: 22px; min-width: 22px; }}
+        QScrollBar::handle:hover {{ background: {c.muted}; }}
+        QScrollBar::add-line, QScrollBar::sub-line {{ width: 0px; height: 0px; }}
+        QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
+        QProgressBar {{ color: {c.text}; background: {c.field}; border: 1px solid {c.line}; border-radius: 5px; text-align: center; }}
+        QProgressBar::chunk {{ background: {blend(c.accent, c.field, .26)}; border-right: 2px solid {c.accent}; }}
+        QSlider::groove:horizontal {{ height: 5px; background: {c.control_border}; border-radius: 2px; }}
+        QSlider::handle:horizontal {{ width: 16px; margin: -6px 0px; background: {c.accent}; border: 1px solid {c.surface}; border-radius: 8px; }}
+        QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus {{ background: {c.highlight}; }}
+        QSlider::handle:horizontal:disabled {{ background: {c.control_border}; }}
+        #metricCard {{ background: {c.raised}; border: 1px solid {c.line}; border-radius: {RADIUS}px; }}
+        #metricCard[interactive="true"] {{ border-color: {c.control_border}; }}
+        #metricCard[interactive="true"]:hover {{ background: {c.hover}; border-color: {c.highlight}; }}
+        #metricCard[interactive="true"]:pressed {{ background: {c.pressed}; }}
+        #metricCard[interactive="true"]:checked {{ background: {c.selection}; border-color: {c.highlight}; }}
+        #metricCard[interactive="true"]:focus {{ border-color: {c.information}; }}
+        #metricValue {{ font-size: 24pt; font-weight: 600; }}
+        #statusIndicator {{ font-weight: 600; }}
+        {tones}
+    """

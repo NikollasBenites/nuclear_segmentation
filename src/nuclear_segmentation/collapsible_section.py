@@ -2,9 +2,26 @@
 from __future__ import annotations
 
 from qtpy.QtCore import QSize, Qt, Signal
-from qtpy.QtWidgets import QFrame, QToolButton, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QFrame, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton, QVBoxLayout, QWidget
 
 from .ui_icons import icon
+
+
+class SectionButton(QToolButton):
+    """Preserve a reachable section control in narrow sidebars."""
+
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        size.setWidth(self.iconSize().width() + 30)
+        return size
+
+    def paintEvent(self, event):
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.text = self.fontMetrics().elidedText(
+            option.text, Qt.TextElideMode.ElideRight, max(0, self.width() - self.iconSize().width() - 24))
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option)
 
 
 class CollapsibleSection(QFrame):
@@ -19,7 +36,8 @@ class CollapsibleSection(QFrame):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        self.header = QToolButton()
+        self.header = SectionButton()
+        self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.header.setObjectName("collapsibleSectionHeader")
         self.header.setText(title)
         self.header.setCheckable(True)
@@ -47,12 +65,12 @@ class CollapsibleSection(QFrame):
         self.header.blockSignals(False)
         self.content.setVisible(expanded)
         self.header.setIcon(icon("chevron_down" if expanded else "expand"))
-        self.header.setToolTip("Collapse section" if expanded else "Expand section")
+        self.header.setToolTip(f"{'Collapse' if expanded else 'Expand'} {self.header.text()}")
         if emit:
             self.expanded_changed.emit(self.key, expanded)
 
     def _set_expanded_from_button(self, expanded: bool) -> None:
         self.content.setVisible(bool(expanded))
         self.header.setIcon(icon("chevron_down" if expanded else "expand"))
-        self.header.setToolTip("Collapse section" if expanded else "Expand section")
+        self.header.setToolTip(f"{'Collapse' if expanded else 'Expand'} {self.header.text()}")
         self.expanded_changed.emit(self.key, bool(expanded))

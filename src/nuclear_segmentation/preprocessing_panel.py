@@ -15,6 +15,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from .visual_components import action
 from .collapsible_section import CollapsibleSection
 from .results_panel import ScientificResultsSection
 from .numeric_controls import SyncedNumericControl
@@ -61,10 +62,10 @@ class PreprocessingPanel(QWidget):
         self.normalization_input_combo = QComboBox()
         self.normalization_mode_combo = QComboBox()
         self.normalization_mode_combo.addItem(
-            "Cellpose default normalization", "cellpose_default"
+            "Cellpose default", "cellpose_default"
         )
         self.normalization_mode_combo.addItem(
-            "Percentile-based normalization", "percentile"
+            "Percentile based", "percentile"
         )
         self.normalization_mode_combo.addItem(
             "ROI-derived fixed limits", "roi_fixed"
@@ -85,7 +86,7 @@ class PreprocessingPanel(QWidget):
             normalization_form.addRow(control)
         self.normalization_lower = self.percentiles["lower"].editor
         self.normalization_upper = self.percentiles["upper"].editor
-        self.normalization_norm3d = QCheckBox("Normalize across Z (norm3D)")
+        self.normalization_norm3d = QCheckBox("Normalize across Z")
         self.normalization_norm3d.setChecked(True)
         normalization_form.addRow("norm3D", self.normalization_norm3d)
         norm3d_note = QLabel(
@@ -96,8 +97,8 @@ class PreprocessingPanel(QWidget):
         )
         norm3d_note.setWordWrap(True)
         normalization_form.addRow(norm3d_note)
-        self.normalization_calculate_button = QPushButton("Calculate and Preview")
-        self.normalization_apply_button = QPushButton("Apply Normalization")
+        self.normalization_calculate_button = action("Calculate and Preview", "sliders")
+        self.normalization_apply_button = action("Apply Normalization", "check", "primary")
         self.normalization_reset_button = QPushButton("Reset Normalization")
         self.normalization_apply_button.setEnabled(False)
         normalization_form.addRow(self.normalization_calculate_button)
@@ -115,7 +116,7 @@ class PreprocessingPanel(QWidget):
         roi_layout = QGridLayout()
         roi_layout.setContentsMargins(10, 8, 10, 10)
         self.normalization_roi_draw_button = QPushButton("Draw Polygon ROI")
-        self.normalization_roi_edit_button = QPushButton("Edit ROI")
+        self.normalization_roi_edit_button = action("Edit ROI", "paint", "inspection")
         self.normalization_roi_clear_button = QPushButton("Clear ROI")
         self.normalization_roi_visibility_button = QPushButton("Hide ROI Mask")
         self.normalization_roi_visibility_button.setCheckable(True)
@@ -199,7 +200,7 @@ class PreprocessingPanel(QWidget):
         self.method_combo.addItem("Mean intensity", "mean")
         fit_combo_text(self.channel_combo)
         fit_combo_text(self.method_combo)
-        self.generate_button = QPushButton("Generate Projection")
+        self.generate_button = action("Generate Projection", "image")
         self.clear_projection_button = QPushButton("Clear Projection")
         self.clear_projection_button.setEnabled(False)
         self.generate_button.clicked.connect(self._request_projection)
@@ -215,9 +216,10 @@ class PreprocessingPanel(QWidget):
         selection_grid = QGridLayout()
         selection_grid.setContentsMargins(10, 8, 10, 10)
         self.polygon_button = QPushButton("Draw Polygon")
-        self.rectangle_button = QPushButton("Draw Rectangle")
-        self.edit_button = QPushButton("Edit Selection")
-        self.clear_button = QPushButton("Clear Selection")
+        self.rectangle_button = QPushButton("Draw Box")
+        self.rectangle_button.setAccessibleName("Draw rectangular ROI")
+        self.edit_button = QPushButton("Edit ROI")
+        self.clear_button = QPushButton("Clear ROI")
         self.polygon_button.clicked.connect(lambda: self.draw_requested.emit("polygon"))
         self.rectangle_button.clicked.connect(lambda: self.draw_requested.emit("rectangle"))
         self.edit_button.clicked.connect(self.edit_requested)
@@ -233,7 +235,7 @@ class PreprocessingPanel(QWidget):
         crop_layout = QVBoxLayout()
         crop_layout.setContentsMargins(10, 8, 10, 10)
         self.preview_button = QPushButton("Preview Crop")
-        self.confirm_button = QPushButton("Apply Crop")
+        self.confirm_button = action("Apply Crop", "check", "primary")
         self.cancel_button = QPushButton("Cancel Preview")
         self.reset_button = QPushButton("Reset Crop")
         self.preview_button.clicked.connect(self.preview_requested)
@@ -399,8 +401,8 @@ class PreprocessingPanel(QWidget):
         self.normalization_status.setText(str(message).splitlines()[0])
         self.normalization_apply_button.setEnabled(bool(preview_ready))
 
-    def set_normalization_results(self, message: str) -> None:
-        self.normalization_results.set_results(message)
+    def set_normalization_results(self, message: str, metrics=()) -> None:
+        self.normalization_results.set_results(message, metrics)
 
     def set_normalization_roi_status(self, message: str) -> None:
         self.normalization_roi_status.setText(str(message))
