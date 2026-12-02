@@ -1,15 +1,17 @@
-"""Format-independent desktop import boundary; TIFF implementation for 2A.1."""
+"""Desktop TIFF inspection, resolution and verified pixel loading."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
-from xml.etree import ElementTree as ET
 
-import numpy as np
 import tifffile
 from qtpy.QtCore import QObject, Signal, Slot
 
-from .core import exact_tiff_metadata, file_sha256, load_tiff_czyx, read_voxel_spacing_um
+from .core import file_sha256, safe_key, standardize_to_czyx, standardized_czyx_shape
+from .tiff_metadata import (
+    AXES, AxisCalibration, image_series, ome_document, read_series_metadata,
+    resolve_calibration, series_metadata,
+)
 from .project_state import ChannelDescriptor, ImportedDataset
 
 
@@ -51,124 +53,236 @@ def load_verified_image(path, read, expected=None):
 class TiffInspection:
     source_path: Path
     source_format: str
+    index: int
+    name: str
     reported_axes: str
     reported_shape: tuple[int, ...]
     dtype: str
-    channel_names: tuple[str, ...]
-    voxel_spacing_zyx_um: tuple[float, float, float] | None
-    calibration_source: str | None
+    calibration: tuple[AxisCalibration, ...] = ()
+    sources: tuple[str, ...] = ()
+    channels: tuple[dict, ...] = ()
+    acquisition: dict | None = None
+    warnings: tuple[str, ...] = ()
+    axes_diagnostics: tuple[str, ...] = ()
+    limitation: str = ""
+
+    def axis_size(self, axis, axes=None):
+        axes = axes or self.reported_axes
+        return self.reported_shape[axes.index(axis)] if axis in axes else 1
+
+    @property
+    def supported(self):
+        return not self.limitation
+
+    @property
+    def dimensions(self):
+        return self.reported_axes
+
+    @property
+    def shape(self):
+        return self.reported_shape
+
+    @property
+    def channel_count(self):
+        return self.axis_size("C")
+
+    @property
+    def z_planes(self):
+        return self.axis_size("Z")
+
+    @property
+    def time_points(self):
+        return self.axis_size("T")
+
+    @property
+    def objective_magnification(self):
+        return (self.acquisition or {}).get("objective", {}).get("NominalMagnification")
+
+    @property
+    def acquisition_date(self):
+        record = self.acquisition or {}
+        return record.get("acquisition_date") or record.get("DateTime")
+
+    @property
+    def channel_names(self):
+        return tuple(record.get("original_name", "").strip() for record in self.channels)
+
+    @property
+    def voxel_spacing_zyx_um(self):
+        if self.calibration and all(axis.status == "detected" for axis in self.calibration):
+            return tuple(axis.preferred.spacing_um for axis in self.calibration)
+        return None
+
+    @property
+    def calibration_source(self):
+        if self.voxel_spacing_zyx_um is not None:
+            return " + ".join(dict.fromkeys(axis.preferred.source for axis in self.calibration))
+        return None
+
+    def resolved_shape(self, axes_override=None, time_index=0):
+        if self.axes_diagnostics and not axes_override:
+            raise ValueError("Confirm the image axes explicitly. " + " ".join(self.axes_diagnostics))
+        return standardized_czyx_shape(self.shape, self.dimensions, axes_override, time_index)
+
+    @property
+    def needs_resolution(self):
+        if self.voxel_spacing_zyx_um is None:
+            return True
+        try:
+            self.resolved_shape()
+        except ValueError:
+            return True
+        return False
 
 
-def _is_tiff(path: Path) -> bool:
-    return any(path.name.lower().endswith(suffix) for suffix in TIFF_SUFFIXES)
-
-
-def _ome_channel_names(xml: str | None) -> tuple[str, ...]:
-    if not xml:
-        return ()
-    root = ET.fromstring(xml)
-    names = []
-    for element in root.iter():
-        if element.tag.rsplit("}", 1)[-1] == "Channel":
-            name = str(element.attrib.get("Name") or "").strip()
-            names.append(name)
-    return tuple(names)
-
-
-def inspect_tiff(path) -> TiffInspection:
-    """Read lightweight series metadata without materializing pixel data."""
+def _source_path(path):
     source = Path(path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(f"Image file does not exist: {source}")
-    if not _is_tiff(source):
+    if not source.name.lower().endswith(TIFF_SUFFIXES):
         raise ValueError("Select a TIFF, OME-TIFF, or Leica LIF image.")
+    return source
+
+
+def _inspection(source, series, index, source_format, metadata=None, limitation=""):
+    name = series.name or source.stem
+    if metadata is None:
+        values = ()
+    else:
+        values = (metadata.calibration, metadata.sources, metadata.channels,
+                  metadata.acquisition, metadata.warnings, metadata.axes_diagnostics)
+    return TiffInspection(source, source_format, index, name, str(series.axes),
+                          tuple(int(value) for value in series.shape), str(series.dtype),
+                          *values, limitation=limitation)
+
+
+def inspect_tiff_catalog(path):
+    """Enumerate base series and capture the file identity used by the dialog."""
+    source = _source_path(path)
+    stamp = _file_stamp(source)
     with tifffile.TiffFile(source) as tif:
-        if not tif.series:
-            raise ValueError("The TIFF contains no readable image series.")
-        series = tif.series[0]
-        ome_xml = tif.ome_metadata
-        exact = exact_tiff_metadata(tif)
-        names = tuple(exact["channels"]) if exact else _ome_channel_names(ome_xml)
-        source_format = "OME-TIFF" if ome_xml else "TIFF"
-        reported_axes = str(series.axes)
-        reported_shape = tuple(int(value) for value in series.shape)
-        dtype = str(series.dtype)
-    try:
-        spacing, calibration_source = read_voxel_spacing_um(source)
-    except ValueError:
-        spacing, calibration_source = None, None
-    return TiffInspection(
-        source_path=source,
-        source_format=source_format,
-        reported_axes=reported_axes,
-        reported_shape=reported_shape,
-        dtype=dtype,
-        channel_names=names,
-        voxel_spacing_zyx_um=spacing,
-        calibration_source=calibration_source,
-    )
+        document = ome_document(tif)
+        inspections = []
+        for index, series in image_series(tif, document[0]):
+            source_format = "OME-TIFF" if document[2] else "TIFF"
+            try:
+                metadata = read_series_metadata(tif, series, document)
+            except ValueError as error:
+                inspection = _inspection(source, series, index, source_format, limitation=str(error))
+            else:
+                inspection = _inspection(source, series, index, source_format, metadata)
+            inspections.append(inspection)
+    if _file_stamp(source) != stamp:
+        raise ValueError("The image changed during metadata inspection. Reopen it and review its metadata.")
+    return tuple(inspections), stamp
+
+
+def inspect_tiff(path, *, series_index=0) -> TiffInspection:
+    """Read lightweight metadata for one series without decoding its volume."""
+    source = _source_path(path)
+    with tifffile.TiffFile(source) as tif:
+        metadata = series_metadata(tif, series_index)
+        return _inspection(source, metadata.series, series_index, metadata.source_format, metadata)
+
+
+def _make_channels(original_names):
+    used = set()
+    channels = []
+    for index, original in enumerate(original_names):
+        base = original or f"Channel {index + 1}"
+        try:
+            key = safe_key(base).casefold()
+        except ValueError:
+            base = f"Channel {index + 1}"
+            key = safe_key(base).casefold()
+        name = base
+        suffix = 2
+        while key in used:
+            name = f"{base} ({suffix})"
+            key = safe_key(name).casefold()
+            suffix += 1
+        used.add(key)
+        channels.append(ChannelDescriptor(
+            index=index, original_name=original, name=name,
+            role="segmentation" if index == 0 else "measurement",
+            colormap=DEFAULT_COLORMAPS[index % len(DEFAULT_COLORMAPS)], visible=index == 0,
+        ))
+    return tuple(channels)
 
 
 def load_tiff_dataset(
-    path,
-    *,
-    axes_override: str | None = None,
-    spacing_override=None,
-    time_index: int = 0,
+    path, *, series_index=0, axes_override=None, spacing_override=None,
+    calibration_overrides=None, calibration_choices=None, time_index=0, inspection_stamp=None,
 ) -> ImportedDataset:
-    """Load one TIFF series through the existing validated scientific readers."""
-    inspection = inspect_tiff(path)
-    if spacing_override is None:
-        spacing, calibration_source = read_voxel_spacing_um(inspection.source_path)
-    else:
-        spacing = tuple(float(value) for value in spacing_override)
-        if len(spacing) != 3 or not all(
-            np.isfinite(value) and value > 0 for value in spacing
-        ):
-            raise ValueError(
-                f"Invalid manual physical voxel spacing (Z, Y, X): {spacing}"
-            )
-        calibration_source = "manual override"
-    data, information = load_tiff_czyx(
-        inspection.source_path,
-        axes_override=axes_override,
-        time_index=int(time_index),
-    )
-    channel_count = int(data.shape[0])
-    original_names = list(inspection.channel_names[:channel_count])
-    original_names.extend("" for _ in range(channel_count - len(original_names)))
-    channels = tuple(
-        ChannelDescriptor(
-            index=index,
-            original_name=original_names[index],
-            name=original_names[index] or f"Channel {index + 1}",
-            role="segmentation" if index == 0 else "measurement",
-            colormap=DEFAULT_COLORMAPS[index % len(DEFAULT_COLORMAPS)],
-            visible=index == 0,
+    """Resolve metadata and decode pixels from the same TIFF series and handle."""
+    source = _source_path(path)
+    if inspection_stamp is not None and _file_stamp(source) != inspection_stamp:
+        raise ValueError("The image changed since metadata inspection. Reopen it and review its metadata.")
+    if spacing_override is not None:
+        if calibration_overrides is not None:
+            raise ValueError("Use either full or per-axis spacing overrides.")
+        values = tuple(spacing_override)
+        if len(values) != len(AXES):
+            raise ValueError("Voxel spacing must contain exactly (Z, Y, X).")
+        calibration_overrides = dict(zip(AXES, values))
+    axes_override = str(axes_override).strip().upper() if axes_override else None
+    time_index = int(time_index)
+    with tifffile.TiffFile(source) as tif:
+        metadata = series_metadata(tif, series_index)
+        inspection = _inspection(source, metadata.series, series_index, metadata.source_format, metadata)
+        shape = inspection.resolved_shape(axes_override, time_index)
+        spacing, calibration_source, calibration = resolve_calibration(
+            inspection.calibration, calibration_overrides, calibration_choices,
         )
-        for index in range(channel_count)
-    )
+        data, interpreted_axes = standardize_to_czyx(
+            metadata.series.asarray(), inspection.reported_axes, axes_override, time_index,
+        )
+        if data.shape != shape or data.dtype != metadata.series.dtype:
+            raise ValueError("Decoded TIFF pixels disagree with the selected series dimensions or data type.")
+    resolved_axes = axes_override or inspection.reported_axes
+    original_names = list(inspection.channel_names)
+    warnings = list(inspection.warnings)
+    if original_names and (
+        "C" in resolved_axes and resolved_axes.index("C") != inspection.reported_axes.find("C")
+        or len(original_names) != shape[0]
+    ):
+        warnings.append("Detected channel descriptors do not match the resolved channel axis. Generic names were used.")
+        original_names = []
+    original_names.extend("" for _ in range(shape[0] - len(original_names)))
+    provenance = {
+        "version": 1,
+        "series_index": inspection.index,
+        "reported_axes": inspection.reported_axes,
+        "resolved_axes": resolved_axes,
+        "axes_decision": "manual" if axes_override else "automatic",
+        "time_index": time_index,
+        "sources_inspected": list(inspection.sources),
+        "axes_diagnostics": list(inspection.axes_diagnostics),
+        "warnings": warnings,
+        "calibration": calibration,
+        "detected_channels": [dict(item, index=index) for index, item in enumerate(inspection.channels)],
+    }
     return ImportedDataset(
-        source_path=inspection.source_path,
+        source_path=source,
         source_format=inspection.source_format,
-        series_index=0,
-        series_identifier="0",
-        series_name=inspection.source_path.stem,
+        series_index=inspection.index,
+        series_identifier=str(inspection.index),
+        series_name=inspection.name,
         reported_axes=inspection.reported_axes,
         reported_shape=inspection.reported_shape,
-        standardized_shape=tuple(int(value) for value in data.shape),
+        standardized_shape=shape,
         dtype=str(data.dtype),
         data_czyx=data,
-        voxel_spacing_zyx_um=tuple(float(value) for value in spacing),
+        voxel_spacing_zyx_um=spacing,
         calibration_source=calibration_source,
-        channels=channels,
-        time_index=int(time_index),
+        channels=_make_channels(original_names),
+        time_index=time_index,
         axes_override=axes_override,
         acquisition_metadata={
-            "axes_interpreted_before_reorder": information[
-                "axes_interpreted_before_reorder"
-            ],
+            **inspection.acquisition,
+            "axes_interpreted_before_reorder": interpreted_axes,
             "standardized_axes": "CZYX",
+            "tiff_metadata": provenance,
         },
     )
 

@@ -60,10 +60,9 @@ def _source(folder, record, spacing, replacement, factory):
         read = partial(load_lif_dataset, path, series, time_index=time, bioimage_factory=factory,
                        spacing_override=spacing if digest else None)
     else:
-        if series != 0:
-            raise ValueError("The legacy TIFF reader supports source series 0 only.")
-        read = partial(load_tiff_dataset, path, axes_override=override, time_index=time,
-                       spacing_override=spacing if digest else None)
+        verified_axes = override or (axes if digest and "tiff_metadata" not in record else None)
+        read = partial(load_tiff_dataset, path, series_index=series, axes_override=verified_axes,
+                       time_index=time, spacing_override=spacing if digest else None)
     dataset = load_verified_image(path, read, digest.lower() if digest else None)
     if (
         dataset.reported_axes != axes or dataset.reported_shape != tuple(shape)
@@ -79,7 +78,22 @@ def _source(folder, record, spacing, replacement, factory):
         raise ValueError("Source dimensions, axes, series, timepoint, or calibration differ from the analysis.")
     original_names = record.get("original_channel_names")
     if original_names is not None and original_names != [c.original_name for c in dataset.channels]:
-        raise ValueError("The source channel identities differ from the recorded source channels.")
+        # Older verified TIFF analyses recorded blanks for previously unsupported names.
+        if (is_lif or not digest or "tiff_metadata" in record or len(original_names) != len(dataset.channels)
+                or any(name and name != channel.original_name for name, channel in zip(original_names, dataset.channels))):
+            raise ValueError("The source channel identities differ from the recorded source channels.")
+        dataset = replace(dataset, channels=tuple(replace(channel, original_name=name)
+                                                  for channel, name in zip(dataset.channels, original_names)))
+    if not is_lif and digest:
+        if "tiff_metadata" in record:
+            dataset = replace(dataset, acquisition_metadata={**dataset.acquisition_metadata,
+                              **record.get("acquisition_metadata", {}), "tiff_metadata": record["tiff_metadata"]})
+        else:
+            recorded_metadata = {
+                key: value for key, value in dataset.acquisition_metadata.items()
+                if key != "tiff_metadata"
+            }
+            dataset = replace(dataset, axes_override=override, acquisition_metadata=recorded_metadata)
     return dataset, bool(digest)
 
 

@@ -313,10 +313,17 @@ def _open_source(source, replacement, bioimage_factory):
         "time_index": source["time_index"],
         "spacing_override": source["voxel_spacing_zyx_um"],
     }
-    if source["source_format"] == "Leica LIF":
+    is_lif = source["source_format"] == "Leica LIF"
+    has_tiff_metadata = "tiff_metadata" in source["acquisition_metadata"]
+    if is_lif:
         read = partial(load_lif_dataset, path, source["series_index"], bioimage_factory=bioimage_factory, **options)
     else:
-        read = partial(load_tiff_dataset, path, axes_override=source["axes_override"], **options)
+        axes = source["axes_override"]
+        if not has_tiff_metadata and axes is None:
+            # The verified checkpoint already records the accepted TIFF layout.
+            axes = source["reported_axes"]
+        read = partial(load_tiff_dataset, path, series_index=source["series_index"],
+                       axes_override=axes, **options)
     dataset = load_verified_image(path, read, expected)
     keys = ("source_format", "series_index", "series_identifier", "reported_axes", "reported_shape",
             "standardized_shape", "dtype", "time_index")
@@ -325,13 +332,17 @@ def _open_source(source, replacement, bioimage_factory):
         != source["acquisition_metadata"].get("axes_interpreted_before_reorder")
     ):
         raise ValueError("The source series, timepoint, axes, or dimensions do not match the checkpoint.")
-    if [channel.original_name for channel in dataset.channels] != [
-        item["original_name"] for item in source["channels"]
-    ]:
-        raise ValueError("The source channel identities do not match the checkpoint.")
+    saved_channels = tuple(ChannelDescriptor(**item) for item in source["channels"])
+    if [channel.index for channel in saved_channels] != list(range(len(dataset.channels))):
+        raise ValueError("The source channel indices do not match the checkpoint.")
+    if is_lif or has_tiff_metadata:
+        if [channel.original_name for channel in dataset.channels] != [c.original_name for c in saved_channels]:
+            raise ValueError("The source channel identities do not match the checkpoint.")
+    # A verified older TIFF checkpoint may predate extraction of these channel names.
     return replace(
         dataset, series_name=source["series_name"], calibration_source=source["calibration_source"],
-        acquisition_metadata=source["acquisition_metadata"],
+        acquisition_metadata=source["acquisition_metadata"], channels=saved_channels,
+        axes_override=source["axes_override"],
     )
 
 

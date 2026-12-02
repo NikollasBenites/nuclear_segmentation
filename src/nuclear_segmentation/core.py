@@ -6,7 +6,6 @@ import platform
 import re
 from pathlib import Path
 from time import perf_counter
-from xml.etree import ElementTree as ET
 import numpy as np
 import pandas as pd
 import tifffile
@@ -14,27 +13,9 @@ import skimage as ski
 from scipy import ndimage as ndi
 from skimage.measure import marching_cubes, mesh_surface_area, regionprops
 
+from nuclear_segmentation.tiff_metadata import EXACT_TIFF_FORMAT, resolve_calibration, series_metadata
+
 NOMINAL_SECTION_THICKNESS_UM = 60.0
-UNIT_TO_UM = {
-    "µm": 1.0,
-    "um": 1.0,
-    "micron": 1.0,
-    "microns": 1.0,
-    "micrometer": 1.0,
-    "micrometers": 1.0,
-    "nm": 1e-3,
-    "nanometer": 1e-3,
-    "nanometers": 1e-3,
-    "mm": 1e3,
-    "millimeter": 1e3,
-    "millimeters": 1e3,
-    "cm": 1e4,
-    "centimeter": 1e4,
-    "centimeters": 1e4,
-    "m": 1e6,
-    "meter": 1e6,
-    "meters": 1e6,
-}
 
 
 def safe_key(value: str) -> str:
@@ -85,126 +66,15 @@ def validate_channel_configuration(channels, segmentation_channel):
         )
 
 
-def unit_factor_to_um(unit):
-    key = str(unit or "").strip().replace("μ", "µ").lower()
-    if key not in UNIT_TO_UM:
-        raise ValueError(f"Unsupported or missing physical unit: {unit!r}")
-    return UNIT_TO_UM[key]
-
-
-def resolution_as_float(value):
-    if isinstance(value, (tuple, list)) and len(value) == 2:
-        return float(value[0]) / float(value[1])
-    return float(value)
-
-
-def ome_voxel_spacing_um(ome_xml):
-    if not ome_xml:
-        return None
-
-    root = ET.fromstring(ome_xml)
-    pixels = next(
-        (
-            element
-            for element in root.iter()
-            if element.tag.rsplit("}", 1)[-1] == "Pixels"
-        ),
-        None,
-    )
-    if pixels is None:
-        return None
-
-    spacing = {}
-    for axis in ("X", "Y", "Z"):
-        value = pixels.attrib.get(f"PhysicalSize{axis}")
-        if value is None:
-            return None
-        unit = pixels.attrib.get(f"PhysicalSize{axis}Unit", "µm")
-        spacing[axis] = float(value) * unit_factor_to_um(unit)
-
-    return spacing["Z"], spacing["Y"], spacing["X"]
-
-
-def imagej_voxel_spacing_um(tif):
-    metadata = tif.imagej_metadata or {}
-    if "spacing" not in metadata or "unit" not in metadata:
-        return None
-
-    unit = metadata["unit"]
-    z_um = float(metadata["spacing"]) * unit_factor_to_um(unit)
-    tags = tif.pages[0].tags
-    x_tag = tags.get("XResolution")
-    y_tag = tags.get("YResolution")
-    if x_tag is None or y_tag is None:
-        return None
-
-    x_pixels_per_unit = resolution_as_float(x_tag.value)
-    y_pixels_per_unit = resolution_as_float(y_tag.value)
-    resolution_unit_tag = tags.get("ResolutionUnit")
-    resolution_unit = int(resolution_unit_tag.value) if resolution_unit_tag else 1
-
-    if resolution_unit == 2:
-        x_um = 25400.0 / x_pixels_per_unit
-        y_um = 25400.0 / y_pixels_per_unit
-    elif resolution_unit == 3:
-        x_um = 10000.0 / x_pixels_per_unit
-        y_um = 10000.0 / y_pixels_per_unit
-    else:
-        factor = unit_factor_to_um(unit)
-        x_um = factor / x_pixels_per_unit
-        y_um = factor / y_pixels_per_unit
-
-    return z_um, y_um, x_um
-
-
-EXACT_TIFF_FORMAT = "NuCytoSeg exact TIFF v1"
-
-
-def exact_tiff_metadata(tif):
-    """Read the versioned tifffile-shaped description for non-OME pixel types."""
-    if not tif.shaped_metadata:
-        return None
-    description = tif.shaped_metadata[0] or {}
-    record = description.get("nucytoseg")
-    if not isinstance(record, dict) or record.get("format") != EXACT_TIFF_FORMAT:
-        return None
-    series = tif.series[0]
-    if series.axes not in ("CZYX", "ZYX"):
-        raise ValueError("Invalid exact TIFF axes.")
-    channels = record.get("channels")
-    count = series.shape[0] if series.axes == "CZYX" else 1
-    if not isinstance(channels, list) or len(channels) != count or not all(isinstance(n, str) for n in channels):
-        raise ValueError("Invalid exact TIFF channels.")
-    for key in ("spacing_zyx_um", "translation_zyx_um"):
-        values = record.get(key)
-        if (not isinstance(values, list) or len(values) != 3
-                or not all(type(v) in (int, float) and np.isfinite(v) for v in values)
-                or (key == "spacing_zyx_um" and min(values) <= 0)):
-            raise ValueError(f"Invalid exact TIFF {key}.")
-    return record
-
-
-def read_voxel_spacing_um(path, manual_override=None):
+def read_voxel_spacing_um(path, manual_override=None, *, series_index=0):
     with tifffile.TiffFile(path) as tif:
-        spacing = ome_voxel_spacing_um(tif.ome_metadata)
-        source = "OME-XML"
-        if spacing is None:
-            spacing = imagej_voxel_spacing_um(tif)
-            source = "ImageJ/Fiji TIFF metadata"
-        if spacing is None:
-            record = exact_tiff_metadata(tif)
-            if record:
-                spacing, source = record["spacing_zyx_um"], EXACT_TIFF_FORMAT
-
-    if spacing is None:
+        metadata = series_metadata(tif, series_index)
+    try:
+        spacing, source, _ = resolve_calibration(metadata.calibration)
+    except ValueError:
         if manual_override is None:
-            raise ValueError(
-                "Complete physical Z/Y/X spacing was not found. Set "
-                "VOXEL_SPACING_OVERRIDE_UM = (Z, Y, X) in the configuration."
-            )
-        spacing = manual_override
-        source = "manual configuration"
-
+            raise
+        spacing, source = manual_override, "manual configuration"
     spacing = tuple(float(value) for value in spacing)
     if len(spacing) != 3:
         raise ValueError("Voxel spacing must contain exactly (Z, Y, X).")
@@ -213,38 +83,41 @@ def read_voxel_spacing_um(path, manual_override=None):
     return spacing, source
 
 
-def standardize_to_czyx(data, axes, axes_override=None, time_index=0):
-    axes = str(axes_override or axes).upper()
-    if len(axes) != data.ndim:
+def _czyx_layout(shape, axes, axes_override, time_index):
+    axes = str(axes_override or axes).strip().upper()
+    if len(axes) != len(shape):
         raise ValueError(
             f"Axes {axes!r} has {len(axes)} characters but data has "
-            f"{data.ndim} dimensions."
+            f"{len(shape)} dimensions."
         )
     if len(set(axes)) != len(axes):
         raise ValueError(f"Repeated axes are not supported: {axes!r}")
-
-    if "T" in axes:
-        t_axis = axes.index("T")
-        if not 0 <= time_index < data.shape[t_axis]:
+    if "T" in axes and not 0 <= time_index < shape[axes.index("T")]:
+        raise ValueError(f"TIME_INDEX {time_index} is outside 0..{shape[axes.index('T')] - 1}.")
+    for axis, size in zip(axes, shape, strict=True):
+        if axis not in "TCZYX" and size != 1:
             raise ValueError(
-                f"TIME_INDEX {time_index} is outside 0..{data.shape[t_axis] - 1}."
+                f"Unsupported non-singleton axis {axis!r} in {axes!r}. "
+                "Identify its meaning explicitly using C (channel), Z (depth), or T (time)."
             )
-        data = np.take(data, time_index, axis=t_axis)
-        axes = axes.replace("T", "")
-
-    for axis_name in list(axes):
-        if axis_name not in "CZYX":
-            axis_position = axes.index(axis_name)
-            if data.shape[axis_position] != 1:
-                raise ValueError(
-                    f"Unsupported non-singleton axis {axis_name!r} in {axes!r}. "
-                    "Set AXES_OVERRIDE explicitly if this axis represents Z or C."
-                )
-            data = np.take(data, 0, axis=axis_position)
-            axes = axes.replace(axis_name, "")
-
     if "Y" not in axes or "X" not in axes:
         raise ValueError(f"TIFF axes must include Y and X; received {axes!r}.")
+    return axes
+
+
+def standardized_czyx_shape(shape, axes, axes_override=None, time_index=0):
+    axes = _czyx_layout(shape, axes, axes_override, time_index)
+    return tuple(shape[axes.index(axis)] if axis in axes else 1 for axis in "CZYX")
+
+
+def standardize_to_czyx(data, axes, axes_override=None, time_index=0):
+    axes = _czyx_layout(data.shape, axes, axes_override, time_index)
+    selection = tuple(
+        slice(None) if axis in "CZYX" else time_index if axis == "T" else 0
+        for axis in axes
+    )
+    data = data[selection]
+    axes = "".join(axis for axis in axes if axis in "CZYX")
 
     if "Z" not in axes:
         data = np.expand_dims(data, axis=0)
@@ -257,9 +130,9 @@ def standardize_to_czyx(data, axes, axes_override=None, time_index=0):
     return np.ascontiguousarray(np.transpose(data, order)), axes
 
 
-def load_tiff_czyx(path, axes_override=None, time_index=0):
+def load_tiff_czyx(path, axes_override=None, time_index=0, *, series_index=0):
     with tifffile.TiffFile(path) as tif:
-        series = tif.series[0]
+        series = tif.series[series_index]
         reported_shape = tuple(series.shape)
         reported_axes = str(series.axes)
         dtype = str(series.dtype)
