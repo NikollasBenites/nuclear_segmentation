@@ -31,19 +31,20 @@ class DisplayPopulation:
     accepted: frozenset
 
 
-def display_population(index, review, query):
+def display_population(index, review, query, *, scope=None, reviewed=False):
     """Read sparse intersections, including overlaps with nonaccepted candidates."""
     nuclei, cytoplasmic, accepted = set(), set(), set()
     for label, row in index.nuclei.items():
         target = row.accepted_cytoplasmic_id
-        if (row.auto_class not in query.classes
+        if ((scope is not None and label not in scope)
+                or row.auto_class not in query.classes
                 or (query.reason and row.classification_reason != query.reason)
                 or (query.multiple and (target is None or index.objects[target].accepted_count < 2))
                 or (query.review and review.status(index.result, label) != query.review)):
             continue
         nuclei.add(label)
         cytoplasmic.update(index.by_nucleus[label])
-        if target is not None:
+        if target is not None and not reviewed:
             accepted.add(target)
     # A valid manual target may have no spatial intersection at all.
     if review and review.records:
@@ -239,15 +240,17 @@ class AssociationDisplayControls(QObject):
     def invalidate(self):
         self._cache = None
 
-    def effects(self, population, isolated):
+    def effects(self, population, isolated, *, scope=None):
         if isolated is not None:
             return isolated, 0., None
         if population is None:
             return {}, 0., None
         masks = {}
-        if self.constrained:
+        if self.constrained or scope is not None:
             masks["nuclear"] = population.nuclei
-        if self.cytoplasmic.currentData():
+        if scope is not None and scope.cytoplasmic is not None:
+            masks["cytoplasmic"] = scope.cytoplasmic
+        elif self.cytoplasmic.currentData():
             masks["cytoplasmic"] = population.cytoplasmic
         background_alpha = self.dim.value() / 100 if self.mode.currentData() == "dim" else 0.
         return masks, background_alpha, population.accepted if "cytoplasmic" in masks else None

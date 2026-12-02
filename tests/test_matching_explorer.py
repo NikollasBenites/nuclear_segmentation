@@ -181,7 +181,8 @@ def test_matching_qc_refresh_without_matching_workspace(window_pair, qapp):
     panel.graphs.click()
     plots = window.context_panel.quality_control_page
     canvas = plots.canvas
-    assert window.graph_window.isVisible() and plots.category.currentText() == "Matching"
+    assert not window.graph_window.isVisible() and plots.category.currentText() == "Matching"
+    assert window.results.currentWidget() is window.results.graph_page
     assert "not been executed" in plots.status.text()
     assert plots.ns.get("segmentation_volume") is None
     context = state.matching_pair
@@ -214,7 +215,7 @@ def test_matching_qc_refresh_without_matching_workspace(window_pair, qapp):
     state.set_filtering_result(saved)
     _wait(qapp, lambda: canvas.isVisible())
     assert plots._matching_data.result is changed
-    window.graph_window.hide()
+    window.toggle_results_action.setChecked(False)
     renders = plots.render_count
     failed = context.begin()
     context.fail(failed, "example failure")
@@ -458,7 +459,7 @@ def test_targeted_picks_and_read_only_appearance(window_pair):
                 assert not window.viewer_toolbar.activate_tool(tool)
         panel.opacity["nuclear"].setValue(39)
         assert edge.opacity == .39
-        assert marks["nuclear", 7][1].opacity == pytest.approx(.39 * (.4 if dimensions == 3 else 1.))
+        assert marks["nuclear", 7][1].opacity == pytest.approx(.90)
         panel.visibility["nuclear"].setChecked(False)
         assert not edge.visible and not marks["nuclear", 7][1].visible
         panel.visibility["nuclear"].setChecked(True)

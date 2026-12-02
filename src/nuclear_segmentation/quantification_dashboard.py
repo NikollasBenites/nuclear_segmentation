@@ -1,18 +1,23 @@
 """Read-only results from published session and association records."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from math import isfinite
 
 from qtpy.QtCore import Qt, QSignalBlocker
-from qtpy.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from qtpy.QtGui import QColor
+from qtpy.QtWidgets import QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from . import matched_quantification
 from .analysis_objectives import ASSOCIATION_ANALYSIS, SESSION_ANALYSIS
 from .association_review import STATES, reviewed_outcomes
+from .association_display import DisplayCriteria, REASON_LABELS
+from .automatic_matching import COLORS
+from .compartment_dashboard import CompartmentDashboard
+from .design_system import current_colors
 from .matching_pair import MATCHING_ROLES
-from .ui_layout import fit_combo_text
-from .visual_components import MetricGrid, StatusIndicator, action, note
+from .ui_layout import ElidedComboBox, add_stacked_combo_row
+from .visual_components import MetricGrid, ProportionBar, StatusIndicator, action, note
 
 
 TITLE = "Quantification Dashboard"
@@ -24,6 +29,50 @@ class Report:
     message: str
     metrics: tuple = ()
     detail: tuple = ()
+
+
+@dataclass(frozen=True)
+class PairScope:
+    title: str
+    result: object
+    nuclei: frozenset
+    cytoplasmic: frozenset | None = None
+    reviewed: bool = False
+    criteria: DisplayCriteria | None = None
+    targets: dict | None = None
+
+
+def section(layout, title):
+    label = note(title)
+    label.setObjectName("sectionTitle")
+    layout.addWidget(label)
+
+
+def proportion(count, denominator):
+    return f"{count:,} · {count / denominator:.1%}" if denominator else f"{count:,} · —"
+
+
+class PairSections(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.columns = QWidget(), QWidget()
+        self.layouts = tuple(QVBoxLayout(column) for column in self.columns)
+        for layout in self.layouts:
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.wide = None
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        wide = event.size().width() >= 910
+        if wide != self.wide:
+            self.wide = wide
+            self.grid.addWidget(self.columns[0], 0, 0)
+            self.grid.addWidget(self.columns[1], 0 if wide else 1, 1 if wide else 0)
+            self.grid.setColumnStretch(0, 5 if wide else 1)
+            self.grid.setColumnStretch(1, 4 if wide else 0)
 
 
 def number(value, units=""):
@@ -166,8 +215,10 @@ class QuantificationDashboard(QWidget):
         self._pair_key = None
         self._pair_metrics_key = None
         self._pair_metrics = None
+        self._eligible_ids = frozenset()
         self._pair_error = ""
         self._classifications = {}
+        self._members = {}
         self._rendered = None
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 4, 6, 4)
@@ -181,7 +232,7 @@ class QuantificationDashboard(QWidget):
         self.interpretation = QComboBox()
         self.interpretation.setAccessibleName("Association result interpretation")
         self.interpretation.addItems(("Automatic", "Reviewed"))
-        self.interpretation.currentTextChanged.connect(self.refresh)
+        self.interpretation.currentTextChanged.connect(self.change_interpretation)
         header.addWidget(self.interpretation)
         header.addStretch(1)
         self.expand = action("Expand", "expand")
@@ -189,7 +240,7 @@ class QuantificationDashboard(QWidget):
         header.addWidget(self.expand)
         header.addWidget(self.detach)
 
-        scroll = QScrollArea()
+        scroll = self.scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         root.addWidget(scroll, 1)
@@ -204,11 +255,10 @@ class QuantificationDashboard(QWidget):
         form.setContentsMargins(0, 0, 0, 0)
         self.selectors = {}
         for role in MATCHING_ROLES:
-            combo = self.selectors[role] = QComboBox()
+            combo = self.selectors[role] = ElidedComboBox()
             combo.setAccessibleName(f"Dashboard {role} session")
-            fit_combo_text(combo)
             combo.activated.connect(lambda _, role=role: self.select_pair(role))
-            form.addRow(role.title(), combo)
+            add_stacked_combo_row(form, f"{role.title()} session", combo)
         layout.addWidget(self.pair_controls)
         self.status = StatusIndicator()
         layout.addWidget(self.status)
@@ -232,8 +282,46 @@ class QuantificationDashboard(QWidget):
         window.mask_display.population_changed.connect(self.present_population)
         layout.addWidget(self.values)
         layout.addWidget(self.exclusion_cards)
-        self.compartment_text = note()
-        layout.addWidget(self.compartment_text)
+        self.pair_sections = QWidget()
+        pair_layout = QVBoxLayout(self.pair_sections)
+        pair_layout.setContentsMargins(0, 0, 0, 0)
+        section(pair_layout, "Active display filter")
+        filter_row = QHBoxLayout()
+        self.active_filter = note()
+        filter_row.addWidget(self.active_filter, 1)
+        self.filter_mode = QComboBox()
+        self.filter_mode.setAccessibleName("Outside the selected population")
+        self.filter_mode.addItems(("Hide", "Dim"))
+        self.filter_mode.currentIndexChanged.connect(window.matching_display.panel.display_controls.mode.setCurrentIndex)
+        filter_row.addWidget(self.filter_mode)
+        self.reset_filter = action("Reset", "reset")
+        self.reset_filter.clicked.connect(self.reset_display_filter)
+        filter_row.addWidget(self.reset_filter)
+        pair_layout.addLayout(filter_row)
+        self.pair_grids = {}
+        self.pair_headings = {}
+        groups = PairSections()
+        pair_layout.addWidget(groups)
+        for key, title in (("overview", "Population overview"), ("classification", "Automatic classification"),
+                           ("reasons", "No-match reasons"), ("multiple", "Multiple associations"),
+                           ("quantification", "Quantification")):
+            group = self.pair_headings[key] = QWidget()
+            group_layout = QVBoxLayout(group)
+            group_layout.setContentsMargins(0, 0, 0, 0)
+            section(group_layout, title)
+            if key == "classification":
+                self.proportions = ProportionBar()
+                group_layout.addWidget(self.proportions)
+            grid = self.pair_grids[key] = MetricGrid()
+            group_layout.addWidget(grid)
+            groups.layouts[int(key in {"multiple", "quantification"})].addWidget(group)
+        self.class_heading = self.pair_headings["classification"].layout().itemAt(0).widget()
+        self.pair_note = note()
+        pair_layout.addWidget(self.pair_note)
+        layout.addWidget(self.pair_sections)
+        window.matching_display.population_changed.connect(self.present_pair_population)
+        self.compartments = CompartmentDashboard(window, self.show_intensity_measurements)
+        layout.addWidget(self.compartments)
         self.detail = note()
         layout.addWidget(self.detail)
         layout.addStretch(1)
@@ -242,6 +330,10 @@ class QuantificationDashboard(QWidget):
         mode = ASSOCIATION_ANALYSIS if index else SESSION_ANALYSIS
         self.window.set_analysis_mode(mode)
         self.window.set_workflow("quantification")
+        self.refresh(force=True)
+
+    def change_interpretation(self):
+        self.window.matching_display.clear_dashboard_scope()
         self.refresh(force=True)
 
     def select_pair(self, role):
@@ -256,6 +348,19 @@ class QuantificationDashboard(QWidget):
         if results.dashboard_window.isVisible():
             results.dashboard_window.close()
 
+    def show_intensity_measurements(self):
+        results = self.window.results
+        results.setTabVisible(results.indexOf(results.pages["measurements"]), True)
+        self.show_measurements()
+        model = results.measurement_model
+        definitions = self.window.project_state.filtering_result.get("intensity_definitions", ())
+        if model.frame is not None and definitions and len(model.frame):
+            column = model.frame.columns.get_loc(definitions[0]["column"]) + 1
+            model.parent().scrollTo(model.index(0, column))
+
+    def reveal_compartments(self):
+        self.scroll.ensureWidgetVisible(self.compartments.summary, 0, 8)
+
     def activate_nuclear(self):
         state = self.window.project_state
         owner = state.matching_pair.session_id("nuclear")
@@ -269,12 +374,17 @@ class QuantificationDashboard(QWidget):
         for role, combo in self.selectors.items():
             source = display.panel.selectors[role]
             with QSignalBlocker(combo):
-                combo.clear()
-                for index in range(source.count()):
-                    combo.addItem(source.itemText(index), source.itemData(index))
-                    combo.setItemData(index, source.itemData(index, Qt.ItemDataRole.ToolTipRole), Qt.ItemDataRole.ToolTipRole)
-                combo.setCurrentIndex(source.currentIndex())
-                combo.setToolTip(display.panel.summaries[role].text())
+                entries = tuple((source.itemText(i), source.itemData(i), source.itemData(i, Qt.ItemDataRole.ToolTipRole))
+                                for i in range(source.count()))
+                if entries != getattr(combo, "_entries", None):
+                    combo._entries = entries
+                    combo.clear()
+                    for index, (text, data, tooltip) in enumerate(entries):
+                        combo.addItem(text, data)
+                        combo.setItemData(index, tooltip, Qt.ItemDataRole.ToolTipRole)
+                if combo.currentIndex() != source.currentIndex():
+                    combo.setCurrentIndex(source.currentIndex())
+                combo.setToolTip(combo.currentText())
                 combo.setEnabled(source.isEnabled())
 
     def association_report(self, state):
@@ -283,6 +393,7 @@ class QuantificationDashboard(QWidget):
         if result is None:
             self._pair_key = self._pair_metrics_key = None
             self._classifications = {}
+            self._members = {}
             self._pair_metrics = None
             return pair_report(state, self.interpretation.currentText(), None, None, "")
         key = state.session_revision().project_id, id(result), len(pair.review.events)
@@ -290,6 +401,26 @@ class QuantificationDashboard(QWidget):
             outcomes = tuple(reviewed_outcomes(result, pair.review))
             counts = Counter(status for _, status, _ in outcomes)
             links = Counter(target for _, status, target in outcomes if status == "Matched")
+            automatic, reasons, manual = defaultdict(set), defaultdict(set), defaultdict(set)
+            multiple_ids, shared_objects = set(), set()
+            manual_multiple_ids, manual_objects = set(), set()
+            for row, status, target in outcomes:
+                label = row.nuclear_id
+                automatic[row.auto_class].add(label)
+                manual[status].add(label)
+                if row.auto_class == "NO_MATCH":
+                    reasons[row.classification_reason].add(label)
+                if row.accepted_cytoplasmic_id is not None and result.associations[row.accepted_cytoplasmic_id].multiple:
+                    multiple_ids.add(label)
+                    shared_objects.add(row.accepted_cytoplasmic_id)
+                if status == "Matched" and links[target] > 1:
+                    manual_multiple_ids.add(label)
+                    manual_objects.add(target)
+            self._members = dict(Automatic=automatic, Reviewed=manual, reasons=reasons,
+                                 multiple=multiple_ids, manual_multiple=manual_multiple_ids,
+                                 shared=frozenset(shared_objects), manual_shared=frozenset(manual_objects),
+                                 cytoplasmic=frozenset(result.associations), all=frozenset(result.statistics.nuclear_voxels),
+                                 reviewed_targets={row.nuclear_id: target for row, status, target in outcomes if status == "Matched"})
             self._classifications = {
                 "Automatic": (dict(result.class_counts), result.multiple_objects),
                 "Reviewed": ({status: counts[status] for status in (*STATES, "Requires Review")},
@@ -303,11 +434,13 @@ class QuantificationDashboard(QWidget):
         metrics_key = key, state.active_session_id, id(q), state.quantification_is_current
         if metrics_key != self._pair_metrics_key:
             self._pair_metrics = None
+            self._eligible_ids = frozenset()
             try:
                 _, verified = matched_quantification.current_inputs(state)
                 volume = verified["roi_effective_volume_mm3"]
                 outcomes = reviewed_outcomes(result, pair.review) if outcomes is None else outcomes
                 self._pair_metrics = matched_quantification.metrics(result, outcomes, volume)
+                self._eligible_ids = frozenset(verified["retained_mask_ids"])
                 self._pair_error = ""
             except ValueError as error:
                 self._pair_error = str(error)
@@ -334,15 +467,15 @@ class QuantificationDashboard(QWidget):
             self.scope.setCurrentIndex(int(context.association))
         self.interpretation.setVisible(context.association)
         self.pair_controls.setVisible(context.association)
+        self.pair_sections.setVisible(context.association and state.matching_pair.current_result is not None)
         self.recover.setVisible(context.association and state.matching_pair.session_id("nuclear") is not None
                                 and state.active_session_id != state.matching_pair.session_id("nuclear"))
         self.measurements.setVisible(not context.association)
         self.measurements.setEnabled(state.filtering_is_current)
         self.compartment.setVisible(context.association or context.nuclear)
-        cached = window._compartment_readout
-        compartment_text = cached[1] if cached is not None and cached[0] == window.compartment_readout_key() else ""
-        self.compartment_text.setText(compartment_text)
-        self.compartment_text.setVisible(bool(compartment_text))
+        self.compartments.setVisible(context.association or context.nuclear)
+        if context.association or context.nuclear:
+            self.compartments.refresh(association=context.association)
         if context.association:
             self.sync_pair_selectors()
             report = self.association_report(state)
@@ -359,15 +492,23 @@ class QuantificationDashboard(QWidget):
         if self._measurement_summary:
             details += (("Measurement population", "Retained objects"),)
             details += self._measurement_summary if not basic else self._measurement_summary[:1]
-        new = report, details, id(current), id(state.quantification_result), state.quantification_is_current
+        new = (report, details, id(current), id(state.segmentation_result), id(state.quantification_result), state.quantification_is_current,
+               self._pair_key if context.association else None, self.interpretation.currentText(), current_colors())
         if new == self._rendered:
             return
         self._rendered = new
         self.status.show_status(report.status, f"{report.status} · {report.message}")
         display_metrics = []
-        for title, value in report.metrics:
+        for title, value in (() if context.association else report.metrics):
             key = "retained" if title.startswith("Retained ") else "excluded" if title.startswith("Excluded ") else None
-            if current is not None and current.get("properties") is not None and key:
+            if not context.association and title == "Total masks" and state.segmentation_is_current:
+                record = state.segmentation_result
+                def show_total(_):
+                    if record is state.segmentation_result and state.segmentation_is_current:
+                        window.segmentation.ensure_comparison("edited")
+                        window.mask_display.show_population("Total masks", "total", record)
+                display_metrics.append((title, value, show_total))
+            elif current is not None and current.get("properties") is not None and key:
                 display_metrics.append((title, value, lambda _, t=title, k=key: window.mask_display.show_population(t, k, current)))
             else:
                 display_metrics.append((title, value))
@@ -381,8 +522,102 @@ class QuantificationDashboard(QWidget):
                     cards.append((title, number(q[key]), lambda _, t=title, k=key: window.mask_display.show_population(t, k, current)))
         self.exclusion_cards.set_metrics(cards)
         self.present_population(window.mask_display.population_title)
+        if context.association:
+            self.render_pair(state.matching_pair.current_result, report)
         self.detail.setText("\n".join(f"{label} · {value}" for label, value in details))
-        self.detail.setVisible(bool(details))
+        self.detail.setVisible(bool(details) and not context.association)
+
+    def render_pair(self, result, report):
+        self.pair_sections.setVisible(result is not None)
+        if result is None:
+            return
+        view = self.interpretation.currentText()
+        reviewed = view == "Reviewed"
+        groups, multiple = self._classifications[view]
+        members = self._members
+        metrics = dict(report.metrics)
+        all_nuclei, all_cytoplasmic = members["all"], members["cytoplasmic"]
+        match_key = "Matched" if reviewed else "MATCH"
+        self.class_heading.setText("Manual review outcomes" if reviewed else "Automatic classification")
+
+        def card(title, value, ids, cytoplasmic=None, color=None, *, scope_title=None, criteria=None):
+            scope = PairScope(scope_title or title, result, frozenset(ids), cytoplasmic, reviewed, criteria,
+                              members["reviewed_targets"] if reviewed else None)
+            return title, value, lambda _: self.inspect_pair_population(scope), color
+
+        overview = [card("Nuclei classified", metrics["Nuclei classified"], all_nuclei, all_cytoplasmic),
+                    card("Retained cytoplasmic objects", metrics["Retained cytoplasmic objects"], (), all_cytoplasmic)]
+        eligible = metrics["Eligible nuclei"]
+        overview.append(("Eligible nuclei", eligible) if eligible == "Unavailable"
+                        else card("Eligible nuclei", eligible, self._eligible_ids))
+        colors = {name: QColor.fromRgbF(*color) for name, color in COLORS.items()}
+        theme = current_colors()
+        if reviewed:
+            colors = dict(zip((*STATES, "Requires Review"), (theme.neutral, theme.success, theme.destructive,
+                                                            theme.warning, theme.analysis), strict=True))
+        classification = [card(name, proportion(count, len(all_nuclei)), members[view][name], color=colors[name],
+                               scope_title="Matched nuclei" if name == match_key else None,
+                               criteria=DisplayCriteria(frozenset(COLORS), review=name) if reviewed else DisplayCriteria(frozenset({name})))
+                          for name, count in groups.items()]
+        self.proportions.setAccessibleName(self.class_heading.text() + " proportions")
+        self.proportions.set_pieces((count, colors[name]) for name, count in groups.items())
+        reasons = [] if reviewed else [card(REASON_LABELS.get(name, name.replace("_", " ").capitalize()),
+                                            proportion(count, groups["NO_MATCH"]), members["reasons"][name],
+                                            criteria=DisplayCriteria(frozenset({"NO_MATCH"}), reason=name))
+                                       for name, count in result.no_match_reason_counts.items()]
+        shared = members["manual_multiple" if reviewed else "multiple"]
+        shared_objects = members["manual_shared" if reviewed else "shared"]
+        quantitative = [card("Matched nuclei", metrics["Matched nuclei"], members[view][match_key],
+                             criteria=DisplayCriteria(frozenset(COLORS), review="Matched") if reviewed
+                             else DisplayCriteria(frozenset({"MATCH"})))]
+        quantitative.extend((title, metrics[title]) for title in ("Matched fraction", "Total nuclear density",
+                                                                  "Matched nuclear density", "Effective nuclear sampling volume"))
+        for key, cards in (("overview", overview), ("classification", classification), ("reasons", reasons),
+                           ("multiple", [card("Multiple associations", f"{multiple:,} objects · {len(shared):,} nuclei",
+                                              shared, shared_objects,
+                                              criteria=None if reviewed else DisplayCriteria(frozenset(COLORS), multiple=True))]),
+                           ("quantification", quantitative)):
+            self.pair_grids[key].set_metrics(cards)
+            self.pair_headings[key].setVisible(bool(cards))
+            for index, metric in enumerate(cards):
+                if len(metric) > 2:
+                    title = metric[0]
+                    self.pair_grids[key].cards[index].setProperty("scopeTitle", "Matched nuclei" if title == match_key else title)
+        self.pair_note.setText("Classification percentages use all classified nuclei. No-match reasons use NO_MATCH nuclei. "
+                               "Matched fraction uses eligible nuclei. Densities use the effective sampling volume.")
+        self.present_pair_population()
+
+    def inspect_pair_population(self, scope):
+        self.window._restore_occupancy_display()
+        self.window.matching_display.inspect_dashboard_scope(scope)
+
+    def reset_display_filter(self):
+        display = self.window.matching_display
+        display.clear_dashboard_scope(render=False)
+        controls = display.panel.display_controls
+        with QSignalBlocker(controls):
+            controls.cytoplasmic.setCurrentIndex(0)
+        controls.apply_filters()
+
+    def present_pair_population(self):
+        display = self.window.matching_display
+        scope = display.dashboard_scope
+        controls = display.panel.display_controls
+        title = scope.title if scope is not None else ""
+        if scope is not None:
+            count = (f"{len(scope.cytoplasmic):,} cytoplasmic objects" if title == "Retained cytoplasmic objects"
+                     else f"{len(scope.nuclei):,} nuclei")
+            label = f"{title} · {count}"
+        else:
+            label = (("Custom display filter" if controls.constrained or controls.cytoplasmic.currentData()
+                      else "All populations") + "\n" + controls.summary.text())
+        self.active_filter.setText(label)
+        with QSignalBlocker(self.filter_mode):
+            self.filter_mode.setCurrentIndex(controls.mode.currentIndex())
+        for grid in self.pair_grids.values():
+            for card in grid.cards:
+                if isinstance(card, QPushButton):
+                    card.setChecked(bool(title) and card.property("scopeTitle") == title)
 
     def present_population(self, title):
         for grid in (self.values, self.exclusion_cards):

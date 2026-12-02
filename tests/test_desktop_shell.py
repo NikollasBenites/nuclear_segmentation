@@ -236,6 +236,8 @@ def test_quality_control_uses_one_persistent_plot_widget(window, qapp):
     assert plots.isVisible()
     assert window.results.currentWidget() is window.results.graph_page
     window.context_panel.show_graphs_button.click()
+    assert graphs.isHidden() and window.results.currentWidget() is window.results.graph_page
+    window.results.graph_detach.click()
     assert graphs.isVisible() and graphs.parent() is window
     assert "no current segmentation" in plots.status.text().lower()
     canvas, toolbar = plots.canvas, plots.toolbar
@@ -253,7 +255,8 @@ def test_quality_control_uses_one_persistent_plot_widget(window, qapp):
     graphs.close()
     assert graphs.isHidden()
     window.context_panel.show_graphs_button.click()
-    assert window.graph_window is graphs and graphs.isVisible()
+    assert window.graph_window is graphs and graphs.isHidden()
+    window.results.graph_detach.click()
     window.embedding.viewer.add_image(np.ones((2, 3, 4)))
     assert window.close_project(confirm=False)
     assert graphs.isHidden() and not plots.z_profile

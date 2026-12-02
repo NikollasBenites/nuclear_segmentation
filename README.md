@@ -37,8 +37,9 @@ The package contains Python scripts only; no notebooks are required or bundled.
 - In **Association Analysis → Automatic Matching**, open **Association Display** in the viewer sidebar. Select any combination of MATCH, AMBIGUOUS, and NO_MATCH, then refine by no-match reason, manual review status, or multiple associations. **Hide** removes other masks from view. **Dim** keeps them visible at a percentage of their layer opacity.
 - Use the **Matching Results** cards to inspect a class, a reason, or multiple associations. Open **Retained objects** and **Candidates** in **Results / Preview** to inspect nuclear or cytoplasmic rows. **Ambiguous Only** scopes the viewer to automatic ambiguity. Choose **Nuclear-first → Automatic Classification → AMBIGUOUS** to navigate that class with **Previous** and **Next**.
 - **Focus Selected Object** centers the current object. **Isolate** temporarily overrides display filters. **Restore Display** returns to the previous filtering, and **Reset Display** restores the Association Display defaults.
+- Open **Quantification** to inspect **Total masks** for the active session or switch to **Selected Pair** for exact automatic and reviewed populations. Click an active card again to restore the preceding display. **Inspect compartment measurements** opens the occupancy and intensity dashboard. **Show Graphs** opens the docked Results / Preview workspace with Expand and Detach controls.
 
-[Phase 3F interface and validation guide](PHASE_3F_VISUAL_DESIGN_AND_UX.md)
+[Phase 3F.1 usage, screenshots, and verification](PHASE_3F_1_NATIVE_VALIDATION_REFINEMENTS.md) · [Phase 3F interface and validation guide](PHASE_3F_VISUAL_DESIGN_AND_UX.md)
 
 ## Version 1.0.0: compact desktop interface
 

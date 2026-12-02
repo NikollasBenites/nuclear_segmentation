@@ -58,6 +58,8 @@ class CandidateExplorer(QWidget):
         form.setContentsMargins(0, 0, 0, 0)
         self.minimum_fraction = 0.0
         self.dashboard_population = None
+        self.exact_population = False
+        self.context_label = None
         self.accepted = QComboBox()
         self.accepted.setAccessibleName("Accepted cytoplasmic association")
         self.accepted.addItems(["Any accepted count", "Zero accepted", "One accepted"])
@@ -133,15 +135,26 @@ class CandidateExplorer(QWidget):
             button.clicked.connect(lambda _, d=delta: view.selectRow(view.currentIndex().row() + d))
         return view, buttons
 
-    def focus_population(self, labels):
-        if labels != self.dashboard_population:
+    def focus_population(self, labels, *, exact=False):
+        if labels != self.dashboard_population or exact != self.exact_population:
             self.dashboard_population = labels
+            self.exact_population = exact
+            self.context_label = None
+            self._filter()
+
+    def focus_context(self, label):
+        context = label if label not in self.dashboard_population else None
+        if context != self.context_label:
+            self.context_label = context
             self._filter()
 
     def _update_navigation(self):
         row, total = self.objects.currentIndex().row(), self.objects.model().rowCount()
-        self.position.setText(f"{row + 1} of {total:,} filtered nuclei · ID {self.nucleus}" if self.nucleus is not None
-                              else f"{total:,} nuclei match the inspection filters")
+        if self.nucleus is not None and self.nucleus == self.context_label:
+            self.position.setText(f"ID {self.nucleus} · Outside the selected population")
+        else:
+            self.position.setText(f"{row + 1} of {total:,} displayed nuclei · ID {self.nucleus}" if self.nucleus is not None
+                                  else f"{total:,} nuclei match the inspection filters")
         for table, (previous, following) in (self.object_nav, self.candidate_nav):
             pos = table.currentIndex().row()
             previous.setEnabled(pos > 0)
@@ -154,6 +167,8 @@ class CandidateExplorer(QWidget):
             return
         self.awaiting_choice = False
         self.dashboard_population = None
+        self.exact_population = False
+        self.context_label = None
         self.result, self.decisions = result, review
         self.by_nucleus = defaultdict(dict)
         self.linked = defaultdict(list)
@@ -170,6 +185,12 @@ class CandidateExplorer(QWidget):
         rows = []
         for r in self.result.nuclei if self.result else ():
             ids = self.by_nucleus[r.nuclear_id]
+            if self.exact_population:
+                if r.nuclear_id in self.dashboard_population or r.nuclear_id == self.context_label:
+                    status = self.decisions.status(self.result, r.nuclear_id)
+                    rows.append((r.nuclear_id, r.auto_class, len(ids), tuple(sorted(ids)), status,
+                                 int(r.accepted_cytoplasmic_id is not None)))
+                continue
             count = self.accepted.currentIndex()
             if count and count - 1 != int(r.accepted_cytoplasmic_id is not None):
                 continue

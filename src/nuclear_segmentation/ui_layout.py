@@ -4,7 +4,7 @@ from qtpy.QtGui import QAction, QPainter
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QFormLayout, QScrollArea, QSizePolicy, QLabel,
     QPushButton, QAbstractButton, QTabWidget, QMenu, QStyle, QComboBox, QLineEdit, QToolBar,
-    QToolTip,
+    QStyleOptionComboBox, QStylePainter, QToolTip,
 )
 
 from .combo_popup import configure_combo_popup
@@ -23,6 +23,19 @@ class ElidedLabel(QLabel):
         painter = QPainter(self)
         self.style().drawItemText(painter, rect, self.alignment(), self.palette(),
                                   self.isEnabled(), text, self.foregroundRole())
+
+
+class ElidedComboBox(QComboBox):
+    def paintEvent(self, event):
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        text_area = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option,
+                                                QStyle.SubControl.SC_ComboBoxEditField, self)
+        option.currentText = self.fontMetrics().elidedText(option.currentText, Qt.TextElideMode.ElideMiddle,
+                                                           max(0, text_area.width() - 4))
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
 
 
 class _ComboTextFit(QObject):

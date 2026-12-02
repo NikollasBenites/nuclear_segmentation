@@ -11,9 +11,9 @@ from qtpy.QtWidgets import (
     QStackedWidget, QTableView, QVBoxLayout, QWidget,
 )
 
-from .association_display import AssociationDisplayControls, DEFAULT_DIM, DisplayCriteria, REASON_LABELS
+from .association_display import AssociationDisplayControls, DEFAULT_DIM, DisplayCriteria, REASON_LABELS, display_population
 from .automatic_matching import COLORS, MatchingSettings
-from .matching_appearance import MaskAppearance, appearance_control, relationships
+from .matching_appearance import HIGHLIGHT_OPACITIES, MaskAppearance, appearance_control, relationships
 from .candidate_explorer import CandidateExplorer
 from .matching_explorer import AssociationExplorer, ResultSelection
 from .matching_inspection import MatchingInspection, add_population, focus_population
@@ -136,6 +136,24 @@ class MatchingPanel(QWidget):
         self.class_colors = QCheckBox("Class colors")
         self.class_colors.setToolTip("Color nuclei by their automatic classifications.")
         visualization.addWidget(self.class_colors)
+        highlights = CollapsibleSection("highlights", "Highlight Appearance", expanded=False)
+        highlight_layout = QVBoxLayout()
+        self.highlight_controls = {}
+        for kind, default in HIGHLIGHT_OPACITIES.items():
+            label = QLabel(f"{kind.title()} highlight opacity")
+            control = self.highlight_controls[kind] = QSpinBox()
+            control.setRange(0, 100)
+            control.setValue(default)
+            control.setSuffix("%")
+            control.setAccessibleName(label.text())
+            label.setBuddy(control)
+            highlight_layout.addWidget(label)
+            highlight_layout.addWidget(control)
+        reset = action("Reset Highlight Appearance", "reset")
+        reset.clicked.connect(self.reset_highlight_appearance)
+        highlight_layout.addWidget(reset)
+        highlights.set_content_layout(highlight_layout)
+        visualization.addWidget(highlights)
         self.pick_target = QComboBox()
         self.pick_target.setAccessibleName("Mask selection target")
         self.pick_target.addItems(["Nuclear", "Cytoplasmic"])
@@ -271,7 +289,7 @@ class MatchingPanel(QWidget):
                 control.setCurrentIndex(0)
         with QSignalBlocker(ui.multiple):
             ui.multiple.setChecked(False)
-        ui.dashboard_population = None
+        ui.focus_population(None)
         self.display_overlap.setValue(0)
         self.explorer._filter()
         ui._filter()
@@ -280,6 +298,13 @@ class MatchingPanel(QWidget):
         self.reset_mask_options()
         self.display_controls.restore_options()
         self.display_controls.apply_filters()
+
+    def highlight_opacities(self):
+        return {kind: control.value() for kind, control in self.highlight_controls.items()}
+
+    def reset_highlight_appearance(self):
+        for kind, value in HIGHLIGHT_OPACITIES.items():
+            self.highlight_controls[kind].setValue(value)
 
     def reset_mask_options(self):
         with QSignalBlocker(self.class_colors):
@@ -297,11 +322,17 @@ class MatchingPanel(QWidget):
             "mode": controls.mode.currentData(), "dim_percent": controls.dim.value(),
             "related": bool(controls.cytoplasmic.currentData()),
             "classified": self.class_colors.isChecked(),
+            "highlights": self.highlight_opacities(),
             **{role: [self.styles[role].currentIndex(), self.visibility[role].isChecked(),
                       self.opacity[role].value()] for role in MATCHING_ROLES},
         }
 
     def apply_appearance_options(self, options):
+        highlights = options.get("highlights", {})
+        for kind, default in HIGHLIGHT_OPACITIES.items():
+            value = highlights.get(kind) if isinstance(highlights, dict) else None
+            with QSignalBlocker(self.highlight_controls[kind]):
+                self.highlight_controls[kind].setValue(value if type(value) is int and 0 <= value <= 100 else default)
         self.reset_mask_options()
         self.display_controls.apply_filters()
         for role in MATCHING_ROLES:
@@ -343,6 +374,7 @@ class MatchingDisplay(QObject):
 
 
     legend_changed = Signal(object)
+    population_changed = Signal()
     results_presented = Signal()
 
     def __init__(self, viewer, state, panel, session_display, parent=None):
@@ -368,6 +400,9 @@ class MatchingDisplay(QObject):
         self._isolated_ids = None
         self._pick_ids = {}
         self._dashboard_query = None
+        self._dashboard_previous = None
+        self.dashboard_scope = None
+        self._scope_cache = None
         self.renderer = MaskAppearance(viewer, state)
         self.inspection = MatchingInspection(self)
         viewer.mouse_drag_callbacks.append(self._pick)
@@ -377,6 +412,8 @@ class MatchingDisplay(QObject):
         panel.table.selectionModel().currentRowChanged.connect(self._result_row)
         for box in panel.styles.values():
             box.currentIndexChanged.connect(self.render)
+        for control in panel.highlight_controls.values():
+            control.valueChanged.connect(self.render)
         panel.explorer_mode.currentIndexChanged.connect(self._explorer_changed)
         panel.candidate_explorer.changed.connect(self.render)
         panel.candidate_explorer.focus_requested.connect(self._focus_candidate)
@@ -407,6 +444,8 @@ class MatchingDisplay(QObject):
             panel.opacity[role].valueChanged.connect(lambda value, role=role: self._set_opacity(role, value))
 
     def _review_changed(self):
+        if self.dashboard_scope is not None and self.dashboard_scope.reviewed:
+            self.clear_dashboard_scope(render=False)
         self.panel.display_controls.invalidate()
         ui = self.panel.candidate_explorer
         if self._active and ui.result is self._pair.current_result:
@@ -417,6 +456,7 @@ class MatchingDisplay(QObject):
         if self._active == active:
             return
         if not active:
+            self.clear_dashboard_scope()
             self._save_location()
         self._active = active
         if active:
@@ -545,10 +585,15 @@ class MatchingDisplay(QObject):
                     ui.review_filter.setCurrentIndex(0)
                 if ui.multiple.isChecked() and len(index.by_nucleus[label]) < 2:
                     ui.multiple.setChecked(False)
-                if ui.dashboard_population is not None and label not in ui.dashboard_population:
+                if ui.exact_population:
+                    ui.focus_context(label)
+                elif ui.dashboard_population is not None and label not in ui.dashboard_population:
                     ui.focus_population(None)
-            elif ui.accepted.currentIndex() and ui.accepted.currentIndex() - 1 != min(index.objects[label].accepted_count, 2):
-                ui.accepted.setCurrentIndex(0)
+            else:
+                if ui.dashboard_population is not None:
+                    ui.focus_context(label)
+                elif ui.accepted.currentIndex() and ui.accepted.currentIndex() - 1 != min(index.objects[label].accepted_count, 2):
+                    ui.accepted.setCurrentIndex(0)
             pos = next((i for i, row in enumerate(ui.objects.model().rows) if row[0] == label), None)
             if pos is None:
                 return
@@ -588,6 +633,7 @@ class MatchingDisplay(QObject):
         if self._syncing or not self._active:
             return
         index = self.panel.explorer.index
+        scope = self.dashboard_scope
         focus = isolated = None
         marks = {}
         if index and index.result is self._pair.current_result:
@@ -615,7 +661,7 @@ class MatchingDisplay(QObject):
         outcome = ""
         if focus:
             role, label = focus
-            marks = relationships(index, role, label)
+            marks = relationships(index, role, label, scope.targets if scope is not None and scope.result is index.result else None)
             if isolated is not None:
                 if role == "cytoplasmic" and not self.panel.explorer_mode.currentIndex() and not ui.include.isChecked():
                     marks = {k: v for k, v in marks.items() if v != "candidate"}
@@ -640,12 +686,20 @@ class MatchingDisplay(QObject):
         self._isolated_ids = isolated
         controls = self.panel.display_controls
         population = controls.populations(index, self._pair.review)
-        selected, dim, accepted = controls.effects(population, isolated)
+        if scope is not None and index is not None and scope.result is index.result:
+            if scope.criteria is None or scope.reviewed:
+                if self._scope_cache is None:
+                    self._scope_cache = display_population(index, self._pair.review, controls.criteria,
+                                                           scope=scope.nuclei, reviewed=scope.reviewed)
+                population = self._scope_cache
+        else:
+            scope = None
+        selected, dim, accepted = controls.effects(population, isolated, scope=scope)
         self._pick_ids = {} if dim else selected
         controls.summarize(index, population, focus, isolated, selected, dim,
                            self.panel.visibility["nuclear"].isChecked())
         for card, query in zip(self.panel.result_actions.cards, self.panel.metric_filters, strict=True):
-            card.setChecked(controls.criteria == query)
+            card.setChecked(controls.criteria == query and (scope is None or not scope.reviewed))
         # Offer the opposite inspection direction when it has an applicable correction.
         cross = self.panel.cross_correction
         use_watershed = bool(focus and focus[0] == "cytoplasmic" and self.panel.explorer_mode.currentIndex() == 1)
@@ -669,14 +723,22 @@ class MatchingDisplay(QObject):
                 table.setCurrentIndex(QModelIndex())
                 table.clearSelection()
         if len(self.layers) == 2:
-            classified = self.panel.class_colors.isChecked() or controls.constrained
+            classified = self.panel.class_colors.isChecked() or controls.constrained or scope is not None
             self.renderer.render(self.layers, self.panel.styles, index, classified, marks, isolated,
-                                 selected=selected, background_alpha=dim, accepted=accepted)
+                                 selected=selected, background_alpha=dim, accepted=accepted,
+                                 highlight_opacities=self.panel.highlight_opacities())
+        self.population_changed.emit()
 
     def _display_changed(self):
         if self._active and not self._syncing:
-            if self._dashboard_query != self.panel.display_controls.criteria:
+            scope = self.dashboard_scope
+            controls = self.panel.display_controls
+            if scope is not None and (controls.criteria != self._scope_criteria
+                                      or (scope.cytoplasmic is not None and not controls.cytoplasmic.currentData())):
+                self.clear_dashboard_scope(render=False)
+            if self.dashboard_scope is None and self._dashboard_query != self.panel.display_controls.criteria:
                 self._dashboard_query = None
+                self._dashboard_previous = None
                 self.panel.candidate_explorer.focus_population(None)
             if self._pair.current_result is not None and len(self.layers) != len(MATCHING_ROLES):
                 self.show()
@@ -684,6 +746,8 @@ class MatchingDisplay(QObject):
                 self.render()
 
     def reset_display(self):
+        self.clear_dashboard_scope(render=False)
+        self._dashboard_query = self._dashboard_previous = None
         self._syncing = True
         try:
             self.inspection.reset()
@@ -699,12 +763,20 @@ class MatchingDisplay(QObject):
     def _dashboard_filter(self, query):
         if self.panel.dashboard_result is not self._pair.current_result:
             return
+        if self.dashboard_scope is not None and query == self.dashboard_scope.criteria:
+            self.clear_dashboard_scope()
+            return
+        self.clear_dashboard_scope(render=False)
         self.inspection.reset()
         self.panel.candidate_explorer.isolate.setChecked(False)
         controls = self.panel.display_controls
-        if query == controls.criteria:
-            controls.apply_filters()
+        if query == self._dashboard_query:
+            previous = self._dashboard_previous
+            self._dashboard_query = self._dashboard_previous = None
+            controls.apply_filters(previous.classes, reason=previous.reason, review=previous.review, multiple=previous.multiple)
             return
+        if self._dashboard_query is None:
+            self._dashboard_previous = controls.criteria
         self._dashboard_query = query
         with QSignalBlocker(controls):
             controls.apply_filters(query.classes, reason=query.reason, multiple=query.multiple)
@@ -717,6 +789,75 @@ class MatchingDisplay(QObject):
             ui.focus_population(controls.populations(self.panel.explorer.index, self._pair.review).nuclei)
         self._display_changed()
         self.panel.inspection_table_requested.emit("objects")
+
+    def inspect_dashboard_scope(self, scope):
+        if not self._active or scope.result is not self._pair.current_result:
+            return
+        if self.dashboard_scope is not None and self.dashboard_scope.title == scope.title:
+            self.clear_dashboard_scope()
+            return
+        controls = self.panel.display_controls
+        if self.dashboard_scope is None:
+            self._scope_previous = controls.criteria
+            self._scope_explorer = self.panel.explorer_mode.currentIndex()
+            self._scope_previous_query = self._dashboard_query, self._dashboard_previous
+            self._scope_related = controls.cytoplasmic.currentIndex()
+            ui = self.panel.candidate_explorer if self._scope_explorer else self.panel.explorer
+            self._scope_focus = ((ui.focus_role, ui.focus_id) if self._scope_explorer and ui.focus_id is not None
+                                 else (ui.selection.focus_role, ui.selection.focus_id) if not self._scope_explorer and ui.selection
+                                 else None)
+        self._syncing = True
+        try:
+            self.inspection.reset()
+            self.panel.candidate_explorer.isolate.setChecked(False)
+            self.dashboard_scope = scope
+            self._scope_cache = None
+            self._dashboard_query = None
+            with QSignalBlocker(controls):
+                criteria = scope.criteria or DisplayCriteria(frozenset(COLORS))
+                controls.apply_filters(criteria.classes, reason=criteria.reason, review=criteria.review, multiple=criteria.multiple)
+                controls.cytoplasmic.setCurrentIndex(1)
+            self._scope_criteria = controls.criteria
+            cytoplasmic_first = scope.title in {"Retained cytoplasmic objects", "Multiple associations"}
+            self.panel.explorer_mode.setCurrentIndex(0 if cytoplasmic_first else 1)
+            self.panel.explorer.focus_population(scope.cytoplasmic if cytoplasmic_first else None)
+            self.panel.candidate_explorer.focus_population(scope.nuclei, exact=True)
+        finally:
+            self._syncing = False
+        if len(self.layers) == len(MATCHING_ROLES):
+            self.render()
+        else:
+            self.show()
+
+    def clear_dashboard_scope(self, *, render=True):
+        scope = self.dashboard_scope
+        if scope is None:
+            return
+        self.dashboard_scope = self._scope_cache = None
+        controls = self.panel.display_controls
+        syncing, self._syncing = self._syncing, True
+        focus = None
+        try:
+            compatible = scope.result is self._pair.current_result
+            if compatible and controls.criteria == self._scope_criteria:
+                previous = self._scope_previous
+                self._dashboard_query, self._dashboard_previous = self._scope_previous_query
+                with QSignalBlocker(controls):
+                    controls.apply_filters(previous.classes, reason=previous.reason, review=previous.review,
+                                           multiple=previous.multiple)
+                self.panel.explorer_mode.setCurrentIndex(self._scope_explorer)
+                focus = self._scope_focus
+            if controls.cytoplasmic.currentIndex() == 1:
+                with QSignalBlocker(controls):
+                    controls.cytoplasmic.setCurrentIndex(self._scope_related)
+            self.panel.explorer.focus_population(None)
+            self.panel.candidate_explorer.focus_population(None)
+        finally:
+            self._syncing = syncing
+        if render and focus is not None:
+            self.select_object(*focus)
+        elif render:
+            self.render()
 
     def _stop_showing(self):
         self._remove_layers()
@@ -823,6 +964,8 @@ class MatchingDisplay(QObject):
         self.panel.compatibility.setText(message)
 
     def refresh(self, *args, request_visualization=False):
+        if self.dashboard_scope is not None and self.dashboard_scope.result is not self.state.matching_pair.current_result:
+            self.clear_dashboard_scope(render=False)
         if self._pair is not self.state.matching_pair:
             self.locations.clear()
             self.review_choices.clear()
@@ -993,6 +1136,7 @@ class MatchingDisplay(QObject):
         if not self._showing:
             if self.session_display.suspended:
                 return
+            self.session_display.clear_population()
             self._previous_layer = self.viewer.layers.selection.active
             self.session_display.suspend(keep_hidden=True)
             self._showing = True

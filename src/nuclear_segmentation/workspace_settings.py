@@ -37,6 +37,7 @@ class WorkspaceSnapshot:
     layers_split: bytes = b""
     shell_sections: tuple[tuple[str, bool], ...] = ()
     detached_geometry: tuple[tuple[str, QByteArray], ...] = ()
+    layers_height: int = 0
 
 
 class WorkspaceSettings:
@@ -105,6 +106,7 @@ class WorkspaceSettings:
                    and not geometry.isEmpty()
             ),
             layers_split=bytes(self.settings.value(self._key(slot, "layers_split"), QByteArray(), type=QByteArray)),
+            layers_height=self.settings.value(self._key(slot, "layers_height"), 0, type=int),
             expanded_left=self.settings.value(self._key(slot, "expanded_left"), 235, type=int),
             expanded_right=self.settings.value(self._key(slot, "expanded_right"), 350, type=int),
             navigation_collapsed=self.settings.value(
@@ -136,6 +138,7 @@ class WorkspaceSettings:
             "window_state": snapshot.window_state,
             "splitter_sizes": list(snapshot.splitter_sizes),
             "layers_split": QByteArray(snapshot.layers_split),
+            "layers_height": snapshot.layers_height,
             "navigation_collapsed": snapshot.navigation_collapsed,
             "navigation_visible": snapshot.navigation_visible,
             "context_visible": snapshot.context_visible,

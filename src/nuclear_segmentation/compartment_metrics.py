@@ -1,6 +1,6 @@
 """Descriptive compartment measurements on published scientific geometry."""
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 import json
 
 import numpy as np
@@ -64,27 +64,61 @@ def intensity_table(filtering):
     return pd.concat(tables, ignore_index=True)
 
 
-def inspection_text(geometry, occupancy_error, filtering):
+@dataclass(frozen=True)
+class Measurement:
+    status: str
+    value: dict | None = None
+    message: str = ""
+
+
+def inspection_results(geometry, occupancy_error, filtering):
     if geometry is None:
-        occupancy = occupancy_error
+        occupancy = Measurement("Unavailable", message=occupancy_error or "Select a measured pair to calculate occupancy.")
     else:
         try:
-            result = volume_fraction(*geometry)
-            occupancy = (f"{result['occupied_voxels']} / {result['sampling_voxels']} voxels "
-                         f"= {result['volume_fraction']:.6g}")
+            occupancy = Measurement("Current", volume_fraction(*geometry))
         except ValueError as error:
-            occupancy = str(error)
+            occupancy = Measurement("Unavailable", message=str(error))
     if isinstance(filtering, str):
-        intensity = filtering
+        intensity = Measurement("Unavailable", message=filtering)
     else:
         try:
-            count = len(intensity_table(filtering))
-            intensity = (f"{count} eligible object/channel measurements. Inspect the executed "
-                         "channel columns in Measurements or export Marker intensities.")
+            table = intensity_table(filtering)
+            channels = []
+            for definition in filtering["intensity_definitions"]:
+                subset = table.loc[table.channel_index == definition["index"], "intensity_au"]
+                channels.append((definition, len(subset), int(np.count_nonzero(np.isfinite(subset.to_numpy(dtype=float))))))
+            intensity = Measurement("Current", dict(nuclei=table.nuclear_id.nunique(), records=len(table), channels=channels))
         except ValueError as error:
-            intensity = str(error)
-    marker = f"Marker intensity · {intensity}"
-    return f"Cytoplasmic volume fraction · {occupancy}\n\n{marker}" if occupancy is not None else marker
+            intensity = Measurement("Unavailable", message=str(error))
+    return occupancy, intensity
+
+
+def occupancy_overlay(labels, roi, planes, spacing):
+    """Build a one-byte, bounding-box crop with the same numerator as volume_fraction."""
+    if labels.shape != roi.shape or len(planes) != roi.shape[0]:
+        raise ValueError("Sampling and cytoplasmic grids differ.")
+    occupied_planes = []
+    low = np.array(labels.shape[1:])
+    high = np.zeros(2, dtype=int)
+    for z in np.flatnonzero(planes):
+        occupied = (labels[z] != 0) & roi[z]
+        ys = np.flatnonzero(occupied.any(axis=1))
+        if len(ys):
+            xs = np.flatnonzero(occupied.any(axis=0))
+            low = np.minimum(low, (ys[0], xs[0]))
+            high = np.maximum(high, (ys[-1] + 1, xs[-1] + 1))
+            occupied_planes.append(z)
+    if not occupied_planes:
+        return None
+    first = occupied_planes[0]
+    region = tuple(slice(start, stop) for start, stop in zip(low, high, strict=True))
+    mask = np.zeros((occupied_planes[-1] - first + 1, *(high - low)), dtype=np.uint8)
+    for z in occupied_planes:
+        source = (z, *region)
+        np.logical_and(labels[source], roi[source], out=mask[z - first])
+    mask.setflags(write=False)
+    return mask, (first, *low)
 
 
 def inspection_inputs(state, *, occupancy=True):

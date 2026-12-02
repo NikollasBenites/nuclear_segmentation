@@ -11,6 +11,7 @@ from .mask_selection import INTERNAL_HIGHLIGHT_KEY, bounded_highlight
 ROLE_COLORS = {"nuclear": (.16, .8, 1., 1.), "cytoplasmic": (1., .52, .16, 1.)}
 STYLES = ("Filled masks", "Outlines only", "Filled masks with outlines")
 EDGE_COLORS = {"selected": "white", "accepted": "cyan", "candidate": "#be70ff"}
+HIGHLIGHT_OPACITIES = {"selected": 90, "accepted": 80, "candidate": 70}
 
 
 def appearance_control(layout, role):
@@ -28,22 +29,43 @@ def appearance_control(layout, role):
     return box
 
 
-def relationships(index, role, label):
+def relationships(index, role, label, reviewed_targets=None):
     marks = {(role, label): "selected"}
     if role == "nuclear":
-        accepted = index.nuclei[label].accepted_cytoplasmic_id
+        accepted = (index.nuclei[label].accepted_cytoplasmic_id if reviewed_targets is None
+                    else reviewed_targets.get(label))
         for cyto in index.by_nucleus[label]:
             marks["cytoplasmic", cyto] = "accepted" if cyto == accepted else "candidate"
+        if accepted is not None:
+            marks["cytoplasmic", accepted] = "accepted"
     else:
         for nucleus, _ in index.overlaps[label]:
-            accepted = index.nuclei[nucleus].accepted_cytoplasmic_id == label
+            accepted = (index.nuclei[nucleus].accepted_cytoplasmic_id if reviewed_targets is None
+                        else reviewed_targets.get(nucleus)) == label
             marks["nuclear", nucleus] = "accepted" if accepted else "candidate"
+        if reviewed_targets is not None:
+            marks.update({("nuclear", nucleus): "accepted" for nucleus, target in reviewed_targets.items() if target == label})
     return marks
 
 
 def footprint(axes):
     shape = tuple(3 if axis in axes else 1 for axis in range(3))
     return np.ones(shape, dtype=bool)
+
+
+def highlight_ring(crop, axes, kind):
+    structure = footprint(axes)
+    inner = ndimage.binary_dilation(crop, structure=structure) if kind == "selected" else crop
+    ring = ndimage.binary_dilation(inner, structure=structure) & ~inner
+    if len(axes) == 3:
+        # Three intersecting contours leave the shell open in every viewing direction.
+        contours = np.zeros(ring.shape, dtype=bool)
+        for axis, size in enumerate(ring.shape):
+            middle = size // 2
+            width = max(1, min(2, size // 20))
+            np.moveaxis(contours, axis, 0)[middle - width + 1:middle + width + 1] = True
+        ring &= contours
+    return ring.astype(np.uint8)
 
 
 def population_edges(data, axes):
@@ -144,7 +166,7 @@ class MaskAppearance:
             self._sync(self.edges[role][1], source)
 
     def render(self, layers, styles, index, classified, marks, isolated=None, *,
-               selected=None, background_alpha=0., accepted=None):
+               selected=None, background_alpha=0., accepted=None, highlight_opacities=None):
         axes = tuple(self.viewer.dims.displayed)
         scopes = selected or {}
         if isolated is not None:
@@ -163,6 +185,11 @@ class MaskAppearance:
         for item, kind in marks.items():
             role, label = item
             source = layers[role]
+            if not source.visible or source.opacity == 0:
+                if item in self.marks:
+                    self.marks[item][1].visible = False
+                continue
+            opacity = (highlight_opacities or HIGHLIGHT_OPACITIES)[kind] / 100
             key = source, axes, kind
             if item not in self.marks or self.marks[item][0] != key:
                 if item in self.marks:
@@ -178,17 +205,14 @@ class MaskAppearance:
                 if geom is None:
                     continue
                 crop, affine = geom
-                structure = footprint(axes)
-                inner = ndimage.binary_dilation(crop, structure=structure) if kind == "selected" else crop
-                ring = ndimage.binary_dilation(inner, structure=structure) & (inner == 0)
-                layer = self._overlay(source, ring.astype(np.uint8), f"{kind.title()} · {role} {label}",
+                layer = self._overlay(source, highlight_ring(crop, axes, kind), f"{kind.title()} · {role} {label}",
                                       {None: "transparent", 1: EDGE_COLORS[kind]}, affine=affine)
                 self.marks[item] = key, layer
-            # A closed 3D shell covers the front surface. Keep it translucent
-            # even when the user inspects a fully opaque classified population.
-            self._sync(self.marks[item][1], source, .4 if len(axes) == 3 else 1.)
+            layer = self.marks[item][1]
+            layer.visible = opacity > 0
+            layer.opacity = opacity
 
     @staticmethod
-    def _sync(layer, source, opacity_factor=1.):
+    def _sync(layer, source):
         layer.visible = source.visible
-        layer.opacity = source.opacity * opacity_factor
+        layer.opacity = source.opacity

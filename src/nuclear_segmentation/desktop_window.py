@@ -101,6 +101,8 @@ class DesktopWindow(QMainWindow):
         self._import_worker = None
         self._project_job = None
         self._compartment_readout = None
+        self._occupancy_layer = None
+        self._occupancy_display = None
         self._results_visibility_explicit = False
         self.project_directory = None
         self._project_revision = None
@@ -156,9 +158,9 @@ class DesktopWindow(QMainWindow):
         self._default_session_settings = self.context_panel.segmentation_page.pending_config()
         self.graph_window = GraphWindow(self)
         self.graph_window.setWindowTitle("NuCytoSeg — Quality Control")
-        self.graph_window.resize(780, 620)
+        self.graph_window.resize(1060, 660)
         QVBoxLayout(self.graph_window)
-        self.context_panel.show_graphs_button.clicked.connect(lambda: self.results.detach_graph())
+        self.context_panel.show_graphs_button.clicked.connect(lambda: self.results.show_graphs())
         self.context_panel.matching_page.graphs.clicked.connect(self._show_matching_graphs)
         self.context_panel.matching_page.inspection_table_requested.connect(self._show_matching_table)
         self.context_container = self._build_context_container()
@@ -439,9 +441,7 @@ class DesktopWindow(QMainWindow):
         self.toggle_results_action.setChecked(True)
 
     def _show_matching_graphs(self):
-        for plot in (self.results.graphs, self.results.comparison_graphs):
-            plot.category.setCurrentText("Matching")
-        self.results.detach_graph()
+        self.results.show_graphs(matching=True)
 
     def _build_context_container(self) -> QWidget:
         container = QWidget()
@@ -508,6 +508,7 @@ class DesktopWindow(QMainWindow):
         self.layers_splitter = QSplitter(Qt.Orientation.Vertical)
         self.layers_splitter.setObjectName("layersSplitter")
         self._expanded_layers_split = None
+        self._expanded_layers_height = None
         self.layers_splitter.setChildrenCollapsible(False)
         self.layers_splitter.addWidget(self.layers_section)
         self.layers_splitter.addWidget(inspectors)
@@ -526,10 +527,19 @@ class DesktopWindow(QMainWindow):
             if self._expanded_layers_split is not None:
                 self.layers_splitter.restoreState(self._expanded_layers_split)
                 self._expanded_layers_split = None
+            if self._expanded_layers_height is not None:
+                self._set_layers_height(self._expanded_layers_height)
+                self._expanded_layers_height = None
         elif self._expanded_layers_split is None:
             self._expanded_layers_split = self.layers_splitter.saveState()
+            self._expanded_layers_height = self.layers_splitter.sizes()[0]
             self.layers_section.setMaximumHeight(self.layers_section.header.sizeHint().height())
         self.layers_splitter.handle(1).setEnabled(expanded)
+
+    def _set_layers_height(self, height):
+        if height > 0 and self.layers_section.expanded:
+            total = sum(self.layers_splitter.sizes())
+            self.layers_splitter.setSizes([height, max(0, total - height)])
 
     def _build_application_header(self) -> QWidget:
         header = QWidget()
@@ -989,24 +999,146 @@ class DesktopWindow(QMainWindow):
             self.statusBar().showMessage("Legacy analysis imported. Use Save Project As to convert it.", 7000)
 
     def _inspect_metrics(self):
-        from .compartment_metrics import inspection_inputs, inspection_text
+        from .compartment_metrics import inspection_inputs, inspection_results
         if self._project_idle():
-            key = self.compartment_readout_key()
-            snapshot = inspection_inputs(self.project_state, occupancy=self.interface.presentation.association)
-            self._start_project_job("metrics", None, lambda: (key, inspection_text(*snapshot)))
+            association = self.interface.presentation.association
+            volume, intensity = self.compartment_readout_key()
+            key = (volume if association else None, intensity)
+            snapshot = inspection_inputs(self.project_state, occupancy=association)
+            self._start_project_job("metrics", None, lambda: inspection_results(*snapshot), identity=key)
+            if self.navigation.current_workflow != "quantification":
+                self.set_workflow("quantification")
+            self._show_dashboard()
+            self.results.dashboard.reveal_compartments()
 
     def compartment_readout_key(self):
         state = self.project_state
         pair = state.matching_pair
-        return (self.interface.scope, state.session_revision(), state.quantification_is_current,
-                id(state.quantification_result), id(state.filtering_result), pair.capture()
-                if self.interface.presentation.association else None)
+        quantification = state.quantification_result or {}
+        source = (state.session_revision(), state.active_session.measurement_revision,
+                  state.quantification_is_current, state.scientific_roi_reviewed, id(state.scientific_roi),
+                  id(state.quantification_result), id(state.filtering_result),
+                  quantification.get("scientific_roi_sha256"), tuple(quantification.get("effective_sampling_planes", ())),
+                  quantification.get("counting_rule"))
+        return (source, pair.capture()), source
 
-    def _start_project_job(self, kind, folder, operation, after=None, *, relocated=False):
+    def _export_marker_intensities(self):
+        panel = self.context_panel.export_page
+        fields = panel.scientific_options | panel.compartment_options | panel.asset_options | {"matched": panel.matched}
+        previous = {name: control.isChecked() for name, control in fields.items()}
+        try:
+            for name, control in fields.items():
+                control.setChecked(name == "intensity")
+            self.image_export.choose_scientific_directory()
+        finally:
+            for name, control in fields.items():
+                control.setChecked(previous[name])
+
+    def _inspect_occupancy(self):
+        from .compartment_metrics import capture, occupancy_overlay
+        if self._occupancy_layer is not None:
+            self._restore_occupancy_display()
+            self.results.dashboard.refresh(force=True)
+            return
+        if not self._project_idle():
+            return
+        try:
+            _, geometry, _ = capture(self.project_state, occupancy=True)
+        except ValueError as error:
+            self.statusBar().showMessage(str(error), 7000)
+            return
+        identity = self.compartment_readout_key()[0]
+        self._start_project_job("occupancy", None, lambda: occupancy_overlay(*geometry), identity=identity)
+
+    def _show_occupancy_display(self, identity, result):
+        from .matching_appearance import lock_labels
+        from .mask_selection import INTERNAL_HIGHLIGHT_KEY
+        if identity != self.compartment_readout_key()[0] or self.navigation.current_workflow != "quantification":
+            return
+        if result is None:
+            self.statusBar().showMessage("No retained cytoplasmic voxels occupy the effective sampling volume.", 7000)
+            return
+        mask, offset = result
+        grid = identity[1].grid
+        viewer = self.embedding.viewer
+        previous = tuple(viewer.layers.selection), viewer.layers.selection.active
+        visibility = tuple((layer, layer.visible) for layer in viewer.layers if type(layer).__name__ == "Labels")
+        self._occupancy_display = identity, visibility, previous
+        layer = viewer.add_labels(mask, name="Cytoplasmic occupancy · Effective sampling ROI",
+                                  scale=grid.spacing_zyx_um, units=("µm",) * 3,
+                                  translate=tuple(origin + start * scale for origin, start, scale in
+                                                  zip(grid.translation_zyx_um, offset, grid.spacing_zyx_um, strict=True)),
+                                  colormap={None: "transparent", 1: "#22b8cf"}, opacity=.72,
+                                  metadata={INTERNAL_HIGHLIGHT_KEY: True})
+        lock_labels(layer)
+        layer.events.visible.connect(self._occupancy_visibility_changed)
+        self._occupancy_layer = layer
+        self._set_occupancy_visibility(False)
+
+    def _occupancy_visibility_changed(self):
+        if self._occupancy_layer is not None and not self._occupancy_layer.visible:
+            self._restore_occupancy_display()
+            self.results.dashboard.refresh(force=True)
+
+    def _set_occupancy_visibility(self, restore):
+        _, visibility, _ = self._occupancy_display
+        layers = self.embedding.viewer.layers
+        for layer, was_visible in visibility:
+            if layer not in layers:
+                continue
+            with (layer.events.visible.blocker(self.mask_display._appearance_changed),
+                  layer.events.visible.blocker(self.matching_display._appearance_changed)):
+                layer.visible = was_visible if restore else False
+
+    def _restore_occupancy_display(self):
+        if self._occupancy_display is None:
+            return
+        _, _, (previous, active) = self._occupancy_display
+        viewer = self.embedding.viewer
+        layer, self._occupancy_layer = self._occupancy_layer, None
+        if layer in viewer.layers:
+            layer.events.visible.disconnect(self._occupancy_visibility_changed)
+            viewer.layers.remove(layer)
+        self._set_occupancy_visibility(True)
+        self._occupancy_display = None
+        viewer.layers.selection.clear()
+        if active in viewer.layers:
+            viewer.layers.selection.active = active
+        else:
+            viewer.layers.selection.update(item for item in previous if item in viewer.layers)
+
+    def _finish_compartment_job(self, job):
+        from .compartment_metrics import Measurement
+        identity = job["identity"]
+        error = job.get("error")
+        if job["kind"] == "occupancy":
+            if error:
+                self.statusBar().showMessage(f"Occupancy inspection failed · {error}", 7000)
+            else:
+                self.statusBar().clearMessage()
+                self._show_occupancy_display(identity, job.get("result"))
+        else:
+            current = self.compartment_readout_key()
+            saved = self._compartment_readout or ((None, None), (None, None))
+            keys, values = map(list, saved)
+            measurements = (Measurement("Failed", message=error),) * 2 if error else job["result"]
+            for i, key in enumerate(identity):
+                if key is not None and key == current[i]:
+                    keys[i], values[i] = key, measurements[i]
+            self._compartment_readout = tuple(keys), tuple(values)
+            self.statusBar().clearMessage()
+        self.results.dashboard.refresh(force=True)
+        if (job["kind"] == "metrics" and self.navigation.current_workflow == "quantification"
+                and (self.results.currentWidget() is self.results.dashboard_page or self.results.dashboard_window.isVisible())):
+            QTimer.singleShot(0, self.results.dashboard.reveal_compartments)
+
+    def _start_project_job(self, kind, folder, operation, after=None, *, relocated=False, identity=None):
         worker = ProjectWorker(operation)
-        controls = (self.centralWidget(), self.menuBar(), self.graph_window, self.results.dashboard_window)
+        inspection = kind in {"metrics", "occupancy"}
+        controls = () if inspection else (self.centralWidget(), self.menuBar(), self.graph_window, self.results.dashboard_window)
         self._project_job = {
             "kind": kind, "folder": folder, "after": after, "relocated": relocated,
+            "identity": identity, "progress": None,
             "controls": [(widget, widget.isEnabled()) for widget in controls],
         }
         for widget in controls:
@@ -1014,8 +1146,12 @@ class DesktopWindow(QMainWindow):
         worker.succeeded.connect(self._project_io_succeeded)
         worker.failed.connect(self._project_io_failed)
         worker.missing_source.connect(self._project_source_missing)
+        if inspection:
+            self._start_worker(worker, project=True)
+            self.statusBar().showMessage("Calculating compartment measurements…" if kind == "metrics" else "Building the occupancy overlay…")
+            self.results.dashboard.refresh(force=True)
+            return True
         progress = QProgressDialog({
-            "metrics": "Inspecting compartment measurements…",
             "compare": "Comparing label planes…", "package": "Copying acquisition and checkpoint…", "save": "Saving project…", "open": "Opening project…", "legacy": "Verifying legacy analysis…",
         }[kind], "", 0, 0, self)
         progress.setCancelButton(None)
@@ -1036,11 +1172,15 @@ class DesktopWindow(QMainWindow):
         self._project_job["missing"] = path
 
     def _finish_project_job(self, job):
-        job["progress"].close()
-        job["progress"].deleteLater()
+        if job["progress"] is not None:
+            job["progress"].close()
+            job["progress"].deleteLater()
         for widget, enabled in job["controls"]:
             widget.setEnabled(enabled)
         folder = job["folder"]
+        if job["kind"] in {"metrics", "occupancy"}:
+            self._finish_compartment_job(job)
+            return
         if "missing" in job:
             path, _ = QFileDialog.getOpenFileName(
                 self, "Locate Original Image", job["missing"], "Microscopy images (*.tif *.tiff *.lif)"
@@ -1056,13 +1196,6 @@ class DesktopWindow(QMainWindow):
             return
         result = job.get("result")
         if result is None:
-            return
-        if job["kind"] == "metrics":
-            key, text = result
-            if key == self.compartment_readout_key():
-                self._compartment_readout = key, text
-                self.results.dashboard.refresh(force=True)
-                QMessageBox.information(self, "Compartment measurements", text)
             return
         if job["kind"] == "compare":
             notice = QMessageBox(self)
@@ -1833,6 +1966,7 @@ class DesktopWindow(QMainWindow):
             return
         previous = self.navigation.current_workflow
         if previous != key:
+            self._restore_occupancy_display()
             self.mask_display.clear_population()
         review = self.association_panel
         target = None
@@ -1861,7 +1995,8 @@ class DesktopWindow(QMainWindow):
             self._workflow_scope = scope
         self.navigation.apply_presentation(presentation)
         self.navigation.set_workflow(key)
-        if key != "matching":
+        matching_inspection = key == "matching" or (key == "quantification" and presentation.association)
+        if not matching_inspection:
             self.matching_display.set_active(False)
         review.active = key == "association_review"
         if not review.active:
@@ -1880,11 +2015,11 @@ class DesktopWindow(QMainWindow):
             self.geometry_panel.clear_handoff()
             self.geometry_panel.guided.clear_context()
         self.context_panel.set_workflow(key, self.navigation.current_subpage)
-        self.matching_display.set_active(key == "matching")
+        self.matching_display.set_active(matching_inspection)
         if view is not None:
             location = self.matching_display.location()
             (location.view if target and location else view).restore(self.embedding.viewer)
-        association_display = key in {"matching", "association_review"}
+        association_display = matching_inspection or key == "association_review"
         self.pair_appearance.setVisible(association_display)
         self.context_panel.matching_page.show_inputs.setVisible(key == "matching")
         self.return_to_association.setVisible(key == "proofreading" and self._association_handoff)
@@ -1907,6 +2042,8 @@ class DesktopWindow(QMainWindow):
         self.statusBar().showMessage(f"{label} workspace selected")
 
     def _refresh_progress(self, *args):
+        if self._occupancy_display is not None and self._occupancy_display[0] != self.compartment_readout_key()[0]:
+            self._restore_occupancy_display()
         presentation = self.interface.presentation
         owner = presentation.owner_text(self.project_state)
         title = f"{presentation.title} · {owner}" if self.project_state.dataset_ready else presentation.title
@@ -2040,6 +2177,7 @@ class DesktopWindow(QMainWindow):
             window_state=self.saveState(),
             splitter_sizes=tuple(self.splitter.sizes()),
             layers_split=bytes(self._expanded_layers_split or self.layers_splitter.saveState()),
+            layers_height=self._expanded_layers_height or self.layers_splitter.sizes()[0],
             shell_sections=tuple((section.key, section.expanded) for section in self._workspace_sections()),
             detached_geometry=tuple((key, dialog.saveGeometry())
                                     for key, (dialog, _) in self._detachable_panels().items() if dialog.isVisible()),
@@ -2078,7 +2216,7 @@ class DesktopWindow(QMainWindow):
         for section in self._workspace_sections():
             if section.key in sections:
                 section.set_expanded(sections[section.key])
-        self._restore_layers_split(snapshot.layers_split or self._default_layers_split)
+        self._restore_layers_split(snapshot.layers_split or self._default_layers_split, snapshot.layers_height)
         self._panel_widths = [snapshot.expanded_left, snapshot.expanded_right]
         self.navigation.restore_subpages(snapshot.workflow_subpages)
         self.set_workflow(snapshot.workflow, transfer_inspection=False, manual=snapshot.manual_review and snapshot.workflow == "proofreading")
@@ -2099,11 +2237,14 @@ class DesktopWindow(QMainWindow):
                 dialog.close()
         return restored
 
-    def _restore_layers_split(self, state):
+    def _restore_layers_split(self, state, height=0):
         if self.layers_section.expanded:
             self.layers_splitter.restoreState(state)
+            if height:
+                QTimer.singleShot(0, lambda: self._set_layers_height(height))
         else:
             self._expanded_layers_split = state
+            self._expanded_layers_height = height or None
 
     def _restore_results(self, snapshot):
         self.toggle_results_action.setChecked(snapshot.results_visible)

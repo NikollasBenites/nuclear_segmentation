@@ -399,7 +399,8 @@ class AssociationPanel(CollapsibleSection):
         self.display_controls.summarize(self.index, population, focus_id, isolated, selected, dim,
                                         self.visibility["nuclear"].isChecked())
         self.renderer.render(layers, self.styles, self.index, True, marks, isolated,
-                             selected=selected, background_alpha=dim, accepted=accepted)
+                             selected=selected, background_alpha=dim, accepted=accepted,
+                             highlight_opacities=self.window.matching_display.panel.highlight_opacities())
         label = target if focus == "cytoplasmic" else nucleus
         if focus and label is not None:
             focus_population(viewer, self.state, layers[focus], label)

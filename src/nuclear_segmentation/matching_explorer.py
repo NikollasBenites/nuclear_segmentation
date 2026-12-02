@@ -179,6 +179,8 @@ class AssociationExplorer(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.dashboard_population = None
+        self.context_label = None
         self.index = None
         self.selection = None
         self.awaiting_choice = False
@@ -244,6 +246,8 @@ class AssociationExplorer(QWidget):
         if result is not None and self.index is not None and result is self.index.result:
             return
         self.index = AssociationIndex(result) if result is not None else None
+        self.dashboard_population = None
+        self.context_label = None
         self.awaiting_choice = False
         self.selection = None
         self._filter()
@@ -251,8 +255,24 @@ class AssociationExplorer(QWidget):
     def _filter(self):
         rows = self.index.objects.values() if self.index else ()
         count = self.accepted.currentIndex()
-        self.objects.model().replace(r for r in rows if count == 0 or min(r.accepted_count, 2) == count - 1)
+        if self.dashboard_population is not None:
+            rows = (row for row in rows if row.label_id in self.dashboard_population or row.label_id == self.context_label)
+        elif count:
+            rows = (row for row in rows if min(row.accepted_count, 2) == count - 1)
+        self.objects.model().replace(rows)
         self._restore_row()
+
+    def focus_population(self, labels):
+        if labels != self.dashboard_population:
+            self.dashboard_population = labels
+            self.context_label = None
+            self._filter()
+
+    def focus_context(self, label):
+        context = label if label not in self.dashboard_population else None
+        if context != self.context_label:
+            self.context_label = context
+            self._filter()
 
     def clear_inspection(self, unavailable):
         self.awaiting_choice = unavailable
@@ -338,7 +358,9 @@ class AssociationExplorer(QWidget):
         self.awaiting_choice = False
         cyto = self.objects.model().rows[pos].label_id
         self._controls(pos)
-        self.status.setText(f"Cytoplasmic ID {cyto} · {pos + 1} of {self.objects.model().rowCount()}")
+        suffix = ("Outside the selected population" if cyto == self.context_label
+                  else f"{pos + 1} of {self.objects.model().rowCount()}")
+        self.status.setText(f"Cytoplasmic ID {cyto} · {suffix}")
         if self.selection and self.selection.cytoplasmic_id == cyto:
             self.selection_changed.emit()
             return

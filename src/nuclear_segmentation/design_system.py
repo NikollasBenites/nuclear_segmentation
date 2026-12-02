@@ -33,6 +33,10 @@ class Colors:
     neutral: str
     viewer: str
     on_accent: str
+    interactive: str
+    interactive_hover: str
+    interactive_pressed: str
+    interactive_border: str
 
     @property
     def control_border(self):
@@ -59,11 +63,11 @@ THEMES = {
     "Dark": Colors("#10161D", "#19232D", "#202D39", "#25333F", "#344653",
                    "#E8EEF4", "#A0B2C3", "#22B8CF", "#FB923C", "#60A5FA",
                    "#A78BFA", "#34D399", "#FDE047", "#FB7185", "#94A3B8",
-                   "#000000", "#10161D"),
+                   "#000000", "#10161D", "#29465D", "#365A74", "#20394D", "#527C9B"),
     "Light": Colors("#F3F5F8", "#FFFFFF", "#F9FAFC", "#E9EEF3", "#CDD6DF",
                     "#17232F", "#526477", "#087F91", "#C2410C", "#2563EB",
                     "#7C3AED", "#047857", "#8A6508", "#BE123C", "#64748B",
-                    "#000000", "#FFFFFF"),
+                    "#000000", "#FFFFFF", "#DFEAF4", "#CCDFF0", "#B9D0E4", "#789AB6"),
 }
 
 
@@ -90,7 +94,7 @@ def set_role(widget, name, value):
 def status_tone(status):
     return {
         "Complete": "success", "Current": "success", "Available": "information",
-        "Running": "information", "Outdated": "warning", "Preliminary": "warning",
+        "Running": "information", "Outdated": "warning", "Preliminary": "warning", "Partial": "warning",
         "Failed": "destructive", "Requires attention": "destructive",
     }.get(status, "neutral")
 
@@ -161,7 +165,7 @@ def apply_theme(window, name, points=DEFAULT_POINTS):
     roles = QPalette.ColorRole
     for role, value in (
         (roles.Window, c.surface), (roles.WindowText, c.text), (roles.Text, c.text),
-        (roles.ButtonText, c.text), (roles.Button, c.raised), (roles.Base, c.field),
+        (roles.ButtonText, c.text), (roles.Button, c.interactive), (roles.Base, c.field),
         (roles.AlternateBase, c.surface), (roles.ToolTipBase, c.field), (roles.ToolTipText, c.text),
         (roles.Highlight, c.selection), (roles.HighlightedText, c.text),
         (roles.PlaceholderText, c.muted), (roles.Link, c.information),
@@ -202,13 +206,13 @@ def stylesheet(c, points):
         }}
         #projectSection, #selectedMaskPanel, QHeaderView::section {{ background: {c.raised}; }}
         QPushButton, QToolButton, QTabBar::tab {{
-            background: {c.raised}; color: {c.text}; border: 1px solid {c.control_border};
+            background: {c.interactive}; color: {c.text}; border: 1px solid {c.interactive_border};
             border-radius: {RADIUS}px; padding: 5px 8px; min-height: 24px; icon-size: {BUTTON_ICON}px;
         }}
         QPushButton:hover, QToolButton:hover, QTabBar::tab:hover {{
-            background: {c.hover}; border-color: {c.muted};
+            background: {c.interactive_hover}; border-color: {c.interactive_border};
         }}
-        QPushButton:pressed, QToolButton:pressed {{ background: {c.pressed}; }}
+        QPushButton:pressed, QToolButton:pressed {{ background: {c.interactive_pressed}; }}
         QToolButton:checked, QPushButton:checked, QTabBar::tab:selected {{
             background: {c.selection}; border-color: {c.highlight};
         }}
@@ -233,8 +237,8 @@ def stylesheet(c, points):
             background: {c.surface}; color: {c.disabled}; border-color: {c.line};
         }}
         #collapsibleSectionHeader {{ text-align: left; padding: 4px 7px; font-weight: 600; }}
-        #collapsibleSectionHeader:checked {{ background: {c.raised}; border-color: {c.control_border}; }}
-        #collapsibleSectionHeader:hover {{ background: {c.hover}; }}
+        #collapsibleSectionHeader:checked {{ background: {c.interactive}; border-color: {c.interactive_border}; }}
+        #collapsibleSectionHeader:hover {{ background: {c.interactive_hover}; }}
         #collapsibleSectionHeader:focus {{ border-color: {c.information}; }}
         QToolButton[panelEdge="true"], #viewerToolbar QToolButton {{ padding: 2px; }}
         #workflowStages QToolButton {{ padding: 3px 2px; font-size: {secondary}pt; }}
@@ -250,7 +254,11 @@ def stylesheet(c, points):
             selection-background-color: {c.selection}; selection-color: {c.text};
         }}
         QComboBox, QAbstractSpinBox, QLineEdit {{ min-height: 24px; padding: 2px 4px; }}
-        QComboBox {{ padding-right: 23px; }}
+        QComboBox {{ padding-right: 23px; background: {c.interactive}; border-color: {c.interactive_border}; }}
+        QComboBox:hover, QMenu::item:selected {{ background: {c.interactive_hover}; color: {c.text}; }}
+        QComboBox:on {{ background: {c.interactive_pressed}; }}
+        QMenu {{ background: {c.interactive}; color: {c.text}; border: 1px solid {c.interactive_border}; }}
+        QMenu::item:disabled {{ color: {c.disabled}; }}
         QComboBox::drop-down {{ width: 22px; border: 0; }}
         QComboBox::down-arrow {{ image: url("{assets / 'chevron.svg'}"); width: 14px; height: 14px; }}
         QAbstractButton:focus, #workflowStages QToolButton:focus, #openImageButton:focus,
@@ -260,6 +268,11 @@ def stylesheet(c, points):
         }}
         QComboBox:disabled, QLineEdit:disabled, QAbstractSpinBox:disabled {{
             background: {c.surface}; color: {c.disabled}; border-color: {c.line};
+        }}
+        QTableView::item:hover {{ background: {c.interactive_hover}; color: {c.text}; }}
+        QTableView::item:selected {{
+            background: {blend(c.highlight, c.raised, .22)}; color: {c.text};
+            border-bottom: 2px solid {c.highlight};
         }}
         QCheckBox, QRadioButton {{ spacing: {SPACE}px; padding: 3px 1px; border: 1px solid transparent; }}
         QCheckBox:disabled, QRadioButton:disabled {{ color: {c.disabled}; }}
@@ -296,9 +309,9 @@ def stylesheet(c, points):
         QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus {{ background: {c.highlight}; }}
         QSlider::handle:horizontal:disabled {{ background: {c.control_border}; }}
         #metricCard {{ background: {c.raised}; border: 1px solid {c.line}; border-radius: {RADIUS}px; }}
-        #metricCard[interactive="true"] {{ border-color: {c.control_border}; }}
-        #metricCard[interactive="true"]:hover {{ background: {c.hover}; border-color: {c.highlight}; }}
-        #metricCard[interactive="true"]:pressed {{ background: {c.pressed}; }}
+        #metricCard[interactive="true"] {{ background: {c.interactive}; border-color: {c.interactive_border}; }}
+        #metricCard[interactive="true"]:hover {{ background: {c.interactive_hover}; border-color: {c.interactive_border}; }}
+        #metricCard[interactive="true"]:pressed {{ background: {c.interactive_pressed}; }}
         #metricCard[interactive="true"]:checked {{ background: {c.selection}; border-color: {c.highlight}; }}
         #metricCard[interactive="true"]:focus {{ border-color: {c.information}; }}
         #metricValue {{ font-size: 24pt; font-weight: 600; }}

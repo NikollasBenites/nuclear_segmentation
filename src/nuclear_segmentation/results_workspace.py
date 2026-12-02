@@ -12,6 +12,7 @@ from .quantification_dashboard import TITLE, QuantificationDashboard
 from .live_plots import ProjectLivePlots
 from .matching_plots import VOLUME_ECDF
 from .sampling_geometry import sampling_preview
+from .visual_components import action, note
 
 
 class MeasurementModel(QAbstractTableModel):
@@ -164,12 +165,27 @@ class ResultsWorkspace(QTabWidget):
         self.graph_page = QWidget()
         self.graph_layout = QVBoxLayout(self.graph_page)
         self.graph_layout.setContentsMargins(0, 0, 0, 0)
+        self.graph_content = QWidget()
+        graph_controls = QVBoxLayout(self.graph_content)
+        graph_controls.setContentsMargins(5, 2, 5, 0)
+        header = QHBoxLayout()
+        header.addWidget(note("Quality Control Graphs"), 1)
+        self.graph_expand = action("Expand", "expand")
+        self.graph_expand.clicked.connect(self.toggle_graph_height)
+        header.addWidget(self.graph_expand)
+        self.graph_detach = action("Detach", "export")
+        self.graph_detach.clicked.connect(self.toggle_graph_dock)
+        header.addWidget(self.graph_detach)
+        graph_controls.addLayout(header)
+        self._graph_restore_sizes = None
+        self._matching_graphs_opened = False
         self.graph_pair = QScrollArea()
         self.graph_pair.setFrameShape(QFrame.Shape.NoFrame)
         self.graph_pair.setWidgetResizable(True)
         graph_content = QWidget()
         columns = QHBoxLayout(graph_content)
         columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.graphs = context.quality_control_page
         self.comparison_graphs = ProjectLivePlots(state)
         self.comparison_graphs.kind.setCurrentText("Sphericity")
@@ -178,9 +194,13 @@ class ResultsWorkspace(QTabWidget):
             plot.setAccessibleName(f"{position} QC graph")
             plot.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             plot.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+            # Allow scrolling before reducing the canvas below the space needed
+            # by scientific units and rotated axis labels at 14 pt.
+            plot.canvas.setMinimumSize(410, 260)
             columns.addWidget(plot, 1)
         self.graph_pair.setWidget(graph_content)
-        self.graph_layout.addWidget(self.graph_pair)
+        graph_controls.addWidget(self.graph_pair)
+        self.graph_layout.addWidget(self.graph_content)
         page("graphs", "QC graphs", self.graph_page, "quality_control matching association_review")
         history = QListView()
         history.setModel(window.geometry_panel.history.model())
@@ -251,7 +271,8 @@ class ResultsWorkspace(QTabWidget):
         page("dashboard", TITLE, self.dashboard_page, "quantification pair_selection")
         self.currentChanged.connect(self._remember)
         for signal in (state.changed, state.active_session_changed, state.filtering_result_changed,
-                       state.quantification_result_changed, state.scientific_roi_changed):
+                       state.quantification_result_changed, state.scientific_roi_changed,
+                       state.segmentation_result_changed, state.matching_selection_changed, state.association_review_changed):
             signal.connect(self.refresh)
         context.quantification_page.presentation_changed.connect(self.refresh)
         for plot in (z_panel, self.graphs, self.comparison_graphs):
@@ -379,17 +400,58 @@ class ResultsWorkspace(QTabWidget):
         self.orthogonal.show()
 
     def dock_graph(self):
-        if self.graph_pair.parentWidget() is not self.graph_page:
-            self.graph_layout.addWidget(self.graph_pair)
-            self.graph_pair.show()
+        if self.graph_content.parentWidget() is not self.graph_page:
+            self.graph_layout.addWidget(self.graph_content)
+            self.graph_content.show()
+            self.graph_detach.setText("Detach")
+            self.graph_expand.show()
+
+    def show_graphs(self, _checked=False, *, matching=False):
+        if self.graph_content.parentWidget() is self.window.graph_window:
+            self.detach_graph()
+            return
+        if matching and not self._matching_graphs_opened:
+            self._matching_graphs_opened = True
+            for plot in (self.graphs, self.comparison_graphs):
+                plot.category.setCurrentText("Matching")
+        self.setCurrentWidget(self.graph_page)
+        self.window.toggle_results_action.setChecked(True)
+        for plot in (self.graphs, self.comparison_graphs):
+            if plot.dirty:
+                plot.redraw()
+
+    def toggle_graph_height(self):
+        splitter = self.window.vertical_splitter
+        if self._graph_restore_sizes is None:
+            self._graph_restore_sizes = splitter.sizes()
+            total = sum(self._graph_restore_sizes)
+            splitter.setSizes([total // 3, total - total // 3])
+            self.graph_expand.setText("Restore")
+        else:
+            splitter.setSizes(self._graph_restore_sizes)
+            self._graph_restore_sizes = None
+            self.graph_expand.setText("Expand")
+
+    def toggle_graph_dock(self):
+        if self.graph_content.parentWidget() is self.window.graph_window:
+            self.window.graph_window.close()
+            self.show_graphs()
+        else:
+            self.detach_graph()
 
     def detach_graph(self):
         dialog = self.window.graph_window
-        if self.graph_pair.parentWidget() is not dialog:
-            dialog.layout().addWidget(self.graph_pair)
-        self.graph_pair.show()
+        if self.graph_content.parentWidget() is not dialog:
+            if self._graph_restore_sizes is not None:
+                self.toggle_graph_height()
+            dialog.resize(dialog.size().boundedTo(self.window.screen().availableGeometry().size()))
+            dialog.layout().addWidget(self.graph_content)
+            self.graph_detach.setText("Redock")
+            self.graph_expand.hide()
+        self.graph_content.show()
         dialog.show()
         for plot in (self.graphs, self.comparison_graphs):
             if plot.dirty:
                 plot.redraw()
         dialog.raise_()
+        dialog.activateWindow()

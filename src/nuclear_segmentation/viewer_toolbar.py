@@ -32,9 +32,9 @@ class ViewerToolbar(QWidget):
             ("fit", "fit", "Fit image to view", False),
             ("pan_zoom", "pan", "Pan and zoom", True),
             ("review", "select", "Review/select without editing", True),
+            ("pick", "pick", "Pick a value from the active Labels layer", True),
             ("paint", "paint", "Paint the active Labels layer", True),
             ("erase", "erase", "Erase from the active Labels layer", True),
-            ("pick", "pick", "Pick a value from the active Labels layer", True),
         )
         for key, icon_name, tooltip, is_tool in definitions:
             button = QToolButton()
@@ -58,7 +58,7 @@ class ViewerToolbar(QWidget):
                 button.clicked.connect(lambda: self.set_ndisplay(3))
             self.buttons[key] = button
             position = len(self.buttons) - 1
-            layout.addWidget(button, position // 4, position % 4)
+            layout.addWidget(button, position // 3, position % 3)
         self._observed_layer = None
         viewer.layers.selection.events.active.connect(self._active_layer_changed)
         self.buttons["pan_zoom"].setChecked(True)
@@ -106,10 +106,15 @@ class ViewerToolbar(QWidget):
         labels = self._is_labels(layer)
         for key in ("review", "pick"):
             self.buttons[key].setEnabled(labels)
+        editing = labels and (layer.metadata.get("nucytoseg_edit_preview") or layer.metadata.get("nucytoseg_demo"))
         for key in ("paint", "erase"):
-            editing = labels and (layer.metadata.get("nucytoseg_edit_preview") or layer.metadata.get("nucytoseg_demo"))
             self.buttons[key].setVisible(bool(editing))
-            self.buttons[key].setEnabled(labels and layer.editable and layer.visible)
+            self.buttons[key].setEnabled(bool(editing and layer.editable and layer.visible))
+        # Update the section height immediately so the adjacent Layers splitter
+        # can restore its saved geometry even when a preview has just closed.
+        layout = self.layout()
+        layout.invalidate()
+        self.setFixedHeight(layout.sizeHint().height())
 
     def set_ndisplay(self, dimensions: int) -> bool:
         if dimensions not in (2, 3):

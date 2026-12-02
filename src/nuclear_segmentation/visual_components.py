@@ -76,6 +76,7 @@ class MetricGrid(QWidget):
                 card.setProperty("interactive", True)
                 card.setAccessibleName(f"{title}, {value}")
                 card.setToolTip(f"Inspect {title} in the viewer")
+                card.setCursor(Qt.CursorShape.PointingHandCursor)
                 card.clicked.connect(callback)
             else:
                 card = QWidget()
@@ -87,11 +88,22 @@ class MetricGrid(QWidget):
             caption = note(title)
             caption.setObjectName("metricCaption")
             content = note(value)
-            content.setObjectName("metricValue" if value[:1].isdigit() and len(value) <= 20 else "sectionTitle")
+            compact_value = value[:1].isdigit() and len(value) <= 13 and all(char in "0123456789,.% ·" for char in value)
+            content.setObjectName("metricValue" if compact_value else "sectionTitle")
             if callback:
                 for label in (caption, content):
                     label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            layout.addWidget(caption)
+            heading = QHBoxLayout()
+            heading.setSpacing(4)
+            if len(options) > 1 and options[1]:
+                heading.addWidget(Swatch(options[1]))
+            heading.addWidget(caption, 1)
+            if callback:
+                inspect = QLabel()
+                inspect.setPixmap(icon("eye").pixmap(17, 17))
+                inspect.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                heading.addWidget(inspect)
+            layout.addLayout(heading)
             layout.addWidget(content)
             self.cards.append(card)
         self._reflow()
