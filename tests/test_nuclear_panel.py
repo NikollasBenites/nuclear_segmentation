@@ -1,3 +1,4 @@
+import csv
 import json
 from types import SimpleNamespace
 
@@ -102,7 +103,7 @@ def test_real_canvas_review_filters_and_edit_handoff(qapp,tmp_path):
 
 
 def test_native_checkpoint_and_export_worker(project,tmp_path,monkeypatch):
-    window,app,_,_,warnings = project
+    window,app,source,_,warnings = project
     state = window.project_state
     ref,target = state.active_session,state.create_session("Target",channel_index=1)
     window.segmentation.runner = lambda scientific, progress: _fake_result(scientific)
@@ -133,7 +134,9 @@ def test_native_checkpoint_and_export_worker(project,tmp_path,monkeypatch):
     save(window,app)
     assert json.loads((folder/"project.json").read_text())["version"] == 3
     assert window.close_project(confirm=False)
-    open_saved(window,app,folder)
+    relocated = source.with_name("relocated acquisition.tif")
+    source.rename(relocated)
+    open_saved(window,app,folder, replacement=relocated)
     assert not warnings
     assert state.matching_pair.current_result.nuclei[0].auto_class == "MATCH"
     assert len(state.nuclear_pairs.records) == 2
@@ -151,5 +154,38 @@ def test_native_checkpoint_and_export_worker(project,tmp_path,monkeypatch):
                         lambda *_: destination)
     panel.export.click()
     _wait(app,lambda: not window.image_export.busy)
-    assert (destination/"nuclear_nuclear_reference_measurements.csv").is_file()
+    for name in ("candidates", "reference_objects", "target_objects", "reference_measurements", "target_measurements"):
+        with (destination/f"nuclear_nuclear_{name}.csv").open(encoding="utf-8", newline="") as stream:
+            row = next(csv.DictReader(stream))
+        assert (row["reference_session_id"], row["target_session_id"]) == (ref.session_id, target.session_id)
+        assert row["association_id"] == before and row["association_type"] == "nuclear_nuclear"
     assert json.loads((destination/"nuclear_nuclear_provenance.json").read_text())["association_id"] == before
+
+
+def test_interrupted_schema_promotion_preserves_previous_archive(project, tmp_path, monkeypatch):
+    from nuclear_segmentation import native_project
+    window, app, _, _, warnings = project
+    folder = tmp_path / "promoted project"
+    save(window, app, folder)
+    archive = folder / native_project.CHECKPOINT
+    previous = archive.read_bytes()
+    window.set_workflow("pair_selection")
+    window.association_modality.setCurrentIndex(1)
+    replace = native_project.os.replace
+
+    def interrupt(source, destination):
+        if destination == archive:
+            raise OSError("Interrupted checkpoint publication")
+        return replace(source, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native_project.os, "replace", interrupt)
+        save(window, app)
+    assert warnings and "Interrupted checkpoint publication" in warnings[-1]
+    assert archive.read_bytes() == previous
+    assert native_project._manifest(folder)["version"] == 3
+    warnings.clear()
+    open_saved(window, app, folder)
+    assert not warnings
+    assert window.project_state.nuclear_pairs.selected == (None, None)
+    assert not window.project_state.nuclear_pairs.modality

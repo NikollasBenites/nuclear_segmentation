@@ -137,11 +137,15 @@ def write_package(destination, snapshot):
             with (destination / name).open("x", encoding="utf-8") as stream:
                 json.dump(value, stream, indent=2, allow_nan=False, default=lambda x: x.tolist())
 
+        identifiers = dict(association_type=provenance["association_type"], association_id=provenance["association_id"],
+                           reference_session_id=provenance["sessions"]["reference"]["id"],
+                           target_session_id=provenance["sessions"]["target"]["id"])
+
         def table(name, columns, values):
             with (destination / name).open("x", newline="", encoding="utf-8") as stream:
-                writer = csv.DictWriter(stream, fieldnames=columns)
+                writer = csv.DictWriter(stream, fieldnames=[*identifiers, *columns])
                 writer.writeheader()
-                writer.writerows(values)
+                writer.writerows(identifiers | row for row in values)
 
         save_json("nuclear_nuclear_provenance.json", provenance)
         save_json("nuclear_nuclear_quantification.json", summary)
@@ -153,7 +157,8 @@ def write_package(destination, snapshot):
                        if side == "reference" else ["reviewed_match"])
             table(f"nuclear_nuclear_{side}_objects.csv", fields, rows[side])
             if side in tables:
-                tables[side].to_csv(destination / f"nuclear_nuclear_{side}_measurements.csv", index_label="label_id")
+                frame = tables[side].assign(**identifiers)
+                frame.to_csv(destination / f"nuclear_nuclear_{side}_measurements.csv", index_label="label_id")
         from matplotlib.figure import Figure
         figure = Figure(figsize=(8, 3.5), layout="constrained")
         plot_candidates(figure, candidates)
