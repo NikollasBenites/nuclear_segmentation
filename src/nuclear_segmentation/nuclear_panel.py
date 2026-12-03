@@ -104,6 +104,9 @@ class NuclearPanel(QWidget):
         self.export.clicked.connect(self.export_current)
         self.export_note = note()
         form.addRow(self.export)
+        self.export_class_masks = action("Export masks by association class…", "export", "primary")
+        self.export_class_masks.clicked.connect(lambda: window.image_export.export_class_masks(nuclear=True))
+        form.addRow(self.export_class_masks)
         form.addRow(self.export_note)
         self.root.addStretch()
         window.image_export.finished.connect(self.refresh)
@@ -210,6 +213,7 @@ class NuclearPanel(QWidget):
         if self.stage == "quality_control":
             self.qc.bind(pair if current else None, context)
         self.export.setEnabled(current and not self.window.image_export.busy)
+        self.export_class_masks.setEnabled(current and not registry.job and not self.window.image_export.busy)
         if current and self.stage == "export" and self.export_note.text() in ("Outdated · recalculate", "Awaiting matching"):
             self.export_note.clear()
         if not current:

@@ -6,6 +6,9 @@ from qtpy.QtGui import QColor, QDesktopServices, QPainter, QPen
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QGridLayout,
     QLabel,
     QListWidget,
@@ -106,6 +109,36 @@ class _ExportChannelDelegate(QStyledItemDelegate):
         return size
 
 
+def choose_class_mask_options(parent, reference, target, nuclear):
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Export masks by association class")
+    form = QFormLayout(dialog)
+    view = QComboBox()
+    view.addItems(("Automatic", "Reviewed"))
+    population = QComboBox()
+    population.addItem("Both sessions", ("reference", "target"))
+    population.addItem(f"Reference · {reference}", ("reference",))
+    population.addItem(f"Target · {target}", ("target",))
+    form.addRow("Reference", QLabel(reference))
+    form.addRow("Target", QLabel(target))
+    form.addRow("Decisions", view)
+    form.addRow("Export masks for", population)
+    description = "One calibrated 3D TIFF per class, with the original object IDs."
+    if not nuclear:
+        description += (" Cytoplasmic masks show participation in nuclear classes. "
+                        "A shared target can appear in more than one file.")
+    note = QLabel(description)
+    note.setWordWrap(True)
+    form.addRow(note)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    form.addRow(buttons)
+    if dialog.exec() == QDialog.DialogCode.Accepted:
+        return view.currentText() == "Reviewed", tuple(population.currentData())
+    return None
+
+
 class ImageExportPanel(QWidget):
     export_requested = Signal(object, str, str)
     scientific_options_changed = Signal()
@@ -125,6 +158,9 @@ class ImageExportPanel(QWidget):
         outer.addWidget(self.activate_nuclear)
         self.export_object_table = action("Export Cytoplasmic Measurements…", "export", "primary")
         outer.addWidget(self.export_object_table)
+        self.export_class_masks = action("Export masks by association class…", "export", "primary")
+        self.export_class_masks.hide()
+        outer.addWidget(self.export_class_masks)
         options = CollapsibleSection("scientific_export_options", "Scientific Export Options")
         outputs = QVBoxLayout()
         outputs.setContentsMargins(10, 8, 10, 10)
@@ -361,6 +397,7 @@ class ImageExportPanel(QWidget):
         fields = self.scientific_options | self.compartment_options | self.asset_options | {"matched": self.matched}
         pair_only = {"matched", "occupancy", "cytoplasmic_labels"}
         self.pair_context = presentation.association
+        self.export_class_masks.setVisible(self.pair_context)
         self._applicable_scientific_outputs = ({key for key in fields if key not in pair_only}
                                                if presentation.nuclear else set(fields) if presentation.association else set())
         for key, field in fields.items():

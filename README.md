@@ -8,6 +8,16 @@ TIFF import opens **Resolve TIFF Metadata** when spatial calibration or axes req
 
 In **Association Analysis**, choose **Nuclear–Nuclear Association** to compare two measured nuclear sessions on different channels. The explorer retains ambiguous and conflicting candidates for inspection. Each ordered pair has its own automatic results, manual reviews, native checkpoint and scientific export. [Workflow, metrics and native format](docs/nuclear-association.md)
 
+### Association class mask TIFFs
+
+In **Association Analysis**, open a current nuclear–nuclear or nuclear–cytoplasmic pair and choose **Export → Scientific Results → Export masks by association class…**. Choose Automatic or Reviewed and the reference, target or both sessions. From a multi-marker analysis, open the desired component pair first.
+
+Each file contains whole retained objects on the calibrated working grid. Background is zero. Empty classes produce all-zero stacks. Files use uint16 when every exported ID fits and preserve wider integer IDs otherwise. The accompanying `association_class_masks.json` identifies the sessions, matching settings, crop origin, class membership and IDs shared between files.
+
+- For nuclear–nuclear pairs, automatic reference and target classes follow the corresponding object tables. Reviewed references retain each explicit review state. Targets are grouped as Matched or No reviewed link.
+- For nuclear–cytoplasmic pairs, the reference masks follow the nuclear classifications. The target Matched file contains accepted cytoplasmic partners, including a current manual link with zero intersection. For each other reference state, the target file contains every cytoplasmic object intersecting a nucleus in that state. One cytoplasmic ID can occur in several files. No participation contains the remaining retained targets.
+- For example, `reference_automatic_ambiguous.tif` contains ambiguous nuclei and `target_automatic_ambiguous.tif` contains their intersecting cytoplasmic partners in a nuclear–cytoplasmic analysis. These exports use the full selected pair regardless of display filters.
+
 ### Integrated Phase 3 workflow
 
 In **Segmentation → Cellpose Model**, type part of a model name to search, open the list to see available models, or choose **Browse Local Model…** for a custom file. **Refresh Available Models** rereads the installed Cellpose registry and cache. New nuclear and cytoplasmic sessions both start with `cpsam_v2`. The selector describes the next run. **Segmentation Results → View Parameters** shows the model used for existing masks. [Model availability and checkpoint behavior](PHASE_2C_2_2_CELLPOSE_EXECUTION.md#selecting-the-model-for-the-next-run)

@@ -19,8 +19,9 @@ from .config import validate_config
 from .core import calibrated_label_tiff, safe_filename, safe_key, software_versions
 from .filtering import calculate_perinuclear_filter_keep
 from .geometry_edit import effective_masks
-from . import compartment_metrics, export_profiles, matched_quantification
+from . import association_mask_export, compartment_metrics, export_profiles, matched_quantification
 from .image_export import export_images, validate_tiff_layout
+from .image_export_panel import choose_class_mask_options
 from .manual_review import ManualReview
 from .normalization import mask_digest
 from .runtime import execute_stage
@@ -139,12 +140,43 @@ class ImageExportController(QObject):
         for signal in self.association_signals:
             signal.connect(self.refresh_scientific)
         self.panel.scientific_button.clicked.connect(self.choose_scientific_directory)
+        self.panel.export_class_masks.clicked.connect(self.export_class_masks)
         self.panel.scientific_options_changed.connect(self.refresh_scientific)
         self.project_state.quantification_result_changed.connect(self.refresh_scientific)
         filtering.panel.filters_edited.connect(self.refresh_scientific)
         filtering.status_changed.connect(self.refresh_scientific)
         filtering.viewer.layers.events.removed.connect(self.refresh_scientific)
         self.refresh_scientific()
+
+    def export_class_masks(self, *, nuclear=False):
+        state = self.project_state
+        pair = association_mask_export.current_pair(state, nuclear)
+        if self.busy or pair is None:
+            self._scientific_status("Run current matching for the selected pair before exporting class masks.")
+            return
+        result = pair.result
+        events = pair.reviews if nuclear else state.matching_pair.review.events
+        revision = len(events)
+        names = [state.sessions[s].display_name for s in pair.sessions]
+        options = choose_class_mask_options(self.panel, *names, nuclear)
+        if options is None:
+            return
+        reviewed, sides = options
+        folder = _choose_export_destination(self.panel, "class_masks_" + safe_filename("_to_".join(names)))
+        if folder is None:
+            return
+        if (self.busy or association_mask_export.current_pair(state, nuclear) is not pair
+                or pair.result is not result or (reviewed and len(events) != revision)):
+            self._scientific_status("Pair evidence changed while choosing class masks. Review and retry.")
+            return
+        try:
+            snapshot = association_mask_export.capture(state, nuclear, reviewed, sides)
+        except ValueError as error:
+            self._scientific_status(str(error))
+            return
+        worker = ImageExportWorker(partial(association_mask_export.write_masks, folder, snapshot))
+        self._start(worker, {"scientific": True, "outputs": ("class_masks",)})
+        self._scientific_status("Writing association class masks…")
 
     def export_nuclear_pair(self):
         from .nuclear_quantification import export_snapshot, write_package
@@ -267,6 +299,8 @@ class ImageExportController(QObject):
             except ValueError:
                 enabled = False
             field.setEnabled(enabled or field.isChecked())
+        self.panel.export_class_masks.setEnabled(not self.busy and self.panel.pair_context
+                                               and association_mask_export.current_pair(self.project_state, False) is not None)
         reason = self._scientific_unavailable()
         self.panel.scientific_button.setEnabled(not reason)
         self.panel.scientific_button.setToolTip(reason)
@@ -614,7 +648,7 @@ class ImageExportController(QObject):
         details = self._pending or {}
         if details.get("scientific"):
             names = SCIENTIFIC_OUTPUTS | export_profiles.ASSETS | {key: field.text() for key, field in self.panel.compartment_options.items()}
-            names.update(multi_marker="Multi-marker association", nuclear_nuclear="Nuclear–nuclear association", matched="Matched quantification", cytoplasmic_measurements="Cytoplasmic measurements")
+            names.update(class_masks="Association class mask TIFFs", multi_marker="Multi-marker association", nuclear_nuclear="Nuclear–nuclear association", matched="Matched quantification", cytoplasmic_measurements="Cytoplasmic measurements")
             components = ", ".join(names[key] for key in details["outputs"])
             self.panel.set_results(
                 f"Destination: {path}\nComponents: {components}, scientific provenance JSON",
