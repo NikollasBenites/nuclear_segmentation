@@ -8,6 +8,8 @@ from types import MappingProxyType
 import numpy as np
 import pandas as pd
 
+from .label_geometry import count_intersections as _count_intersections
+
 COLORS = {'MATCH': (0.,1.,0.,1.), 'AMBIGUOUS': (1.,1.,0.,1.), 'NO_MATCH': (1.,0.,0.,1.)}
 
 
@@ -45,15 +47,6 @@ class MatchingSettings:
 
 def thresholds(match_min=.5, second_max=.2, minimum_total_overlap_fraction=DEFAULT_MINIMUM_TOTAL):
     return MatchingSettings(float(match_min), float(second_max), float(minimum_total_overlap_fraction)).legacy_record()
-
-
-def _count_intersections(counts, nuclear, cytoplasmic):
-    inside = (nuclear > 0) & (cytoplasmic > 0)
-    if inside.any():
-        # Preserve exact IDs even when the two integer types promote to float64.
-        pairs = np.rec.fromarrays((nuclear[inside], cytoplasmic[inside]), names="n,c")
-        unique, sizes = np.unique(pairs, return_counts=True)
-        counts.update({(int(n), int(c)): int(size) for (n, c), size in zip(unique, sizes)})
 
 
 def overlap_pairs(dapi, map2):

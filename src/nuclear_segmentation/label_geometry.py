@@ -32,3 +32,12 @@ def measured_bounds(properties, label, shape):
             and np.all((0 <= low) & (low < high) & (high <= shape))):
         return low.astype(int), high.astype(int)
     return None
+
+
+def count_intersections(counts, first, second):
+    inside = (first > 0) & (second > 0)
+    if inside.any():
+        # Preserve exact IDs even when the two integer types promote to float64.
+        pairs = np.rec.fromarrays((first[inside], second[inside]), names="n,c")
+        unique, sizes = np.unique(pairs, return_counts=True)
+        counts.update({(int(n), int(c)): int(size) for (n, c), size in zip(unique, sizes)})
