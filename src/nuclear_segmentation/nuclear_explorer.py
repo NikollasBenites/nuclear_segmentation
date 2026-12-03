@@ -46,6 +46,7 @@ class NuclearExplorer(QWidget):
         self.window = window
         self.viewer = window.embedding.viewer
         self.state = window.project_state
+        self.dashboard_population = None
         self.layers = {}
         self.shown = {}
         self.layer_key = self.pair = None
@@ -60,9 +61,13 @@ class NuclearExplorer(QWidget):
         self.isolate = QCheckBox("Isolate object and candidates")
         self.objects, self.candidates = combo([]), combo([])
         self.detail = note()
-        self.focus = action("Go to selected nucleus", "focus")
-        self.jump = action("Inspect opposite candidate", "focus")
-        self.edit = action("Edit selected nucleus…", "edit")
+        self.focus = action("Go to selected nucleus", "focus", "inspection")
+        self.jump = action("Inspect opposite candidate", "focus", "inspection")
+        self.edit = action("Edit selected nucleus…", "paint", "analysis")
+        self.focus.setToolTip("Center the viewer on an occupied voxel of the selected object.")
+        self.jump.setToolTip("Switch populations and inspect the selected intersecting candidate.")
+        self.edit.setToolTip("Open this object's owning session in Proofreading.")
+        self.isolate.setToolTip("Show only the selected nucleus and candidates passing the display controls.")
         for title, widget in (("Navigate and pick by", self.direction), ("Automatic class", self.classes),
                               ("Reference review status", self.review), ("Display metric", self.metric),
                               ("Minimum displayed fraction", self.minimum), ("Object", self.objects),
@@ -201,6 +206,16 @@ class NuclearExplorer(QWidget):
             self.by_side[opposite] = {e[f"{opposite}_id"] for e in self.links if e[f"{self.side}_id"] in self.by_side[self.side]}
             if not any((filtered, self.classes.currentIndex(), self.review.currentIndex())):
                 self.by_side[opposite] = set(pair.result[opposite])
+        if current and self.dashboard_population is not None:
+            side, ids = self.dashboard_population
+            if side == "both":
+                self.links = edges
+                self.by_side = {s: set(pair.result[s]) for s in SIDES}
+            else:
+                opposite = "target" if side == "reference" else "reference"
+                self.links = [e for e in edges if e[side + "_id"] in ids]
+                self.by_side = {side: ids, opposite: {e[opposite + "_id"] for e in self.links}}
+            rows = [r for r in objects[self.side] if r["label_id"] in self.by_side[self.side]]
         selection = pair.display.get(self.side + "_id") if pair else None
         choices(self.objects, ((f"#{r['label_id']} · {r['classification']}", r["label_id"]) for r in rows), selection)
         self._select()
@@ -208,13 +223,13 @@ class NuclearExplorer(QWidget):
     def _select(self):
         label = self.objects.currentData()
         side, opposite = self.side, SIDES[1-self.direction.currentIndex()]
-        if self.pair and label is not None:
+        if self.pair and label is not None and self.dashboard_population is None:
             self.pair.display[side + "_id"] = label
         self.edges = [e for e in self.links if e[side + "_id"] == label]
         choices(self.candidates, ((f"#{e[opposite+'_id']} · IoU {e['iou']:.3f}", e[opposite+"_id"]) for e in self.edges),
                 self.candidates.currentData())
         allowed = dict(self.by_side)
-        if self.isolate.isChecked():
+        if self.isolate.isChecked() and self.dashboard_population is None:
             allowed = {side: {label} if label is not None else set(), opposite: {e[opposite+"_id"] for e in self.edges}}
         for role, layer in self.layers.items():
             color = self.colors[role].currentText()
@@ -243,7 +258,7 @@ class NuclearExplorer(QWidget):
             reasons = ", ".join(edge["reasons"]) or "passes candidate criteria"
             lines.append(f"{edge['candidate_status']} · {reasons} · {edge['intersection_voxels']} shared voxels · "
                          f"Dice {edge['dice']:.3f} · distance {edge['distance_um']:.3g} µm")
-        self.detail.setText("\n".join(lines))
+        self.detail.setText("\n".join(lines) or ("No objects in this display selection." if label is None else "No visible intersecting candidates."))
         self.jump.setEnabled(edge is not None)
 
     def _focus(self):

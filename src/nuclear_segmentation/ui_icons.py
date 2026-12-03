@@ -9,6 +9,7 @@ from .design_system import current_colors
 
 # All paths use the same 24 × 24 grid, stroke and line endings.
 PATHS = {
+    "plus": "M12 4v16M4 12h16",
     "undo": "m9 4-5 5 5 5 M4 9h9c5 0 7 4 7 8",
     "redo": "m15 4 5 5-5 5 m5-5h-9c-5 0-7 4-7 8",
     "eye": "M2.5 12c5-9 14-9 19 0-5 9-14 9-19 0z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",

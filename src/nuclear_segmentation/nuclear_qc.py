@@ -1,0 +1,152 @@
+"""Pair-owned graph controls and a single reusable Matplotlib canvas."""
+from qtpy.QtCore import QSignalBlocker
+from qtpy.QtWidgets import QCheckBox, QFormLayout, QSpinBox, QVBoxLayout, QWidget
+
+from . import nuclear_matching_plots as plots
+from .design_system import style_plot
+from .nuclear_explorer import combo
+from .nuclear_quantification import object_rows
+from .visual_components import note
+
+
+class NuclearQC(QWidget):
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.pair = self.data = self.data_key = self.render_key = None
+        self.canvas = None
+        self.graph = QWidget()
+        self.graph_layout = QVBoxLayout(self.graph)
+        form = self.form = QFormLayout(self)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        self.controls = {}
+        self.kind = combo(plots.PLOTS)
+        form.addRow("Graph", self.kind)
+        for key, label, items in (
+            ("side", "Retained population", ("reference", "target", "both")),
+            ("view", "Outcomes", ("Automatic", "Reviewed")),
+            ("pool", "Candidate pairs", plots.POOLS),
+            ("metric", "Candidate metric", tuple(plots.METRICS.values())),
+        ):
+            self.controls[key] = widget = combo(items)
+            form.addRow(label, widget)
+            widget.currentIndexChanged.connect(self.changed)
+        self.controls["bins"] = bins = QSpinBox()
+        bins.setRange(1, 250)
+        form.addRow("Bins", bins)
+        bins.valueChanged.connect(self.changed)
+        for key, label in (("relative", "Within-group frequencies"), ("separate", "Separate panels")):
+            self.controls[key] = widget = QCheckBox(label)
+            form.addRow(widget)
+            widget.toggled.connect(self.changed)
+        self.classes = {}
+        for name in plots.COLORS:
+            self.classes[name] = box = QCheckBox(name)
+            box.toggled.connect(self.changed)
+            form.addRow(box)
+        self.context = note()
+        form.addRow(self.context)
+        self.kind.currentIndexChanged.connect(self.choose)
+
+    def bind(self, pair, message):
+        key = (id(pair.result), len(pair.reviews), pair.association_id) if pair else None
+        self.context.setText(message)
+        self.setEnabled(pair is not None)
+        if key != self.data_key:
+            self.pair = pair
+            self.data_key = key
+            self.data = plots.NuclearMatchingPlotData(object_rows(pair), pair.result["candidates"],
+                                                      pair.evidence["settings"]) if pair else None
+            self.render_key = None
+            if pair:
+                with QSignalBlocker(self.kind):
+                    self.kind.setCurrentText(pair.display.get("qc_graph", plots.OVERVIEW))
+                self.configure()
+            elif self.canvas:
+                self.canvas.figure.clear()
+                self.canvas.draw_idle()
+        if pair:
+            self.draw()
+
+    def choose(self):
+        if self.pair:
+            self.pair.display["qc_graph"] = self.kind.currentText()
+            self.window._mark_project_dirty()
+            self.configure()
+            self.draw()
+
+    def configure(self):
+        p = plots
+        kind = self.kind.currentText()
+        options = self.pair.display.get("qc_options", {}).get(kind, {})
+        pools = ("Accepted", "Plausible") if kind == p.LINKS else p.POOLS
+        side = self.controls["side"]
+        pool = self.controls["pool"]
+        for widget, items in ((side, ("reference", "target", "both") if kind == p.PROPORTIONS else ("reference", "target")),
+                              (pool, pools)):
+            with QSignalBlocker(widget):
+                widget.clear()
+                widget.addItems(items)
+        defaults = dict(side="target" if kind == p.LINKS else "reference", pool="Initially qualifying" if kind == p.BEST else pools[0],
+                        view="Automatic", metric="iou", bins=25, relative=False, separate=False)
+        for key, value in (defaults | options).items():
+            if key not in self.controls:
+                continue
+            widget = self.controls[key]
+            with QSignalBlocker(widget):
+                if key == "bins":
+                    widget.setValue(value)
+                elif key in ("relative", "separate"):
+                    widget.setChecked(value)
+                else:
+                    widget.setCurrentText(p.METRICS[value] if key == "metric" else value)
+        for name, widget in self.classes.items():
+            with QSignalBlocker(widget):
+                widget.setChecked(name not in options.get("hidden", ()))
+        self.visibility()
+
+    def visibility(self):
+        p = plots
+        kind = self.kind.currentText()
+        population = kind in (p.PROPORTIONS, p.HISTOGRAM, p.ECDF, p.LINKS)
+        show = dict(side=population, view=population or kind in (p.VOLUMES, p.OVERLAP, p.DISTANCE)
+                    or kind in (p.BEST, p.METRIC) and self.controls["pool"].currentText() == "Accepted",
+                    pool=kind in (p.BEST, p.LINKS, p.METRIC, p.OVERLAP, p.DISTANCE), metric=kind == p.METRIC,
+                    bins=kind in (p.OVERVIEW, p.HISTOGRAM, p.METRIC, p.BEST),
+                    relative=kind == p.HISTOGRAM, separate=kind == p.HISTOGRAM)
+        for key, widget in self.controls.items():
+            self.form.setRowVisible(widget, show[key])
+        groups = self.data.groups(self.controls["side"].currentText(), self.controls["view"].currentText()
+                                  ) if kind in (p.ECDF, p.HISTOGRAM) else {}
+        for name, widget in self.classes.items():
+            self.form.setRowVisible(widget, name in groups)
+
+    def options(self):
+        w = self.controls
+        return dict(side=w["side"].currentText(), view=w["view"].currentText(), pool=w["pool"].currentText(),
+                    metric=tuple(plots.METRICS)[w["metric"].currentIndex()], bins=w["bins"].value(),
+                    relative=w["relative"].isChecked(), separate=w["separate"].isChecked(),
+                    hidden=[name for name, box in self.classes.items() if not box.isChecked()])
+
+    def changed(self):
+        if self.pair:
+            self.pair.display.setdefault("qc_options", {})[self.kind.currentText()] = self.options()
+            self.window._mark_project_dirty()
+            self.visibility()
+            self.draw()
+
+    def draw(self):
+        from matplotlib.figure import Figure
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
+        if self.canvas is None:
+            self.canvas = FigureCanvasQTAgg(Figure(figsize=(7, 4), layout="constrained"))
+            self.graph_layout.addWidget(NavigationToolbar2QT(self.canvas, self.graph))
+            self.graph_layout.addWidget(self.canvas, 1)
+        kind, options = self.kind.currentText(), self.options()
+        title = self.context.text()
+        key = (self.data_key, kind, options, title, self.window.theme_combo.currentText())
+        if self.render_key != key:
+            self.data.draw(self.canvas.figure, kind, **options, title=title)
+            style_plot(self.canvas.figure)
+            self.canvas.draw_idle()
+            self.render_key = key

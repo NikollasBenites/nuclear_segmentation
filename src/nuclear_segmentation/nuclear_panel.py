@@ -5,12 +5,13 @@ from qtpy.QtCore import QSignalBlocker
 from qtpy.QtWidgets import QCheckBox, QFormLayout, QLineEdit, QProgressBar, QVBoxLayout, QWidget
 
 from .collapsible_section import CollapsibleSection
-from .design_system import style_plot
+from .nuclear_dashboard import NuclearDashboard
+from .nuclear_qc import NuclearQC
 from .matching_execution import NuclearExecution
 from .nuclear_explorer import NuclearExplorer, choices, combo, number
 from .nuclear_matching import NuclearSettings
 from .nuclear_pairs import REVIEW_ACTIONS, SIDES, latest_reviews
-from .nuclear_quantification import plot_candidates, quantify, review_status
+from .nuclear_quantification import quantify, review_status
 from .visual_components import action, note
 
 
@@ -33,17 +34,31 @@ class NuclearPanel(QWidget):
         form.addRow(self.readiness)
         form = self.section("settings", "Nuclear matching parameters")
         self.fields = {}
+        tips = {
+            "min_reference": "Minimum shared volume divided by the complete reference nuclear volume.",
+            "min_target": "Minimum shared volume divided by the complete target nuclear volume.",
+            "min_iou": "Minimum intersection divided by union volume for a qualifying candidate.",
+            "max_distance_um": "Maximum physical distance between calibrated centroids in µm. Disabled omits this criterion.",
+            "min_volume_similarity": "Minimum smaller-to-larger nuclear volume ratio. One requires equal volumes.",
+            "ambiguity_gap": ("Among candidates passing the other thresholds, the highest IoU sets the reference score. "
+                              "Keep candidates within this absolute IoU difference. Zero keeps the best and ties. "
+                              "One keeps all qualifying candidates. A smaller gap can reduce ambiguity without "
+                              "improving biological correctness."),
+        }
         for key, label in (("min_reference", "Minimum reference overlap"), ("min_target", "Minimum target overlap"),
-                           ("min_iou", "Minimum IoU"), ("max_distance_um", "Maximum distance (µm)"),
+                           ("min_iou", "Minimum IoU"), ("max_distance_um", "Maximum centroid distance (µm)"),
                            ("min_volume_similarity", "Minimum smaller / larger volume"),
-                           ("ambiguity_gap", "Plausible IoU gap from best")):
+                           ("ambiguity_gap", "Maximum IoU difference from best candidate")):
             control = self.fields[key] = number(1000000 if key == "max_distance_um" else 1, decimals=4)
             if key == "max_distance_um":
                 control.setMinimum(-1)
                 control.setSpecialValueText("Disabled")
             form.addRow(label, control)
+            control.setToolTip(tips[key])
+            form.labelForField(control).setToolTip(tips[key])
             control.valueChanged.connect(self.configure)
         self.unique = QCheckBox("Enforce one-to-one matching")
+        self.unique.setToolTip("Withhold automatic assignment when multiple references share a plausible target.")
         form.addRow(self.unique)
         self.unique.toggled.connect(self.configure)
         form.addRow(note("Starting thresholds require validation for your data. Changes require a new run."))
@@ -76,8 +91,14 @@ class NuclearPanel(QWidget):
         form = self.section("quant", "Association quantification")
         self.summary = note()
         form.addRow(self.summary)
-        self.qc_canvas = None
-        self.qc_form = form
+        self.show_results = action("Show association dashboard", "bars")
+        self.show_results.clicked.connect(self.open_dashboard)
+        form.addRow(self.show_results)
+        self.dashboard = NuclearDashboard(self)
+        self.summary_key = None
+        self.qc = NuclearQC(window)
+        form = self.section("qc", "Nuclear quality control")
+        form.addRow(self.qc)
         form = self.section("export", "Nuclear association export")
         self.export = action("Export nuclear association…", "export", "primary")
         self.export.clicked.connect(self.export_current)
@@ -93,6 +114,14 @@ class NuclearPanel(QWidget):
                        self.state.channels_changed, self.state.calibration_changed):
             signal.connect(self.refresh)
 
+    @property
+    def qc_canvas(self):
+        return self.qc.canvas
+
+    def open_dashboard(self):
+        self.window.toggle_results_action.setChecked(True)
+        self.window.results.setCurrentWidget(self.dashboard)
+
     def section(self, key, title):
         box = self.sections[key] = CollapsibleSection(key, title)
         layout = QFormLayout()
@@ -102,12 +131,17 @@ class NuclearPanel(QWidget):
         return layout
 
     def activate(self, stage):
+        if stage != "quantification":
+            self.dashboard.reset_filter()
+        if stage != "quality_control":
+            self.qc.bind(None, "")
+        self.show_results.setVisible(stage == "quantification")
         self.stage = stage
         if stage is None:
             self.explorer.release()
             return
         visible = {"pair_selection": ("inputs",), "matching": ("inputs", "settings", "execute", "explorer"),
-                   "association_review": ("explorer", "review"), "quality_control": ("quant",),
+                   "association_review": ("explorer", "review"), "quality_control": ("qc",),
                    "quantification": ("quant",), "export": ("export",)}
         for key, box in self.sections.items():
             box.setVisible(key in visible[stage])
@@ -159,22 +193,22 @@ class NuclearPanel(QWidget):
         if self.stage in ("matching", "association_review"):
             self.explorer.bind(pair, grid, checks)
             self.present_review()
-        else:
+        elif self.stage != "quantification" or self.dashboard.selection is None or not current:
             self.explorer.release()
-        if self.stage in ("quality_control", "quantification"):
-            self.summarize(pair if current else None)
-        if self.stage == "quality_control" and current:
-            if self.qc_canvas is None:
-                from matplotlib.figure import Figure
-                from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-                self.qc_canvas = FigureCanvasQTAgg(Figure(figsize=(3.2, 4.2), layout="constrained"))
-                self.qc_canvas.setMinimumHeight(320)
-                self.qc_form.insertRow(0, self.qc_canvas)
-            plot_candidates(self.qc_canvas.figure, pair.result["candidates"], vertical=True)
-            style_plot(self.qc_canvas.figure)
-            self.qc_canvas.draw_idle()
-        if self.qc_canvas is not None:
-            self.qc_canvas.setVisible(self.stage == "quality_control" and current)
+        names = [f"{self.state.sessions[k].display_name} ({channels.get(self.state.sessions[k].source_channel_index, '—')})"
+                 if k in self.state.sessions else "Select session" for k in registry.selected]
+        context = "Nuclear–Nuclear · " + " → ".join(names) + " · " + status
+        if self.stage == "quantification":
+            reference = self.state.sessions.get(registry.selected[0])
+            key = (pair.association_id, id(pair.result), len(pair.reviews),
+                   id(reference.quantification_result), reference.quantification_is_current,
+                   reference.scientific_roi_reviewed) if current else None
+            if key != self.summary_key or not current:
+                self.summarize(pair if current else None)
+                self.summary_key = key
+            self.dashboard.bind(pair if current else None, context, self.summary.text())
+        if self.stage == "quality_control":
+            self.qc.bind(pair if current else None, context)
         self.export.setEnabled(current and not self.window.image_export.busy)
         if current and self.stage == "export" and self.export_note.text() in ("Outdated · recalculate", "Awaiting matching"):
             self.export_note.clear()
@@ -206,7 +240,41 @@ class NuclearPanel(QWidget):
         for metric, distribution in totals["all_intersecting_candidates"].items():
             if distribution["count"]:
                 lines.append(f"All intersections · median {metric} {distribution['median']:.4g}")
+        from .nuclear_matching_plots import NuclearMatchingPlotData
+        from .nuclear_quantification import object_rows, _distribution
+        data = NuclearMatchingPlotData(object_rows(pair), pair.result["candidates"], pair.evidence["settings"])
+        for side in SIDES:
+            properties = self.state.sessions[pair.sessions[SIDES.index(side)]].filtering_result.get("properties")
+            for name, members in data.groups(side, "Automatic").items():
+                if not members:
+                    continue
+                distribution = _distribution([r["volume_um3"] for r in members])
+                lines.append(f"{side.title()} · {name} · n={len(members)} · median volume "
+                             f"{distribution['median']:.4g} µm³")
+                if properties is not None:
+                    selected = properties.reindex([r["label_id"] for r in members])
+                    for column in totals[side]["intensity_distributions"]:
+                        import numpy as np
+                        values = selected[column].dropna()
+                        values = values[np.isfinite(values)]
+                        if len(values):
+                            lines.append(f"{side.title()} · {name} · {column} median {values.median():.4g} (n={len(values)})")
+        for view in ("Automatic", "Reviewed"):
+            edges = data.edges("Accepted", view)
+            for field in ("iou", "dice", "reference_fraction", "target_fraction", "distance_um", "volume_similarity"):
+                values = [(min(e["volume_ratio"], 1/e["volume_ratio"]) if field == "volume_similarity" else e[field])
+                          for e in edges]
+                stats = _distribution(values)
+                if values:
+                    lines.append(f"{view} accepted · {field} median {stats['median']:.4g} "
+                                 f"(Q1–Q3 {stats['q1']:.4g}–{stats['q3']:.4g}, n={len(values)})")
         density = totals["reference_density"]
+        if density:
+            ref = totals["reference"]
+            lines.append(f"Counting eligible · {ref['total']} reference nuclei · "
+                         f"{ref['automatic_counts']['Matched']} automatically associated · "
+                         f"{ref['reviewed_matched']} explicitly associated · {density['effective_volume_mm3']:.5g} mm³")
+            lines.append(f"Reviewed associated density · {density['reviewed_per_mm3']:.4g} /mm³")
         lines.append(f"Automatic associated density · {density['automatic_per_mm3']:.4g} /mm³" if density else
                      "Density unavailable · a verified eligible reference count and sampling volume are required.")
         self.summary.setText("\n".join(lines))

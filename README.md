@@ -624,3 +624,5 @@ need not have the same color as their automatic class. Splitting recalculates th
 automatic class on the corrected geometry but does not change that distinction.
 Operations run synchronously and hold preview/Undo arrays in memory; large masks
 may temporarily block the viewer and require additional RAM.
+
+The [nuclear QC and dashboard guide](docs/nuclear-refinement.md) describes graph populations, review interpretation, interactive inspection and figure export.

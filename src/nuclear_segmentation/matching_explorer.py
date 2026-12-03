@@ -216,6 +216,7 @@ class AssociationExplorer(QWidget):
         layout.addWidget(self.follow)
         self.selection_changed.connect(self._candidate_controls)
         self.focus = action("Focus Selected Object", "focus", "inspection")
+        self.focus.setToolTip("Center the viewer on the selected mask.")
         self.review = action("Guided Watershed…", "segment", "analysis")
         self.review.setAccessibleName("Nuclear-guided Watershed")
         self.review.setToolTip("Use the selected nuclei as guides for watershed.")
@@ -223,7 +224,8 @@ class AssociationExplorer(QWidget):
         self.isolate.setToolTip("Show the selected cytoplasmic object and its accepted nuclei.")
         self.include = QCheckBox("Include other candidates")
         self.include.setToolTip("Include other overlapping nuclei during isolation.")
-        self.restore = action("Restore Display", "restore")
+        self.restore = action("Restore Display", "restore", "inspection")
+        self.restore.setToolTip("Leave isolation and show the full display population.")
         for control in (self.focus, self.review, self.isolate, self.include, self.restore):
             layout.addWidget(control)
 

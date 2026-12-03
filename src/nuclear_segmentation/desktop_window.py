@@ -597,6 +597,13 @@ class DesktopWindow(QMainWindow):
         self.session_selector.setMaximumWidth(240)
         self.session_selector.activated.connect(self._activate_header_session)
         layout.addWidget(self.session_selector)
+        self.new_session_button = QToolButton()
+        self.new_session_button.setText("New Session")
+        self.new_session_button.setIcon(icon("plus"))
+        self.new_session_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.new_session_button.setToolTip("Create and activate a segmentation session")
+        self.new_session_button.clicked.connect(self.context_panel.project_page.new_session_button.click)
+        layout.addWidget(self.new_session_button)
         layout.addWidget(self.interface.context_selector)
         layout.addWidget(self.interface.selector)
         self.theme_combo = QComboBox()
@@ -1345,6 +1352,7 @@ class DesktopWindow(QMainWindow):
             session_owner = Presentation(SESSION_ANALYSIS, state.active_session.scientific_role)
             self.session_selector.setToolTip(f"{session_owner.title} · {session_owner.owner_text(state)}")
             self.session_selector.setEnabled(state.dataset_ready and not self.geometry_panel.busy)
+            self.new_session_button.setEnabled(self.session_selector.isEnabled())
         name = state.active_session.display_name
         label = self.active_session_title
         text = f"Session · {name}"
@@ -1364,7 +1372,10 @@ class DesktopWindow(QMainWindow):
         self.project_state.select_session(session_id)
 
     def _create_session(self, name, role, channel_index):
-        if not self._project_idle():
+        if not self.project_state.dataset_ready or self._project_job is not None or not self._project_idle():
+            return
+        if self.context_panel.mask_review_page._filter_timer.isActive():
+            self.statusBar().showMessage("Wait for the pending filter settings before creating a session.", 5000)
             return
         session = self.project_state.create_session(
             name, scientific_role=role, channel_index=channel_index
@@ -2393,6 +2404,9 @@ class DesktopWindow(QMainWindow):
         self.results.orthogonal.schedule()
         for plot in (self.results.graphs, self.results.comparison_graphs):
             plot.refresh_appearance()
+        if self.nuclear_panel.stage == "quality_control" and self.nuclear_panel.qc.data:
+            self.nuclear_panel.qc.render_key = None
+            self.nuclear_panel.qc.draw()
         self.context_panel.preprocessing_page.z_correction_panel.refresh_appearance()
         self.interface.sync()
 

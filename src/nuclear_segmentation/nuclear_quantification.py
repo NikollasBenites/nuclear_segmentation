@@ -113,7 +113,9 @@ def export_snapshot(state, pair):
                       algorithm=pair.result["algorithm"], dependencies=pair.evidence,
                       source_sha256=state.original_dataset.source_sha256, retained_geometry_sha256=dict(zip(SIDES, pair.result["geometry_sha256"], strict=True)),
                       validity="Current at capture",
-                      matching_parameters=asdict(pair.settings), sessions={})
+                      matching_parameters=asdict(pair.settings), sessions={},
+                      graph=pair.display.get("qc_graph", "Candidate IoU and distance"),
+                      graph_options=dict(pair.display.get("qc_options", {}).get(pair.display.get("qc_graph"), {})))
     tables = {}
     for side, owner_id in zip(SIDES, pair.sessions, strict=True):
         session = state.sessions[owner_id]
@@ -161,6 +163,18 @@ def write_package(destination, snapshot):
                 frame.to_csv(destination / f"nuclear_nuclear_{side}_measurements.csv", index_label="label_id")
         from matplotlib.figure import Figure
         figure = Figure(figsize=(8, 3.5), layout="constrained")
+        from .nuclear_matching_plots import OVERVIEW, PLOTS, NuclearMatchingPlotData
+        data = NuclearMatchingPlotData(rows, candidates, provenance["matching_parameters"])
+        kind = provenance["graph"] if provenance["graph"] in PLOTS else OVERVIEW
+        fields, observations = data.graph_table(kind, **provenance["graph_options"])
+        table("nuclear_nuclear_graph_observations.csv", fields, observations)
+        title = "Nuclear–Nuclear · " + " → ".join(provenance["sessions"][s]["name"] for s in SIDES)
+        data.draw(figure, kind, title=title, **provenance["graph_options"])
+        from .core import safe_filename
+        names = [safe_filename(provenance["sessions"][side]["name"])[:40] for side in SIDES]
+        stem = "_".join(("nuclear_nuclear", *names, "_".join(kind.lower().split())))
+        figure.savefig(destination / (stem + ".png"), dpi=300)
+        figure.savefig(destination / (stem + ".svg"))
         plot_candidates(figure, candidates)
         figure.savefig(destination / "nuclear_nuclear_candidate_qc.png")
     except Exception:

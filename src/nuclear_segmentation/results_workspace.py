@@ -206,6 +206,8 @@ class ResultsWorkspace(QTabWidget):
             columns.addWidget(plot, 1)
         self.graph_pair.setWidget(graph_content)
         graph_controls.addWidget(self.graph_pair)
+        graph_controls.addWidget(window.nuclear_panel.qc.graph)
+        window.nuclear_panel.qc.graph.hide()
         self.graph_layout.addWidget(self.graph_content)
         page("graphs", "QC graphs", self.graph_page, "quality_control matching association_review")
         history = QListView()
@@ -275,6 +277,7 @@ class ResultsWorkspace(QTabWidget):
         self.dashboard.detach.clicked.connect(self.toggle_dashboard)
         self.dashboard.expand.clicked.connect(self.orthogonal._toggle_height)
         page("dashboard", TITLE, self.dashboard_page, "quantification pair_selection")
+        page("nuclear_dashboard", "Nuclear association dashboard", window.nuclear_panel.dashboard, "quantification")
         self.currentChanged.connect(self._remember)
         for signal in (state.changed, state.active_session_changed, state.filtering_result_changed,
                        state.quantification_result_changed, state.scientific_roi_changed,
@@ -373,14 +376,19 @@ class ResultsWorkspace(QTabWidget):
             return
         previous = "Orthogonal Views" if self.currentWidget() is self.orthogonal_page else ""
         wanted = preferred or self.last_tab.get((scope, stage), TITLE if stage == "quantification" else previous)
+        nuclear = presentation.association and self.window.project_state.nuclear_pairs.modality
+        self.graph_pair.setVisible(not nuclear)
+        self.window.nuclear_panel.qc.graph.setVisible(nuclear)
+        if nuclear and not preferred:
+            wanted = {"quality_control": "QC graphs", "quantification": "Nuclear association dashboard"}.get(stage, wanted)
         self.stage = None
         first = None
         for key, widget in self.pages.items():
             i = self.indexOf(widget)
             visible = stage in self.applicable[key] and presentation.result_allowed(key)
             if presentation.association and self.window.project_state.nuclear_pairs.modality:
-                visible = key == "nuclear_pairs"
-            elif key == "nuclear_pairs":
+                visible = key == "nuclear_pairs" or (stage, key) in {("quantification", "nuclear_dashboard"), ("quality_control", "graphs")}
+            elif key in ("nuclear_pairs", "nuclear_dashboard"):
                 visible = False
             self.setTabVisible(i, visible)
             if visible and (first is None or self.tabText(i) == wanted):
