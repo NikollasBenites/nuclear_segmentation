@@ -141,6 +141,12 @@ class ResultsWorkspace(QTabWidget):
         measurements = ResultRows(measurement, self._measurement_message)
         window.filtering.status_changed.connect(measurements.refresh)
         page("measurements", "Measurements", measurements, "mask_review segmentation quantification proofreading")
+        self.nuclear_table = QTableView()
+        self.nuclear_model = MeasurementModel(self.nuclear_table)
+        self.nuclear_table.setModel(self.nuclear_model)
+        self._nuclear_table_key = None
+        page("nuclear_pairs", "Nuclear association evidence", self.nuclear_table,
+             "pair_selection matching association_review quantification quality_control export")
         matching = context.matching_page
         associations = ResultRows(matching.table, self._matching_message)
         window.matching_display.results_presented.connect(associations.refresh)
@@ -317,6 +323,7 @@ class ResultsWorkspace(QTabWidget):
 
     def refresh(self, *args):
         state = self.window.project_state
+        self.refresh_nuclear_table()
         frame = (state.filtering_result or {}).get("properties") if state.filtering_is_current else None
         self.measurement_model.set_frame(frame)
         self.pages["measurements"].refresh()
@@ -327,6 +334,29 @@ class ResultsWorkspace(QTabWidget):
                                       for label in (*panel.roi_values.values(), *panel.density_values.values()))])
         if text != self.sampling.toPlainText():
             self.sampling.setPlainText(text)
+
+    def refresh_nuclear_table(self):
+        registry = self.window.project_state.nuclear_pairs
+        pair = registry.active
+        if not (registry.modality and self.window.interface.presentation.association and registry.current(pair)):
+            self._nuclear_table_key = None
+            self.nuclear_model.set_frame(None)
+            return
+        key = (pair.association_id, id(pair.result), len(pair.reviews))
+        if self._nuclear_table_key == key:
+            return
+        self._nuclear_table_key = key
+        import pandas as pd
+        from .nuclear_quantification import object_rows
+        rows = []
+        for side, objects in object_rows(pair).items():
+            for obj in objects:
+                rows.append({"Population": side, "Label": obj["label_id"],
+                             "Automatic": obj["classification"], "Volume (µm³)": obj["volume_um3"],
+                             "Automatic target": str(obj.get("target_id") or "—"),
+                             "Reviewed target": str(obj.get("reviewed_target_id") or "—"),
+                             "Review": obj.get("review_status", "Matched" if obj.get("reviewed_match") else "—")})
+        self.nuclear_model.set_frame(pd.DataFrame(rows))
 
     def _remember(self, index):
         if self.stage and index >= 0:
@@ -348,6 +378,10 @@ class ResultsWorkspace(QTabWidget):
         for key, widget in self.pages.items():
             i = self.indexOf(widget)
             visible = stage in self.applicable[key] and presentation.result_allowed(key)
+            if presentation.association and self.window.project_state.nuclear_pairs.modality:
+                visible = key == "nuclear_pairs"
+            elif key == "nuclear_pairs":
+                visible = False
             self.setTabVisible(i, visible)
             if visible and (first is None or self.tabText(i) == wanted):
                 first = i

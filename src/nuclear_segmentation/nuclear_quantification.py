@@ -1,0 +1,172 @@
+"""Population-specific nuclear association outcomes and auditable scientific exports."""
+from collections import Counter, defaultdict
+import csv
+from dataclasses import asdict
+import json
+from math import isfinite
+from shutil import rmtree
+
+import numpy as np
+
+from .nuclear_pairs import SIDES, latest_reviews, pack_reviews
+
+CANDIDATE_FIELDS = ("reference_id", "target_id", "intersection_voxels", "intersection_um3",
+                    "reference_fraction", "target_fraction", "iou", "dice", "distance_um", "volume_ratio", "candidate_status", "reasons")
+
+
+def review_status(event, pair):
+    if not event:
+        return "Not reviewed"
+    if event["evidence"] != pair.evidence or event["geometry_sha256"] != pair.result["geometry_sha256"]:
+        return "Requires review"
+    return {"Confirm": "Matched", "Choose candidate": "Matched", "Reject": "Rejected",
+            "Mark unmatched": "Unmatched", "Unresolved": "Unresolved"}[event["action"]]
+
+
+def object_rows(pair):
+    result = pair.result
+    reviews = latest_reviews(pair)
+    target_states = defaultdict(set)
+    accepted = set()
+    for edge in result["candidates"]:
+        if not edge["reasons"]:
+            target_states[edge["target_id"]].add(result["automatic"][edge["reference_id"]]["classification"])
+    rows = {side: [] for side in SIDES}
+    for label, auto in result["automatic"].items():
+        event = reviews.get(label)
+        status = review_status(event, pair)
+        final = event["target_id"] if status == "Matched" else None
+        if final is not None:
+            accepted.add(final)
+        rows["reference"].append(dict(label_id=label, **result["reference"][label], **auto,
+                                      review_status=status, reviewed_target_id=final,
+                                      comment=event["comment"] if event else ""))
+    for label, obj in result["target"].items():
+        statuses = target_states[label]
+        status = next((s for s in ("Matched", "Conflict", "Ambiguous") if s in statuses), "Unmatched")
+        rows["target"].append(dict(label_id=label, **obj, classification=status, reviewed_match=label in accepted))
+    return rows
+
+
+def _distribution(values):
+    if not values:
+        return {"count": 0}
+    lo, q1, median, q3, hi = np.percentile(values, [0, 25, 50, 75, 100])
+    return dict(count=len(values), minimum=float(lo), q1=float(q1), median=float(median), q3=float(q3), maximum=float(hi))
+
+
+def quantify(state, pair, rows=None):
+    rows = rows or object_rows(pair)
+    summary = {}
+    for side in SIDES:
+        population = rows[side]
+        counts = Counter(r["classification"] for r in population)
+        reviewed = sum((r["review_status"] == "Matched" if side == "reference" else r["reviewed_match"])
+                       for r in population)
+        size = len(population)
+        summary[side] = dict(denominator=f"All retained {side} nuclei", total=size,
+                             automatic_counts={k: counts[k] for k in ("Matched", "Ambiguous", "Conflict", "Unmatched")},
+                             automatic_fraction=counts["Matched"]/size if size else None,
+                             reviewed_matched=reviewed, reviewed_fraction=reviewed/size if size else None,
+                             volume_um3=_distribution([r["volume_um3"] for r in population]))
+        owner = state.sessions[pair.sessions[SIDES.index(side)]]
+        properties = owner.filtering_result.get("properties")
+        intensities = {}
+        if properties is not None:
+            measured = properties.reindex(list(pair.result[side]))
+            for column in measured.columns:
+                if str(column).startswith(("mean_intensity_", "background_corrected_mean_")):
+                    values = measured[column].dropna()
+                    intensities[str(column)] = _distribution(values[np.isfinite(values)].tolist())
+        summary[side]["intensity_distributions"] = intensities
+    summary["review_counts_reference"] = dict(Counter(r["review_status"] for r in rows["reference"]))
+    summary["all_intersecting_candidates"] = {
+        key: _distribution([edge[key] for edge in pair.result["candidates"]])
+        for key in ("iou", "dice", "distance_um", "reference_fraction", "target_fraction", "intersection_um3")
+    }
+    owner = state.sessions[pair.sessions[0]]
+    q = owner.quantification_result or {}
+    f = owner.filtering_result or {}
+    volume = q.get("roi_effective_volume_mm3")
+    summary["reference_density"] = None
+    if (owner.quantification_is_current and owner.scientific_roi_reviewed and q.get("density_status") == "valid"
+            and q.get("scientific_roi_provenance") == owner.scientific_roi_provenance
+            and q.get("session_id") == owner.session_id and q.get("geometry_revision") == owner.geometry_revision
+            and set(q.get("retained_mask_ids", ())) == pair.result["reference"].keys()
+            and q.get("retained_nuclei_in_roi") == len(rows["reference"])
+            and q.get("filter_settings") == f.get("settings") and q.get("source_identity") == f.get("measurement_provenance")
+            and volume is not None and isfinite(volume) and volume > 0):
+        ref = summary["reference"]
+        summary["reference_density"] = dict(effective_volume_mm3=volume, counting_rule=q["counting_rule"],
+                                             roi_sha256=q["scientific_roi_sha256"],
+                                             effective_sampling_planes=list(map(bool, q["effective_sampling_planes"])),
+                                             automatic_per_mm3=ref["automatic_counts"]["Matched"]/volume,
+                                             reviewed_per_mm3=ref["reviewed_matched"]/volume)
+    return summary
+
+
+def export_snapshot(state, pair):
+    if not state.nuclear_pairs.current(pair):
+        raise ValueError("Run current nuclear matching before exporting.")
+    rows = object_rows(pair)
+    provenance = dict(association_type="nuclear_nuclear", association_id=pair.association_id,
+                      algorithm=pair.result["algorithm"], dependencies=pair.evidence,
+                      source_sha256=state.original_dataset.source_sha256, retained_geometry_sha256=dict(zip(SIDES, pair.result["geometry_sha256"], strict=True)),
+                      validity="Current at capture",
+                      matching_parameters=asdict(pair.settings), sessions={})
+    tables = {}
+    for side, owner_id in zip(SIDES, pair.sessions, strict=True):
+        session = state.sessions[owner_id]
+        f = session.filtering_result
+        provenance["sessions"][side] = dict(id=owner_id, name=session.display_name, scientific_role=session.scientific_role,
+                                            channel_index=session.source_channel_index,
+                                            channel_name=state.channels[session.source_channel_index].name,
+                                            filter_settings=f["settings"], segmentation_input=f["input_segmentation_provenance"],
+                                            measurement_input=f["measurement_provenance"])
+        props = f.get("properties")
+        if props is not None:
+            tables[side] = props.loc[list(pair.result[side])].copy()
+    return provenance, rows, list(pair.result["candidates"]), pack_reviews(pair.reviews), quantify(state, pair, rows), tables
+
+
+def write_package(destination, snapshot):
+    provenance, rows, candidates, history, summary, tables = snapshot
+    destination.mkdir()
+    try:
+        def save_json(name, value):
+            with (destination / name).open("x", encoding="utf-8") as stream:
+                json.dump(value, stream, indent=2, allow_nan=False, default=lambda x: x.tolist())
+
+        def table(name, columns, values):
+            with (destination / name).open("x", newline="", encoding="utf-8") as stream:
+                writer = csv.DictWriter(stream, fieldnames=columns)
+                writer.writeheader()
+                writer.writerows(values)
+
+        save_json("nuclear_nuclear_provenance.json", provenance)
+        save_json("nuclear_nuclear_quantification.json", summary)
+        save_json("nuclear_nuclear_review_history.json", history)
+        table("nuclear_nuclear_candidates.csv", CANDIDATE_FIELDS, candidates)
+        for side in SIDES:
+            fields = ["label_id", "voxels", "volume_um3", "centroid_zyx_um", "classification"]
+            fields += (["target_id", "reasons", "candidate_count", "review_status", "reviewed_target_id", "comment"]
+                       if side == "reference" else ["reviewed_match"])
+            table(f"nuclear_nuclear_{side}_objects.csv", fields, rows[side])
+            if side in tables:
+                tables[side].to_csv(destination / f"nuclear_nuclear_{side}_measurements.csv", index_label="label_id")
+        from matplotlib.figure import Figure
+        figure = Figure(figsize=(8, 3.5), layout="constrained")
+        plot_candidates(figure, candidates)
+        figure.savefig(destination / "nuclear_nuclear_candidate_qc.png")
+    except Exception:
+        rmtree(destination)
+        raise
+    return destination
+
+def plot_candidates(figure, candidates, *, vertical=False):
+    figure.clear()
+    axes = figure.subplots(2, 1) if vertical else figure.subplots(1, 2)
+    for axis, field, title in zip(axes, ("iou", "distance_um"),
+                                 ("Intersection over union", "Centroid distance (µm)"), strict=True):
+        axis.hist([e[field] for e in candidates], color="#3677ac")
+        axis.set(xlabel=title, ylabel="Candidate pairs")

@@ -62,6 +62,8 @@ class InterfaceProfiles(QObject):
         state = self.window.project_state
         owner = (tuple(state.matching_pair.session_id(role) for role in ("nuclear", "cytoplasmic"))
                  if self.presentation.association else state.active_session_id)
+        if self.presentation.association and state.nuclear_pairs.modality:
+            owner = ("nuclear_nuclear", *state.nuclear_pairs.selected)
         return (state.session_revision().project_id, self.mode, owner)
 
     def set_mode(self, mode):

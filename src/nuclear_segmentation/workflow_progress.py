@@ -57,4 +57,15 @@ def statuses(window):
     ):
         if busy:
             values[key] = "Running"
+    if context.association and s.nuclear_pairs.modality and s.dataset_ready:
+        registry = s.nuclear_pairs
+        active = registry.active
+        current = registry.current(active)
+        values["pair_selection"] = "Complete" if active and all(c.input for c in registry.inspect(active.sessions)[1]) else "Pending"
+        values["matching"] = ("Running" if registry.job else "Failed" if registry.error else
+                              validity(current, active.result if active else None))
+        for stage in ("association_review", "quantification", "quality_control", "export"):
+            values[stage] = "Available" if current else "Pending"
+        if window.image_export.busy:
+            values["export"] = "Running"
     return values

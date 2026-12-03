@@ -4,6 +4,10 @@ Run `nucytoseg` to open the PyQt6 workspace. Choose **New Project** to open the 
 
 TIFF import opens **Resolve TIFF Metadata** when spatial calibration or axes require review. Complete, unambiguous acquisitions open automatically. See the [TIFF import guide and validation checklist](docs/tiff-metadata.md).
 
+### Independent nuclear–nuclear association
+
+In **Association Analysis**, choose **Nuclear–Nuclear Association** to compare two measured nuclear sessions on different channels. The explorer retains ambiguous and conflicting candidates for inspection. Each ordered pair has its own automatic results, manual reviews, native checkpoint and scientific export. [Workflow, metrics and native format](docs/nuclear-association.md)
+
 ### Integrated Phase 3 workflow
 
 In **Segmentation → Cellpose Model**, type part of a model name to search, open the list to see available models, or choose **Browse Local Model…** for a custom file. **Refresh Available Models** rereads the installed Cellpose registry and cache. New nuclear and cytoplasmic sessions both start with `cpsam_v2`. The selector describes the next run. **Segmentation Results → View Parameters** shows the model used for existing masks. [Model availability and checkpoint behavior](PHASE_2C_2_2_CELLPOSE_EXECUTION.md#selecting-the-model-for-the-next-run)

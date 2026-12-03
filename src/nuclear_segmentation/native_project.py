@@ -18,7 +18,7 @@ from .config import defaults
 from .core import density_z_planes
 from .image_import import SourceFingerprintMismatch, load_tiff_dataset, load_verified_image, source_digest
 from .lif_import import load_lif_dataset
-from . import association_checkpoint
+from . import association_checkpoint, nuclear_checkpoint
 from .geometry_edit import effective_masks, validate_history
 from .manual_review import ManualReview
 from .normalization import mask_digest
@@ -29,7 +29,8 @@ from .z_correction import validate_options
 
 MANIFEST = "project.json"
 CHECKPOINT = "checkpoint.ncs"
-VERSION = 2
+VERSION = 3
+WRITABLE_VERSIONS = (2, VERSION)
 SHARED_FIELDS = (
     "voxel_spacing_zyx_um", "calibration_source", "segmentation_channel_index",
     "analysis_mode", "roi_mask_yx", "working_offset_yx",
@@ -142,6 +143,7 @@ def snapshot_state(state):
         "channels": [asdict(channel) for channel in state.channels],
         "crop": asdict(state.crop_provenance) if state.crop_provenance else None,
         "state": {key: getattr(state, key) for key in SHARED_FIELDS},
+        "nuclear_associations": nuclear_checkpoint.snapshot(state.nuclear_pairs),
         "association_state": association_checkpoint.snapshot(state.matching_pair),
         "z_preview_state": {"version": 1, "replacements": state.z_correction_pending},
         "sessions": sessions,
@@ -155,7 +157,7 @@ def _manifest(folder):
     version = record.get("version")
     if (
         record.get("format") != "NuCytoSeg" or type(version) is not int
-        or version not in (1, VERSION) or not isinstance(record.get("id"), str)
+        or version not in (1, *WRITABLE_VERSIONS) or not isinstance(record.get("id"), str)
         or not record["id"]
     ):
         raise ValueError("This is not a supported native NuCytoSeg project.")
@@ -188,6 +190,10 @@ def save_project(folder, snapshot, active=None, *, portable=False):
     snapshot = dict(snapshot, source=dict(source, sha256=digest, relative_path=relative))
     snapshot["association_state"] = association_checkpoint.prepare(
         snapshot.get("association_state"), snapshot["sessions"], source["path"], digest)
+    nuclear = snapshot.get("nuclear_associations") or {}
+    version = VERSION if nuclear.get("records") or nuclear.get("modality") or any(nuclear.get("selected", ())) else 2
+    if version == 2:
+        snapshot.pop("nuclear_associations", None)
     created = active is None
     if created:
         folder.mkdir(exist_ok=False)
@@ -210,13 +216,13 @@ def save_project(folder, snapshot, active=None, *, portable=False):
         if created:
             project_id = uuid4().hex
             with (folder / MANIFEST).open("x", encoding="utf-8") as stream:
-                json.dump({"format": "NuCytoSeg", "version": VERSION, "id": project_id}, stream)
+                json.dump({"format": "NuCytoSeg", "version": version, "id": project_id}, stream)
                 stream.flush()
                 os.fsync(stream.fileno())
         else:
             project_id, expected_revision = active
             manifest = _manifest(folder)
-            if manifest["version"] != VERSION:
+            if manifest["version"] not in WRITABLE_VERSIONS:
                 raise ValueError("Use Save Project As to convert a version 1 project.")
             with ZipFile(folder / CHECKPOINT) as previous:
                 revision = previous.read("revision.txt").decode("ascii")
@@ -234,6 +240,23 @@ def save_project(folder, snapshot, active=None, *, portable=False):
                 archive.writestr("project-id.txt", project_id)
             stream.flush()
             os.fsync(stream.fileno())
+        if not created and manifest["version"] < version:
+            # A v3 reader accepts the previous v2 archive if publication is interrupted
+            # between these replacements. A v2 reader cannot drop the new records.
+            with NamedTemporaryFile(dir=folder, prefix=".manifest-", mode="w", encoding="utf-8", delete=False) as stream:
+                manifest_temp = Path(stream.name)
+                try:
+                    json.dump(dict(manifest, version=version), stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                except Exception:
+                    stream.close()
+                    manifest_temp.unlink(missing_ok=True)
+                    raise
+            try:
+                os.replace(manifest_temp, folder / MANIFEST)
+            finally:
+                manifest_temp.unlink(missing_ok=True)
         os.replace(temporary, folder / CHECKPOINT)
         return (project_id, revision), digest
     finally:
@@ -569,6 +592,7 @@ def _validated_state(dataset, payload, version):
     state.select_session(active_id)
     association_checkpoint.verify_geometry(payload.get("association_state"), state)
     validated = restored_state(state)
+    validated["nuclear_associations"] = nuclear_checkpoint.restore(state.nuclear_pairs, payload.get("nuclear_associations"))
     validated["association_state"] = association_checkpoint.validate(state, payload.get("association_state"))
     return validated
 

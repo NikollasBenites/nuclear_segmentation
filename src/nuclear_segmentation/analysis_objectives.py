@@ -67,6 +67,9 @@ class Presentation:
             source = channels.get(session.source_channel_index, "Source unavailable")
             return f"{session.display_name} · {source}"
         if self.association:
+            if state.nuclear_pairs.modality:
+                return " + ".join(describe(state.sessions[key]) if key else f"Select {side} session"
+                                  for key, side in zip(state.nuclear_pairs.selected, ("reference", "target"), strict=True))
             pair = state.matching_pair
             selected = []
             for role in ("nuclear", "cytoplasmic"):

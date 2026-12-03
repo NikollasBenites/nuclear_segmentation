@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import numpy as np
 from qtpy.QtCore import QObject, Signal
 
+from .nuclear_pairs import NuclearPairs
 from .matching_pair import MATCHING_LAYER, MatchingPairContext
 
 
@@ -184,6 +185,7 @@ class ProjectState(QObject):
     sessions_changed = Signal()
     inactive_session_validity_changed = Signal(str)
     matching_selection_changed = Signal()
+    nuclear_association_changed = Signal()
     matching_result_changed = Signal()
     association_review_changed = Signal()
     active_session_about_to_change = Signal()
@@ -255,6 +257,7 @@ class ProjectState(QObject):
         if previous is not None:
             previous.discard_results()
         self.matching_pair = MatchingPairContext(self)
+        self.nuclear_pairs = NuclearPairs(self)
 
     def _reset_sessions(self) -> None:
         self._sessions = {"nuclear": SegmentationSession()}
@@ -488,6 +491,7 @@ class ProjectState(QObject):
             names = [self.sessions[self.matching_pair.session_id(role)].display_name
                      for role in ("nuclear", "cytoplasmic")]
             impact.append(f"{' and '.join(names)}: matching and matched quantification")
+        impact.extend(self.nuclear_pairs.affected_descriptions(self.sessions))
         if self.z_correction_applied:
             names = [c.name for c in self.channels if c.index in self.z_correction_applied]
             impact.append(f"Applied Z correction: {', '.join(names)}")
@@ -830,6 +834,7 @@ class ProjectState(QObject):
             pair.session_id(role) in affected for role in ("nuclear", "cytoplasmic")
         ):
             impact.append("Selected nuclear–cytoplasmic pair: matching and matched quantification")
+        impact.extend(self.nuclear_pairs.affected_descriptions(affected))
         return impact
 
     def _invalidate_changed_routes(self, previous, operation):

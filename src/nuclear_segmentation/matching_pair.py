@@ -108,17 +108,23 @@ class InputCheck:
     input: MatchingInput | None = None
 
 
-def _validate_labels(effective, filtered, retained, shape):
+def _validate_label_grid(effective, filtered, retained, shape):
     for volume in (effective, filtered):
         if (not isinstance(volume, np.ndarray) or volume.shape != shape
                 or volume.dtype.kind not in "iu" or volume.flags.writeable):
             raise ValueError("Expected read-only integer ZYX labels on the working grid. Recalculate the inputs.")
     if effective.dtype != filtered.dtype or (retained and retained[-1] > np.iinfo(effective.dtype).max):
         raise ValueError("Retained labels do not match the committed label type. Recalculate measurements.")
+
+
+def validate_retained_labels(effective, filtered, retained, shape, cancelled=lambda: False):
+    _validate_label_grid(effective, filtered, retained, shape)
     wanted = np.asarray(retained, dtype=effective.dtype)
     found = set()
     # Bound temporary allocations by validating one Z plane at a time.
     for raw, kept in zip(effective, filtered, strict=True):
+        if cancelled():
+            raise InterruptedError("Retained mask validation cancelled.")
         if raw.dtype.kind == "i" and raw.min() < 0:
             raise ValueError("Committed geometry has negative labels. Rerun segmentation.")
         if not np.array_equal(kept, np.where(np.isin(raw, wanted), raw, 0)):
@@ -184,39 +190,11 @@ class MatchingPairContext:
         if self._ids[role] != session_id:
             self.discard_results()
             self._ids[role] = session_id
-            self._verified.pop(role, None)
+            self._verified.clear()
             self._state.matching_selection_changed.emit()
 
     def grid(self):
-        state = self._state
-        source, working = state.original_dataset, state.working_dataset
-        if source is None or working is None:
-            return None
-        spacing = tuple(state.voxel_spacing_zyx_um or ())
-        shape = tuple(working.standardized_shape)
-        offset = tuple(state.working_offset_yx)
-        crop = state.crop_provenance
-        bounds = crop.bounding_box_y0_y1_x0_x1 if crop else None
-        if (len(spacing) != 3 or not all(np.isfinite(v) and v > 0 for v in spacing)
-                or shape != working.data_czyx.shape or len(shape) != 4 or min(shape) <= 0
-                or len(offset) != 2 or min(offset) < 0
-                or offset != ((bounds[0], bounds[2]) if bounds else (0, 0))
-                or (crop and (shape != crop.cropped_shape_czyx
-                              or source.standardized_shape != crop.original_shape_czyx
-                              or shape[-2:] != (bounds[1] - bounds[0], bounds[3] - bounds[2])))):
-            return None
-        source_fields = (
-            "source_path", "source_sha256", "series_index", "series_identifier",
-            "time_index", "reported_axes", "axes_override",
-        )
-        if any(getattr(source, key) != getattr(working, key) for key in source_fields):
-            return None
-        return MatchingGrid(
-            str(source.source_path), source.source_sha256, source.series_index, source.series_identifier,
-            source.time_index, source.reported_axes, source.axes_override,
-            shape, spacing, offset, crop.selection_type if crop else None, bounds,
-            crop.selection_vertices_yx if crop else (),
-        )
+        return matching_grid(self._state)
 
     def inspect(self):
         if not self._owns_project():
@@ -331,74 +309,112 @@ class MatchingPairContext:
             self._state.matching_result_changed.emit()
 
     def _check(self, role, grid):
-        state = self._state
-        session = state.sessions.get(self.session_id(role))
-        if session is None or session.scientific_role != role:
-            return InputCheck(f"Select a {role} session from the current project.")
-        if grid is None:
-            return InputCheck("Load a calibrated image or restore a compatible working grid.")
-        segmentation = session.segmentation_result
-        if segmentation is None:
-            return InputCheck("Run segmentation for this session.")
-        if not session.segmentation_is_current:
-            return InputCheck(session.outdated_segmentation_status)
-        filtering = session.filtering_result
-        if (session.pending_geometry_revision is not None or not session.filtering_is_current
-                or not session.roi_grid_compatible or not filtering
-                or filtering.get("incompatible_settings")):
-            if session.pending_geometry_revision is not None:
-                reason = "Committed geometry has changed."
-            elif session.measurement_invalidation_reason:
-                reason = f"Measurements are outdated ({session.measurement_invalidation_reason})."
-            elif filtering and filtering.get("incompatible_settings"):
-                return InputCheck("Review the incompatible filter settings in Mask Review.")
-            elif filtering:
-                reason = "Measurements are outdated."
-            else:
-                reason = "Validated filtering is unavailable."
-            return InputCheck(f"{reason} Recalculate measurements in Mask Review.")
-        owner = state.session_revision(session.session_id)
-        if (filtering.get("session_id") != owner.session_id
-                or filtering.get("geometry_revision") != owner.geometry_revision
-                or any(key in segmentation and segmentation[key] != expected
-                       for key, expected in (("session_id", owner.session_id), ("scientific_role", role),
-                                             ("geometry_revision", owner.geometry_revision)))):
-            return InputCheck("Filtering or segmentation belongs to a different revision. Recalculate measurements.")
+        return check_population(self._state, self.session_id(role), role, grid, self._verified)
 
-        index = session.source_channel_index
-        channel = next((c for c in state.channels if c.index == index), None)
-        provenance = segmentation.get("input_provenance")
-        measurement = filtering.get("measurement_provenance")
-        executed_name = (provenance or {}).get("segmentation_channel")
-        if (channel is None or (executed_name != channel.name and
-                                session.executed_source_channel({index}) != index)
-                or not grid.agrees_with(provenance, executed_name)
-                or not grid.agrees_with(measurement, executed_name)):
-            return InputCheck("Acquisition or calibrated grid is incompatible. Rerun segmentation and measurements on the current image.")
-        if (filtering.get("input_segmentation_provenance") != provenance
-                or not same_input_except_z_corrections(provenance, measurement)
-                or filtering.get("raw_mask_shape") != grid.shape_zyx):
-            return InputCheck("Measurements were calculated from different inputs. Recalculate measurements.")
 
-        retained = filtering.get("retained_ids")
-        if (not isinstance(retained, (tuple, list))
-                or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, np.integer))
-                       or v <= 0 for v in retained)
-                or len(set(retained)) != len(retained)
-                or filtering.get("retained_count") != len(retained)):
-            return InputCheck("Retained IDs are invalid. Recalculate measurements.")
-        ids = tuple(sorted(map(int, retained)))
-        try:
-            effective = effective_masks(segmentation)
-            labels = filtering["filtered_masks"]
-            cached = self._verified.get(role)
-            if (cached is None or cached[0]() is not effective or cached[1]() is not labels
-                    or cached[2:] != (ids, grid.shape_zyx)
-                    or effective.flags.writeable or labels.flags.writeable):
-                _validate_labels(effective, labels, ids, grid.shape_zyx)
-                self._verified[role] = (ref(effective), ref(labels), ids, grid.shape_zyx)
-        except (KeyError, ValueError) as error:
-            reason = str(error) if isinstance(error, ValueError) else "Label geometry is missing. Recalculate measurements."
-            return InputCheck(reason)
-        message = f"{len(ids):,} validated retained objects." if ids else "Validated retained population is empty."
-        return InputCheck(message, MatchingInput(owner, session.measurement_revision, index, ids, labels.view()))
+def matching_grid(state):
+    source, working = state.original_dataset, state.working_dataset
+    if source is None or working is None:
+        return None
+    spacing = tuple(state.voxel_spacing_zyx_um or ())
+    shape = tuple(working.standardized_shape)
+    offset = tuple(state.working_offset_yx)
+    crop = state.crop_provenance
+    bounds = crop.bounding_box_y0_y1_x0_x1 if crop else None
+    if (len(spacing) != 3 or not all(np.isfinite(v) and v > 0 for v in spacing)
+            or shape != working.data_czyx.shape or len(shape) != 4 or min(shape) <= 0
+            or len(offset) != 2 or min(offset) < 0
+            or offset != ((bounds[0], bounds[2]) if bounds else (0, 0))
+            or (crop and (shape != crop.cropped_shape_czyx
+                          or source.standardized_shape != crop.original_shape_czyx
+                          or shape[-2:] != (bounds[1] - bounds[0], bounds[3] - bounds[2])))):
+        return None
+    source_fields = (
+        "source_path", "source_sha256", "series_index", "series_identifier",
+        "time_index", "reported_axes", "axes_override",
+    )
+    if any(getattr(source, key) != getattr(working, key) for key in source_fields):
+        return None
+    return MatchingGrid(
+        str(source.source_path), source.source_sha256, source.series_index, source.series_identifier,
+        source.time_index, source.reported_axes, source.axes_override,
+        shape, spacing, offset, crop.selection_type if crop else None, bounds,
+        crop.selection_vertices_yx if crop else (),
+    )
+
+
+def check_population(state, session_id, role, grid, verified):
+    session = state.sessions.get(session_id)
+    if session is None or session.scientific_role != role:
+        return InputCheck(f"Select a {role} session from the current project.")
+    if grid is None:
+        return InputCheck("Load a calibrated image or restore a compatible working grid.")
+    segmentation = session.segmentation_result
+    if segmentation is None:
+        return InputCheck("Run segmentation for this session.")
+    if not session.segmentation_is_current:
+        return InputCheck(session.outdated_segmentation_status)
+    filtering = session.filtering_result
+    if (session.pending_geometry_revision is not None or not session.filtering_is_current
+            or not session.roi_grid_compatible or not filtering
+            or filtering.get("incompatible_settings")):
+        if session.pending_geometry_revision is not None:
+            reason = "Committed geometry has changed."
+        elif session.measurement_invalidation_reason:
+            reason = f"Measurements are outdated ({session.measurement_invalidation_reason})."
+        elif filtering and filtering.get("incompatible_settings"):
+            return InputCheck("Review the incompatible filter settings in Mask Review.")
+        elif filtering:
+            reason = "Measurements are outdated."
+        else:
+            reason = "Validated filtering is unavailable."
+        return InputCheck(f"{reason} Recalculate measurements in Mask Review.")
+    owner = state.session_revision(session.session_id)
+    if (filtering.get("session_id") != owner.session_id
+            or filtering.get("geometry_revision") != owner.geometry_revision
+            or any(key in segmentation and segmentation[key] != expected
+                   for key, expected in (("session_id", owner.session_id), ("scientific_role", role),
+                                         ("geometry_revision", owner.geometry_revision)))):
+        return InputCheck("Filtering or segmentation belongs to a different revision. Recalculate measurements.")
+
+    index = session.source_channel_index
+    channel = next((c for c in state.channels if c.index == index), None)
+    provenance = segmentation.get("input_provenance")
+    measurement = filtering.get("measurement_provenance")
+    executed_name = (provenance or {}).get("segmentation_channel")
+    if (channel is None or (executed_name != channel.name and
+                            session.executed_source_channel({index}) != index)
+            or not grid.agrees_with(provenance, executed_name)
+            or not grid.agrees_with(measurement, executed_name)):
+        return InputCheck("Acquisition or calibrated grid is incompatible. Rerun segmentation and measurements on the current image.")
+    if (filtering.get("input_segmentation_provenance") != provenance
+            or not same_input_except_z_corrections(provenance, measurement)
+            or filtering.get("raw_mask_shape") != grid.shape_zyx):
+        return InputCheck("Measurements were calculated from different inputs. Recalculate measurements.")
+
+    retained = filtering.get("retained_ids")
+    if (not isinstance(retained, (tuple, list))
+            or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, np.integer))
+                   or v <= 0 for v in retained)
+            or len(set(retained)) != len(retained)
+            or filtering.get("retained_count") != len(retained)):
+        return InputCheck("Retained IDs are invalid. Recalculate measurements.")
+    ids = tuple(sorted(map(int, retained)))
+    try:
+        effective = effective_masks(segmentation)
+        labels = filtering["filtered_masks"]
+        cached = verified.get(session_id) if verified is not None else None
+        if verified is None:
+            _validate_label_grid(effective, labels, ids, grid.shape_zyx)
+        elif (cached is None or cached[0]() is not effective or cached[1]() is not labels
+                or cached[2:] != (ids, grid.shape_zyx)
+                or effective.flags.writeable or labels.flags.writeable):
+            validate_retained_labels(effective, labels, ids, grid.shape_zyx)
+            verified[session_id] = (ref(effective), ref(labels), ids, grid.shape_zyx)
+    except (KeyError, ValueError) as error:
+        reason = str(error) if isinstance(error, ValueError) else "Label geometry is missing. Recalculate measurements."
+        return InputCheck(reason)
+    message = f"{len(ids):,} validated retained objects." if ids else "Validated retained population is empty."
+    if verified is None:
+        message = f"{len(ids):,} retained objects. Geometry is verified during matching."
+    return InputCheck(message, MatchingInput(owner, session.measurement_revision, index, ids, labels.view()))

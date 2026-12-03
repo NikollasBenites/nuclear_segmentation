@@ -108,6 +108,7 @@ class ImageExportWorker(QObject):
 
 class ImageExportController(QObject):
     status_changed = Signal(str)
+    finished = Signal()
 
     def __init__(
         self,
@@ -144,6 +145,25 @@ class ImageExportController(QObject):
         filtering.status_changed.connect(self.refresh_scientific)
         filtering.viewer.layers.events.removed.connect(self.refresh_scientific)
         self.refresh_scientific()
+
+    def export_nuclear_pair(self):
+        from .nuclear_quantification import export_snapshot, write_package
+        registry = self.project_state.nuclear_pairs
+        pair = registry.active
+        if self.busy or not registry.current(pair):
+            return
+        names = [safe_filename(self.project_state.sessions[key].display_name) for key in pair.sessions]
+        destination = _choose_export_destination(self.panel, "nuclear_nuclear_" + "_to_".join(names))
+        if destination is None or registry.active is not pair or not registry.current(pair):
+            return
+        try:
+            snapshot = export_snapshot(self.project_state, pair)
+        except (KeyError, TypeError, ValueError) as error:
+            self._scientific_status(f"Nuclear association export failed: {error}")
+            return
+        self._start(ImageExportWorker(partial(write_package, destination, snapshot)),
+                    {"scientific": True, "outputs": ("nuclear_nuclear",)})
+        self._scientific_status("Writing nuclear association package…")
 
     def export_cytoplasmic_measurements(self):
         state = self.project_state
@@ -581,7 +601,7 @@ class ImageExportController(QObject):
         details = self._pending or {}
         if details.get("scientific"):
             names = SCIENTIFIC_OUTPUTS | export_profiles.ASSETS | {key: field.text() for key, field in self.panel.compartment_options.items()}
-            names.update(matched="Matched quantification", cytoplasmic_measurements="Cytoplasmic measurements")
+            names.update(nuclear_nuclear="Nuclear–nuclear association", matched="Matched quantification", cytoplasmic_measurements="Cytoplasmic measurements")
             components = ", ".join(names[key] for key in details["outputs"])
             self.panel.set_results(
                 f"Destination: {path}\nComponents: {components}, scientific provenance JSON",
@@ -625,6 +645,7 @@ class ImageExportController(QObject):
         self.refresh_channels()
         self.refresh_scientific()
         self.panel.set_status(completion_status)
+        self.finished.emit()
 
     def clear_project(self) -> None:
         self.panel.reset()

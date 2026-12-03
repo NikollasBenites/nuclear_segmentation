@@ -22,6 +22,14 @@ def tasks_for(window, stage, values):
     pair = state.matching_pair
     if not state.dataset_ready:
         return (Task("Open a calibrated image or a native project.", values["project"]),)
+    if context.association and state.nuclear_pairs.modality:
+        description = {"pair_selection": "Choose two measured nuclear sessions.",
+                       "matching": "Run overlap matching on the selected calibrated populations.",
+                       "association_review": "Inspect candidates and record a reference decision.",
+                       "quantification": "Inspect separate reference and target denominators.",
+                       "quality_control": "Inspect the distributions of intersecting candidate metrics.",
+                       "export": "Export nuclear association evidence and measurements."}
+        return (Task(description.get(stage, "Review the selected nuclear pair."), values[stage]),)
     if stage == "project":
         return (Task("Open an acquisition or checkpoint.", "Complete"),
                 Task("Verify voxel calibration.", "Complete" if state.voxel_spacing_zyx_um else "Pending"),
