@@ -84,7 +84,9 @@ def test_real_canvas_review_filters_and_edit_handoff(qapp,tmp_path):
         pair = state.nuclear_pairs.active
         assert pair.reviews[-1]["comment"] == "Same nuclear object"
         window.association_modality.setCurrentIndex(0)
-        assert not ex.layers and not state.matching_pair.has_automatic_record
+        assert not ex.layers and not ex.links and not ex.edges
+        assert ex.objects.count() == ex.candidates.count() == 0
+        assert not state.matching_pair.has_automatic_record
         window.association_modality.setCurrentIndex(1)
         assert ex.layers["target"].opacity == .3
         state.select_session(ref.session_id)

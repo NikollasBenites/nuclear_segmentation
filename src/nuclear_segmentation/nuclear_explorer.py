@@ -171,6 +171,12 @@ class NuclearExplorer(QWidget):
         self.layers.clear()
         self.layer_key = self.pair = None
         self.shown.clear()
+        self.links = []
+        self.edges = []
+        self.by_side = {side: set() for side in SIDES}
+        for widget in (self.objects, self.candidates):
+            with QSignalBlocker(widget):
+                widget.clear()
 
     def refresh(self):
         pair = self.pair
