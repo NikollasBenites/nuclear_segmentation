@@ -87,8 +87,7 @@ class NuclearQC(QWidget):
             with QSignalBlocker(widget):
                 widget.clear()
                 widget.addItems(items)
-        defaults = dict(side="target" if kind == p.LINKS else "reference", pool="Initially qualifying" if kind == p.BEST else pools[0],
-                        view="Automatic", metric="iou", bins=25, relative=False, separate=False)
+        defaults = p.default_options(kind)
         for key, value in (defaults | options).items():
             if key not in self.controls:
                 continue

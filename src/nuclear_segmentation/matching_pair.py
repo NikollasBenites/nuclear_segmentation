@@ -100,6 +100,7 @@ class MatchingJob:
     snapshot: MatchingPairSnapshot
     settings: MatchingSettings
     cache: OverlapStatistics | None
+    buffers: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -217,6 +218,9 @@ class MatchingPairContext:
     def set_settings(self, settings: MatchingSettings | None):
         if self.pending_settings != settings:
             self.pending_settings = settings
+            record = self._state.multi.cytoplasmic.get(self.selected_pair_ids)
+            if record is not None:
+                record.settings = settings
             self.job = self.error = None
             self._state.matching_result_changed.emit()
 
@@ -275,9 +279,13 @@ class MatchingPairContext:
         if snapshot is None or self.job is not None:
             raise ValueError("Select two compatible, measured populations before running matching.")
         cache = self._result.statistics if self._result is not None else None
-        if cache is not None and cache.population_identity != snapshot.population_identity:
+        buffers = self._state.multi.buffer_refs(self.selected_pair_ids)
+        record = self._state.multi.cytoplasmic.get(self.selected_pair_ids)
+        changed_buffers = record is not None and (len(record.buffers) != len(buffers) or
+            any(old() is not new() for old, new in zip(record.buffers, buffers)))
+        if cache is not None and (cache.population_identity != snapshot.population_identity or changed_buffers):
             cache = self._result = None
-        self.job = MatchingJob(snapshot, self.pending_settings, cache)
+        self.job = MatchingJob(snapshot, self.pending_settings, cache, buffers)
         self.attempted = True
         self.last_attempt_pair = self.selected_pair_ids
         self.error = None
@@ -288,7 +296,9 @@ class MatchingPairContext:
         if self.job is not job:
             return False
         self.job = None
-        return self.pending_settings == job.settings and self.is_current(job.snapshot)
+        return (self.pending_settings == job.settings and self.is_current(job.snapshot)
+                and all(before() is now() for before, now in zip(job.buffers,
+                        self._state.multi.buffer_refs(self.selected_pair_ids), strict=True)))
 
     def publish(self, job, result):
         if not self._finish_job(job):
@@ -298,6 +308,7 @@ class MatchingPairContext:
                 or result.measurement_revisions != job.snapshot.measurement_revisions):
             return False
         self._result = result
+        self._state.multi.remember(job, result)
         self.historical_result = None
         self.executed_settings = result.settings
         self._state.matching_result_changed.emit()
@@ -306,6 +317,9 @@ class MatchingPairContext:
     def fail(self, job, message):
         if self._finish_job(job):
             self.error = message
+            record = self._state.multi.cytoplasmic.get(self.selected_pair_ids)
+            if record:
+                record.interrupted = True
             self._state.matching_result_changed.emit()
 
     def _check(self, role, grid):

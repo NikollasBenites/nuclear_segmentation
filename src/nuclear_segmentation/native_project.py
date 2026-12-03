@@ -18,6 +18,7 @@ from .config import defaults
 from .core import density_z_planes
 from .image_import import SourceFingerprintMismatch, load_tiff_dataset, load_verified_image, source_digest
 from .lif_import import load_lif_dataset
+from . import multi_checkpoint
 from . import association_checkpoint, nuclear_checkpoint
 from .geometry_edit import effective_masks, validate_history
 from .manual_review import ManualReview
@@ -29,8 +30,8 @@ from .z_correction import validate_options
 
 MANIFEST = "project.json"
 CHECKPOINT = "checkpoint.ncs"
-VERSION = 3
-WRITABLE_VERSIONS = (2, VERSION)
+VERSION = 4
+WRITABLE_VERSIONS = (2, 3, VERSION)
 SHARED_FIELDS = (
     "voxel_spacing_zyx_um", "calibration_source", "segmentation_channel_index",
     "analysis_mode", "roi_mask_yx", "working_offset_yx",
@@ -144,6 +145,7 @@ def snapshot_state(state):
         "crop": asdict(state.crop_provenance) if state.crop_provenance else None,
         "state": {key: getattr(state, key) for key in SHARED_FIELDS},
         "nuclear_associations": nuclear_checkpoint.snapshot(state.nuclear_pairs),
+        "multi_associations": multi_checkpoint.snapshot(state),
         "association_state": association_checkpoint.snapshot(state.matching_pair),
         "z_preview_state": {"version": 1, "replacements": state.z_correction_pending},
         "sessions": sessions,
@@ -191,7 +193,12 @@ def save_project(folder, snapshot, active=None, *, portable=False):
     snapshot["association_state"] = association_checkpoint.prepare(
         snapshot.get("association_state"), snapshot["sessions"], source["path"], digest)
     nuclear = snapshot.get("nuclear_associations") or {}
-    version = VERSION if nuclear.get("records") or nuclear.get("modality") or any(nuclear.get("selected", ())) else 2
+    version = 3 if nuclear.get("records") or nuclear.get("modality") or any(nuclear.get("selected", ())) else 2
+    if snapshot.get("multi_associations") is not None:
+        version = VERSION
+        multi_checkpoint.prepare(snapshot["multi_associations"], snapshot["sessions"], source["path"], digest)
+    else:
+        snapshot.pop("multi_associations", None)
     if version == 2:
         snapshot.pop("nuclear_associations", None)
     created = active is None
@@ -448,6 +455,8 @@ def _label_ids(array, shape):
 
 def _validated_state(dataset, payload, version):
     # A detached state lets existing grid and configuration validators run in the worker.
+    if version < 4 and payload.get("multi_associations") is not None:
+        raise ValueError("Integrated evidence requires native format version 4.")
     state = ProjectState()
     stored = payload["state"]
     state.set_dataset(dataset)
@@ -594,6 +603,7 @@ def _validated_state(dataset, payload, version):
     validated = restored_state(state)
     validated["nuclear_associations"] = nuclear_checkpoint.restore(state.nuclear_pairs, payload.get("nuclear_associations"))
     validated["association_state"] = association_checkpoint.validate(state, payload.get("association_state"))
+    validated["multi_associations"] = multi_checkpoint.validate(state, payload.get("multi_associations"), validated["association_state"])
     return validated
 
 

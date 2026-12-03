@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from qtpy.QtCore import QThread, Qt
+from qtpy.compat import isalive
+from qtpy.QtCore import QCoreApplication, QEvent, QThread, Qt
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import QFileDialog
 
@@ -31,6 +32,15 @@ def registry(tmp_path):
     return SimpleNamespace(MODEL_NAMES=[DEFAULT, "cached", "cached", "cpdino"], MODEL_DIR=tmp_path,
                            get_user_models=lambda: ["cached", "custom", "custom", "missing"],
                            CellposeModel=forbidden, cache_model_path=forbidden)
+
+
+def test_discovery_finishing_after_qt_teardown(qapp, monkeypatch):
+    worker = model_selector._Discovery()
+    monkeypatch.setattr(model_selector, "discover_models", lambda: object())
+    worker.signals.deleteLater()
+    QCoreApplication.sendPostedEvents(worker.signals, QEvent.Type.DeferredDelete)
+    assert not isalive(worker.signals)
+    worker.run()
 
 
 def test_catalog_uses_installed_api_and_exact_identifiers(monkeypatch, tmp_path):

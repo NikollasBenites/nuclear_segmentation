@@ -626,3 +626,7 @@ Operations run synchronously and hold preview/Undo arrays in memory; large masks
 may temporarily block the viewer and require additional RAM.
 
 The [nuclear QC and dashboard guide](docs/nuclear-refinement.md) describes graph populations, review interpretation, interactive inspection and figure export.
+
+The [multi-marker workflow](docs/multi-marker-association.md) covers common-reference selection, component review, integrated graph populations, native v4 checkpoints and scientific export.
+
+See the [implementation and validation report](docs/association-refinement-validation.md) for the tested revisions, results, limitations and manual acceptance procedure.

@@ -51,8 +51,9 @@ from .normalization_workspace import NormalizationController
 from .selected_mask_panel import SelectedMaskPanel
 from .project_state import ProjectState
 from .series_browser import ImageSeriesBrowser
-from . import association_checkpoint, nuclear_checkpoint
+from . import association_checkpoint, multi_checkpoint, nuclear_checkpoint
 from .nuclear_panel import NuclearPanel
+from .multi_panel import MultiPanel
 from .association_panel import AssociationPanel
 from .matching_panel import MatchingDisplay
 from .matching_navigation import SpatialView
@@ -325,14 +326,18 @@ class DesktopWindow(QMainWindow):
         context = self.context_panel
         self.nuclear_page = context._scroll(self.nuclear_panel)
         context.stack.addWidget(self.nuclear_page)
+        self.multi_panel = MultiPanel(self)
+        self.multi_page = context._scroll(self.multi_panel)
+        context.stack.addWidget(self.multi_page)
         self.association_modality = QComboBox()
-        self.association_modality.addItems(("Nuclear–Cytoplasmic Association", "Nuclear–Nuclear Association"))
+        self.association_modality.addItems(("Nuclear–Cytoplasmic Association", "Nuclear–Nuclear Association", "Multi-marker Association"))
         self.association_modality.setAccessibleName("Association modality")
         self.association_modality.setToolTip("Select the association workflow for this project.")
         self.association_modality.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         context.layout().insertWidget(0, self.association_modality)
         self.association_modality.currentIndexChanged.connect(self._set_association_modality)
         self.project_state.nuclear_association_changed.connect(self._mark_project_dirty)
+        self.project_state.multi_association_changed.connect(self._mark_project_dirty)
         self.image_export.status_changed.connect(self.nuclear_panel.export_note.setText)
         self.association_panel = AssociationPanel(self)
         self.context_panel.association_page.layout().insertWidget(0, self.association_panel)
@@ -597,10 +602,8 @@ class DesktopWindow(QMainWindow):
         self.session_selector.setMaximumWidth(240)
         self.session_selector.activated.connect(self._activate_header_session)
         layout.addWidget(self.session_selector)
-        self.new_session_button = QToolButton()
-        self.new_session_button.setText("New Session")
-        self.new_session_button.setIcon(icon("plus"))
-        self.new_session_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.new_session_button = QPushButton(icon("plus"), "New Session")
+        self.new_session_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.new_session_button.setToolTip("Create and activate a segmentation session")
         self.new_session_button.clicked.connect(self.context_panel.project_page.new_session_button.click)
         layout.addWidget(self.new_session_button)
@@ -612,6 +615,10 @@ class DesktopWindow(QMainWindow):
         self.theme_combo.addItems(THEMES)
         self.theme_combo.currentTextChanged.connect(self.set_theme)
         layout.addWidget(self.theme_combo)
+        for selector in (self.session_selector, self.interface.context_selector,
+                         self.interface.selector, self.theme_combo):
+            # The popup exposes full labels when compact header fields must shrink.
+            selector.setMinimumWidth(72)
         assistant_toggle = QToolButton()
         assistant_toggle.setCheckable(True)
         assistant_toggle.setChecked(self.assistant_action.isChecked())
@@ -1270,7 +1277,7 @@ class DesktopWindow(QMainWindow):
             # Channel/calibration notifications must precede restored preprocessing.
             state.set_calibration(restored["voxel_spacing_zyx_um"], restored["calibration_source"])
             normalization_keys = ("normalization_configuration", "normalization_preview", "normalization_is_current")
-            session_keys = ("sessions", "active_session_id", "association_state")
+            session_keys = ("sessions", "active_session_id", "association_state", "nuclear_associations", "multi_associations")
             for key, value in restored.items():
                 if key not in normalization_keys + session_keys:
                     setattr(state, key, value)
@@ -1324,6 +1331,7 @@ class DesktopWindow(QMainWindow):
             self._display_active_session()
             nuclear_checkpoint.install(state.nuclear_pairs, restored.get("nuclear_associations"))
             association_checkpoint.install(state, restored.get("association_state"))
+            multi_checkpoint.install(state, restored.get("multi_associations"))
             matching = self.context_panel.matching_page
             matching.sync_thresholds(state.matching_pair.pending_settings)
             matching.display_controls.restore_checkpoint_filters(state.matching_pair.current_result,
@@ -1995,7 +2003,8 @@ class DesktopWindow(QMainWindow):
             self.results.setCurrentWidget(self.results.pages["candidates"])
 
     def _set_association_modality(self, index):
-        self.project_state.nuclear_pairs.modality = bool(index)
+        self.project_state.nuclear_pairs.modality = index == 1
+        self.project_state.multi.modality = index == 2
         self.set_workflow(self.navigation.current_workflow, transfer_inspection=False)
         self._mark_project_dirty()
 
@@ -2026,7 +2035,7 @@ class DesktopWindow(QMainWindow):
         view = None
         if key == "proofreading" and previous in ASSOCIATION_STAGES[:3]:
             self._association_handoff = True
-            if transfer_inspection and not self.project_state.nuclear_pairs.modality:
+            if transfer_inspection and not (self.project_state.nuclear_pairs.modality or self.project_state.multi.modality):
                 view = SpatialView.capture(self.embedding.viewer)
                 target = self.matching_display.proofreading_target() or review.editing_target(review.focus_role)
         if key == "association_review" and previous != key:
@@ -2050,16 +2059,20 @@ class DesktopWindow(QMainWindow):
         self.navigation.set_workflow(key)
         registry = self.project_state.nuclear_pairs
         nuclear = presentation.association and registry.modality
-        nuclear_page = nuclear and not (key == "export" and self.navigation.current_subpage == "multichannel_images")
+        multi = presentation.association and self.project_state.multi.modality
+        specialised = nuclear or multi
+        nuclear_page = specialised and not (key == "export" and self.navigation.current_subpage == "multichannel_images")
         self.association_modality.setVisible(presentation.association)
         with QSignalBlocker(self.association_modality):
-            self.association_modality.setCurrentIndex(int(registry.modality))
-        if not nuclear_page:
+            self.association_modality.setCurrentIndex(2 if self.project_state.multi.modality else int(registry.modality))
+        if not (nuclear and nuclear_page):
             self.nuclear_panel.activate(None)
-        matching_inspection = not nuclear and (key == "matching" or (key == "quantification" and presentation.association))
+        if not (multi and nuclear_page):
+            self.multi_panel.activate(None)
+        matching_inspection = not specialised and (key == "matching" or (key == "quantification" and presentation.association))
         if not matching_inspection:
             self.matching_display.set_active(False)
-        review.active = not nuclear and key == "association_review"
+        review.active = not specialised and key == "association_review"
         if not review.active:
             review.restore()
         if target:
@@ -2078,8 +2091,8 @@ class DesktopWindow(QMainWindow):
         self.context_panel.set_workflow(key, self.navigation.current_subpage)
         self.matching_display.set_active(matching_inspection)
         if nuclear_page:
-            self.context_panel.stack.setCurrentWidget(self.nuclear_page)
-            self.nuclear_panel.activate(key)
+            self.context_panel.stack.setCurrentWidget(self.multi_page if multi else self.nuclear_page)
+            (self.multi_panel if multi else self.nuclear_panel).activate(key)
             self.navigation.set_legend(key, None)
             self.graph_window.close()
             self.results.dashboard_window.close()
@@ -2401,6 +2414,7 @@ class DesktopWindow(QMainWindow):
         self.workspace_settings.settings.setValue("appearance/theme", name)
         points = self.workspace_settings.font_points()
         apply_theme(self, name, points)
+        self.new_session_button.setMinimumWidth(self.new_session_button.sizeHint().width())
         self.results.orthogonal.schedule()
         for plot in (self.results.graphs, self.results.comparison_graphs):
             plot.refresh_appearance()
@@ -2486,6 +2500,7 @@ class DesktopWindow(QMainWindow):
             self.geometry_panel.dispose()
             self.mask_context_menu.dispose()
             self.nuclear_panel.activate(None)
+            self.multi_panel.activate(None)
             self.matching_display.dispose()
             self.mask_display.dispose()
             self.mask_selection.dispose()

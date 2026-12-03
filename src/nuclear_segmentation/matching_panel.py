@@ -894,10 +894,11 @@ class MatchingDisplay(QObject):
         if self.execution.busy or self.parent().geometry_panel.busy:
             self.refresh_pair_selection()
             return
-        if pair.has_automatic_record:
+        multi = self.state.multi
+        if pair.has_automatic_record and not multi.records:
             answer = QMessageBox.question(
                 self.panel, "Change Association Pair?",
-                "Changing the pair clears its stored automatic result. Manual decision history is retained. Continue?",
+                "Switch the displayed association pair? Manual decision history and published evidence remain available for multi-marker analysis.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
             )
@@ -905,6 +906,9 @@ class MatchingDisplay(QObject):
                 self.refresh_pair_selection()
                 return
         pair.select(role, session_id)
+        if multi.records and pair.selected_pair_ids in multi.cytoplasmic:
+            multi.open_component(*pair.selected_pair_ids)
+            self.panel.sync_thresholds(pair.pending_settings)
 
     def _session_summary(self, session):
         segmentation = ("current" if session.segmentation_is_current else

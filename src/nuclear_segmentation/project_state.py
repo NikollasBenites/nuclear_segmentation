@@ -13,6 +13,7 @@ import numpy as np
 from qtpy.QtCore import QObject, Signal
 
 from .nuclear_pairs import NuclearPairs
+from .multi_association import MultiAssociations
 from .matching_pair import MATCHING_LAYER, MatchingPairContext
 
 
@@ -186,6 +187,7 @@ class ProjectState(QObject):
     inactive_session_validity_changed = Signal(str)
     matching_selection_changed = Signal()
     nuclear_association_changed = Signal()
+    multi_association_changed = Signal()
     matching_result_changed = Signal()
     association_review_changed = Signal()
     active_session_about_to_change = Signal()
@@ -258,6 +260,7 @@ class ProjectState(QObject):
             previous.discard_results()
         self.matching_pair = MatchingPairContext(self)
         self.nuclear_pairs = NuclearPairs(self)
+        self.multi = MultiAssociations(self)
 
     def _reset_sessions(self) -> None:
         self._sessions = {"nuclear": SegmentationSession()}

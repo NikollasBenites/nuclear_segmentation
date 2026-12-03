@@ -1,6 +1,7 @@
 """An editable Qt model picker with lazy, read-only Cellpose discovery."""
 from pathlib import Path
 
+from qtpy.compat import isalive
 from qtpy.QtCore import QObject, QRunnable, QSignalBlocker, QThreadPool, Qt, Signal, Slot
 from qtpy.QtWidgets import (QComboBox, QCompleter, QFileDialog, QHBoxLayout, QLabel,
                             QPushButton, QStyle, QToolButton, QVBoxLayout, QWidget)
@@ -20,14 +21,19 @@ class _Discovery(QRunnable):
         self.signals = _DiscoverySignals()
 
     def run(self):
+        catalog, message = None, ""
         try:
             catalog = discover_models()
         except ImportError as error:
-            self.signals.finished.emit(None, f"Cellpose 4.x and PyTorch are required. {error}")
+            message = f"Cellpose 4.x and PyTorch are required. {error}"
         except Exception as error:
-            self.signals.finished.emit(None, f"Cellpose model discovery unavailable. {error}")
-        else:
-            self.signals.finished.emit(catalog, "")
+            message = f"Cellpose model discovery unavailable. {error}"
+        try:
+            self.signals.finished.emit(catalog, message)
+        except RuntimeError:
+            # Qt may destroy the sender while discovery finishes during shutdown.
+            if isalive(self.signals):
+                raise
 
 
 class ModelSelector(QWidget):

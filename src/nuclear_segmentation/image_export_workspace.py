@@ -165,6 +165,19 @@ class ImageExportController(QObject):
                     {"scientific": True, "outputs": ("nuclear_nuclear",)})
         self._scientific_status("Writing nuclear association package…")
 
+    def export_multi_association(self, panel):
+        from .multi_export import write_package
+        if self.busy or panel.result is None:
+            return
+        result = panel.result
+        name = "multi_marker_" + safe_filename(panel.label(result.reference)) + "_" + result.identity
+        folder = _choose_export_destination(self.panel, name)
+        panel.refresh()
+        if folder and panel.result is result and not self.busy:
+            worker = ImageExportWorker(partial(write_package, folder, result, panel.graph.currentText(), panel.options()))
+            self._start(worker, {"scientific": True, "outputs": ("multi_marker",)})
+            self._scientific_status("Writing multi-marker association package…")
+
     def export_cytoplasmic_measurements(self):
         state = self.project_state
         session = state.active_session
@@ -601,7 +614,7 @@ class ImageExportController(QObject):
         details = self._pending or {}
         if details.get("scientific"):
             names = SCIENTIFIC_OUTPUTS | export_profiles.ASSETS | {key: field.text() for key, field in self.panel.compartment_options.items()}
-            names.update(nuclear_nuclear="Nuclear–nuclear association", matched="Matched quantification", cytoplasmic_measurements="Cytoplasmic measurements")
+            names.update(multi_marker="Multi-marker association", nuclear_nuclear="Nuclear–nuclear association", matched="Matched quantification", cytoplasmic_measurements="Cytoplasmic measurements")
             components = ", ".join(names[key] for key in details["outputs"])
             self.panel.set_results(
                 f"Destination: {path}\nComponents: {components}, scientific provenance JSON",

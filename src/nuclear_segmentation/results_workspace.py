@@ -7,6 +7,7 @@ from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLa
                             QVBoxLayout, QWidget)
 
 from .design_system import application_font
+from .multi_tables import IntegratedTableModel
 from .orthogonal_workspace import OrthogonalWorkspace
 from .quantification_dashboard import TITLE, QuantificationDashboard
 from .live_plots import ProjectLivePlots
@@ -147,6 +148,16 @@ class ResultsWorkspace(QTabWidget):
         self._nuclear_table_key = None
         page("nuclear_pairs", "Nuclear association evidence", self.nuclear_table,
              "pair_selection matching association_review quantification quality_control export")
+        self.multi_tables = QTabWidget()
+        self.multi_models = []
+        for title in ("Reference nuclei", "Component relationships"):
+            table = QTableView()
+            model = IntegratedTableModel(title == "Component relationships", table)
+            table.setModel(model)
+            self.multi_models.append(model)
+            self.multi_tables.addTab(table, title)
+        page("multi_evidence", "Integrated measurements", self.multi_tables,
+             "matching association_review quantification quality_control export")
         matching = context.matching_page
         associations = ResultRows(matching.table, self._matching_message)
         window.matching_display.results_presented.connect(associations.refresh)
@@ -208,6 +219,8 @@ class ResultsWorkspace(QTabWidget):
         graph_controls.addWidget(self.graph_pair)
         graph_controls.addWidget(window.nuclear_panel.qc.graph)
         window.nuclear_panel.qc.graph.hide()
+        graph_controls.addWidget(window.multi_panel.graph_widget)
+        window.multi_panel.graph_widget.hide()
         self.graph_layout.addWidget(self.graph_content)
         page("graphs", "QC graphs", self.graph_page, "quality_control matching association_review")
         history = QListView()
@@ -278,6 +291,7 @@ class ResultsWorkspace(QTabWidget):
         self.dashboard.expand.clicked.connect(self.orthogonal._toggle_height)
         page("dashboard", TITLE, self.dashboard_page, "quantification pair_selection")
         page("nuclear_dashboard", "Nuclear association dashboard", window.nuclear_panel.dashboard, "quantification")
+        page("multi_dashboard", "Multi-marker dashboard", window.multi_panel.dashboard, "quantification")
         self.currentChanged.connect(self._remember)
         for signal in (state.changed, state.active_session_changed, state.filtering_result_changed,
                        state.quantification_result_changed, state.scientific_roi_changed,
@@ -361,6 +375,10 @@ class ResultsWorkspace(QTabWidget):
                              "Review": obj.get("review_status", "Matched" if obj.get("reviewed_match") else "—")})
         self.nuclear_model.set_frame(pd.DataFrame(rows))
 
+    def bind_multi_tables(self, result):
+        for model in self.multi_models:
+            model.bind(result)
+
     def _remember(self, index):
         if self.stage and index >= 0:
             self.last_tab[self.scope, self.stage] = self.tabText(index)
@@ -377,8 +395,12 @@ class ResultsWorkspace(QTabWidget):
         previous = "Orthogonal Views" if self.currentWidget() is self.orthogonal_page else ""
         wanted = preferred or self.last_tab.get((scope, stage), TITLE if stage == "quantification" else previous)
         nuclear = presentation.association and self.window.project_state.nuclear_pairs.modality
-        self.graph_pair.setVisible(not nuclear)
+        multi = presentation.association and self.window.project_state.multi.modality
+        self.graph_pair.setVisible(not (nuclear or multi))
+        self.window.multi_panel.graph_widget.setVisible(multi)
         self.window.nuclear_panel.qc.graph.setVisible(nuclear)
+        if multi and not preferred:
+            wanted = "Multi-marker dashboard" if stage == "quantification" else "QC graphs"
         if nuclear and not preferred:
             wanted = {"quality_control": "QC graphs", "quantification": "Nuclear association dashboard"}.get(stage, wanted)
         self.stage = None
@@ -386,9 +408,11 @@ class ResultsWorkspace(QTabWidget):
         for key, widget in self.pages.items():
             i = self.indexOf(widget)
             visible = stage in self.applicable[key] and presentation.result_allowed(key)
-            if presentation.association and self.window.project_state.nuclear_pairs.modality:
+            if multi:
+                visible = (stage, key) in {("quantification", "multi_dashboard"), ("quality_control", "graphs")} or (key == "multi_evidence" and stage != "pair_selection")
+            elif presentation.association and self.window.project_state.nuclear_pairs.modality:
                 visible = key == "nuclear_pairs" or (stage, key) in {("quantification", "nuclear_dashboard"), ("quality_control", "graphs")}
-            elif key in ("nuclear_pairs", "nuclear_dashboard"):
+            elif key in ("nuclear_pairs", "nuclear_dashboard", "multi_dashboard", "multi_evidence"):
                 visible = False
             self.setTabVisible(i, visible)
             if visible and (first is None or self.tabText(i) == wanted):

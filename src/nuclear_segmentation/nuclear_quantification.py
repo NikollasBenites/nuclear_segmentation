@@ -84,18 +84,10 @@ def quantify(state, pair, rows=None):
         key: _distribution([edge[key] for edge in pair.result["candidates"]])
         for key in ("iou", "dice", "distance_um", "reference_fraction", "target_fraction", "intersection_um3")
     }
-    owner = state.sessions[pair.sessions[0]]
-    q = owner.quantification_result or {}
-    f = owner.filtering_result or {}
-    volume = q.get("roi_effective_volume_mm3")
+    q = eligible_counting_record(state.sessions[pair.sessions[0]], pair.result["reference"])
     summary["reference_density"] = None
-    if (owner.quantification_is_current and owner.scientific_roi_reviewed and q.get("density_status") == "valid"
-            and q.get("scientific_roi_provenance") == owner.scientific_roi_provenance
-            and q.get("session_id") == owner.session_id and q.get("geometry_revision") == owner.geometry_revision
-            and set(q.get("retained_mask_ids", ())) == pair.result["reference"].keys()
-            and q.get("retained_nuclei_in_roi") == len(rows["reference"])
-            and q.get("filter_settings") == f.get("settings") and q.get("source_identity") == f.get("measurement_provenance")
-            and volume is not None and isfinite(volume) and volume > 0):
+    if q is not None:
+        volume = q["roi_effective_volume_mm3"]
         ref = summary["reference"]
         summary["reference_density"] = dict(effective_volume_mm3=volume, counting_rule=q["counting_rule"],
                                              roi_sha256=q["scientific_roi_sha256"],
@@ -105,17 +97,35 @@ def quantify(state, pair, rows=None):
     return summary
 
 
+def eligible_counting_record(owner, reference_ids):
+    q = owner.quantification_result or {}
+    f = owner.filtering_result or {}
+    volume = q.get("roi_effective_volume_mm3")
+    if (owner.quantification_is_current and owner.scientific_roi_reviewed and q.get("density_status") == "valid"
+            and q.get("scientific_roi_provenance") == owner.scientific_roi_provenance
+            and q.get("session_id") == owner.session_id and q.get("geometry_revision") == owner.geometry_revision
+            and set(q.get("retained_mask_ids", ())) == set(reference_ids)
+            and q.get("retained_nuclei_in_roi") == len(reference_ids)
+            and q.get("filter_settings") == f.get("settings") and q.get("source_identity") == f.get("measurement_provenance")
+            and volume is not None and isfinite(volume) and volume > 0):
+        return q
+    return None
+
+
 def export_snapshot(state, pair):
     if not state.nuclear_pairs.current(pair):
         raise ValueError("Run current nuclear matching before exporting.")
+    from .nuclear_matching_plots import OVERVIEW, PLOTS, default_options
     rows = object_rows(pair)
+    kind = pair.display.get("qc_graph", OVERVIEW)
+    if kind not in PLOTS:
+        kind = OVERVIEW
     provenance = dict(association_type="nuclear_nuclear", association_id=pair.association_id,
                       algorithm=pair.result["algorithm"], dependencies=pair.evidence,
                       source_sha256=state.original_dataset.source_sha256, retained_geometry_sha256=dict(zip(SIDES, pair.result["geometry_sha256"], strict=True)),
                       validity="Current at capture",
                       matching_parameters=asdict(pair.settings), sessions={},
-                      graph=pair.display.get("qc_graph", "Candidate IoU and distance"),
-                      graph_options=dict(pair.display.get("qc_options", {}).get(pair.display.get("qc_graph"), {})))
+                      graph=kind, graph_options=default_options(kind) | pair.display.get("qc_options", {}).get(kind, {}))
     tables = {}
     for side, owner_id in zip(SIDES, pair.sessions, strict=True):
         session = state.sessions[owner_id]

@@ -22,6 +22,8 @@ def tasks_for(window, stage, values):
     pair = state.matching_pair
     if not state.dataset_ready:
         return (Task("Open a calibrated image or a native project.", values["project"]),)
+    if context.association and state.multi.modality:
+        return (Task("Select a common reference, inspect each component, and generate integrated evidence.", values[stage]),)
     if context.association and state.nuclear_pairs.modality:
         description = {"pair_selection": "Choose two measured nuclear sessions.",
                        "matching": "Run overlap matching on the selected calibrated populations.",

@@ -68,4 +68,11 @@ def statuses(window):
             values[stage] = "Available" if current else "Pending"
         if window.image_export.busy:
             values["export"] = "Running"
+    if context.association and s.multi.modality and s.dataset_ready:
+        selection = s.multi.active
+        valid = bool(selection and all(s.multi.component(selection.reference, t)[1] == "Current" for t in selection.targets))
+        values["pair_selection"] = "Complete" if selection else "Pending"
+        values["matching"] = "Running" if window.multi_panel.queue else "Complete" if valid else "Pending"
+        for stage in ("association_review", "quantification", "quality_control", "export"):
+            values[stage] = "Available" if selection else "Pending"
     return values

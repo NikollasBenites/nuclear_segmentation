@@ -64,6 +64,8 @@ class InterfaceProfiles(QObject):
                  if self.presentation.association else state.active_session_id)
         if self.presentation.association and state.nuclear_pairs.modality:
             owner = ("nuclear_nuclear", *state.nuclear_pairs.selected)
+        if self.presentation.association and state.multi.modality:
+            owner = ("multi_marker", state.multi.selected)
         return (state.session_revision().project_id, self.mode, owner)
 
     def set_mode(self, mode):

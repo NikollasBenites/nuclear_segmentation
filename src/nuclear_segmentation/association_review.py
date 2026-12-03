@@ -39,10 +39,24 @@ class AssociationReview:
         return (self.pair.session_id("nuclear"), self.pair.session_id("cytoplasmic"), label)
 
     def status(self, result, label):
-        event = self.records.get(self.key(label))
+        return self.component_status(result, label, self.key(label))
+
+    def component_status(self, result, label, key):
+        event = self.records.get(key)
         if event is None:
             return STATES[0]
-        if (event["dependencies"] != self.identity(result) or label not in result.statistics.nuclear_voxels
+        expected = self.identity(result)
+        previous = event["dependencies"]
+        if previous != expected:
+            # Saving a project verifies its existing acquisition and replaces the path with its digest.
+            grid = result.statistics.population_identity[0]
+            historical_grid = previous["grid"]
+            if (grid.source_sha256 and historical_grid.get("source_sha256") is None
+                    and historical_grid.get("source_path") == grid.source_path):
+                promoted = dict(historical_grid, source_sha256=grid.source_sha256)
+                promoted.pop("source_path")
+                previous = dict(previous, grid=promoted)
+        if (previous != expected or label not in result.statistics.nuclear_voxels
                 or event["status"] == "Matched" and event["cytoplasmic_id"] not in result.statistics.cytoplasmic_voxels):
             return "Requires Review"
         return event["status"]

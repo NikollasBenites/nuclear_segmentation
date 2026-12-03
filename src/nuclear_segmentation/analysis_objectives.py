@@ -67,6 +67,12 @@ class Presentation:
             source = channels.get(session.source_channel_index, "Source unavailable")
             return f"{session.display_name} · {source}"
         if self.association:
+            if state.multi.modality:
+                selection = state.multi.active
+                if selection:
+                    return " → ".join((describe(state.sessions[selection.reference]),
+                                       ", ".join(describe(state.sessions[t]) for t in selection.targets)))
+                return "Choose a nuclear reference and target sessions"
             if state.nuclear_pairs.modality:
                 return " + ".join(describe(state.sessions[key]) if key else f"Select {side} session"
                                   for key, side in zip(state.nuclear_pairs.selected, ("reference", "target"), strict=True))

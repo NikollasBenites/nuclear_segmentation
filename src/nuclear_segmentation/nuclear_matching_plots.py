@@ -25,6 +25,12 @@ COLORS = dict(zip((*CLASSES, *REVIEW[2:], "No reviewed link", "Assigned", "Plaus
                    "#81909b", "#218566", "#d4921e", "#386fc1"), strict=True))
 
 
+def default_options(kind):
+    return dict(side="target" if kind == LINKS else "reference", view="Automatic", metric="iou", bins=25,
+                pool="Accepted" if kind == LINKS else "Initially qualifying" if kind in (BEST, DECISION) else "All intersecting",
+                relative=False, separate=False, hidden=[])
+
+
 class NuclearMatchingPlotData:
     def __init__(self, rows, candidates, settings):
         self.rows = rows
