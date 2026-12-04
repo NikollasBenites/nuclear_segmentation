@@ -126,9 +126,18 @@ def test_native_checkpoint_and_export_worker(project,tmp_path,monkeypatch):
     legacy.run.click()
     _wait(app, lambda: not window.matching_display.execution.busy)
     assert state.matching_pair.current_result.nuclei[0].auto_class == "MATCH"
+    from nuclear_segmentation.association_management import rename
+    cell_pair = state.multi.cytoplasmic[ref.session_id, cyto.session_id]
+    rename(state, cell_pair.association_id, "Cell bodies in reference")
     folder = tmp_path/"native"
     save(window,app,folder)
     assert json.loads((folder/"project.json").read_text())["version"] == 2
+    assert window.close_project(confirm=False)
+    open_saved(window, app, folder)
+    restored_cell = state.multi.cytoplasmic[ref.session_id, cyto.session_id]
+    assert (restored_cell.association_id, restored_cell.custom_name) == (cell_pair.association_id, cell_pair.custom_name)
+    assert state.multi.cyt_current(restored_cell)
+    ref, target = state.sessions[ref.session_id], state.sessions[target.session_id]
     panel = select(window,ref,target)
     run(window,app)
     state.nuclear_pairs.decide(1,"Confirm",comment="Checkpoint")

@@ -194,11 +194,17 @@ def save_project(folder, snapshot, active=None, *, portable=False):
         snapshot.get("association_state"), snapshot["sessions"], source["path"], digest)
     nuclear = snapshot.get("nuclear_associations") or {}
     version = 3 if nuclear.get("records") or nuclear.get("modality") or any(nuclear.get("selected", ())) else 2
-    if snapshot.get("multi_associations") is not None:
-        version = VERSION
-        multi_checkpoint.prepare(snapshot["multi_associations"], snapshot["sessions"], source["path"], digest)
-    else:
-        snapshot.pop("multi_associations", None)
+    multi = snapshot.pop("multi_associations", None)
+    if multi is not None:
+        components = multi["cytoplasmic"]
+        if not multi["selections"] and not multi["modality"] and len(components) == 1 and components[0]["primary"]:
+            # The established primary checkpoint already owns all scientific fields.
+            # Its optional registry entry carries the stable identity and display name.
+            snapshot["association_state"]["stored_pair"] = components[0]
+        else:
+            version = VERSION
+            multi_checkpoint.prepare(multi, snapshot["sessions"], source["path"], digest)
+            snapshot["multi_associations"] = multi
     if version == 2:
         snapshot.pop("nuclear_associations", None)
     created = active is None
@@ -603,7 +609,13 @@ def _validated_state(dataset, payload, version):
     validated = restored_state(state)
     validated["nuclear_associations"] = nuclear_checkpoint.restore(state.nuclear_pairs, payload.get("nuclear_associations"))
     validated["association_state"] = association_checkpoint.validate(state, payload.get("association_state"))
-    validated["multi_associations"] = multi_checkpoint.validate(state, payload.get("multi_associations"), validated["association_state"])
+    multi = payload.get("multi_associations")
+    stored_pair = (payload.get("association_state") or {}).get("stored_pair")
+    if stored_pair is not None:
+        if multi is not None or stored_pair.get("primary") is not True:
+            raise ValueError("Invalid duplicate or non-primary association record.")
+        multi = dict(version=2, modality=False, selected=None, selections=[], cytoplasmic=[stored_pair])
+    validated["multi_associations"] = multi_checkpoint.validate(state, multi, validated["association_state"])
     return validated
 
 
