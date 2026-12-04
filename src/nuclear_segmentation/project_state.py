@@ -984,6 +984,8 @@ class ProjectState(QObject):
         updated = replace(current, **changes)
         self.channels[position] = updated
         if current.name != updated.name:
+            # Published measurement columns keep their acquisition-time labels.
+            # Scientific ownership and measurement routes are indexed by channel.
             for reports in (self.z_correction_reports, self.z_correction_pending):
                 report = reports.get(index)
                 if report and self.z_report_matches_channel(report, index, current.name):

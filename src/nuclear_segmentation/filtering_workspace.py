@@ -130,6 +130,26 @@ def _measure(job, raw_masks, segmentation_provenance):
     }
 
 
+def _rebind_renamed_filters(settings, previous, current):
+    """Transfer thresholds to the new column names for the same published channels."""
+    for group, definitions, index in (
+        ("intensity_filters", "intensity_definitions", "index"),
+        ("perinuclear_filters", "perinuclear_definitions", "channel_index"),
+    ):
+        old = {item["name"]: item for item in previous.get(definitions, ())}
+        new = {item[index]: item for item in current.get(definitions, ())}
+        rebound = {}
+        for name, values in settings.get(group, {}).items():
+            before = old.get(name)
+            after = new.get(before[index]) if before else None
+            if after and after["name"] != name and values["column"] == before["column"]:
+                rebound[after["name"]] = dict(values, column=after["column"])
+            else:
+                rebound[name] = values
+        if group in settings:
+            settings[group] = rebound
+
+
 class FilteringWorker(QObject):
     succeeded = Signal(object, int, object)
     failed = Signal(str)
@@ -345,6 +365,8 @@ class FilteringController(QObject):
             if any(result["settings"][k] != v for k, v in updates.items()):
                 self._pending_filter_settings = dict(result["settings"], **updates)
         if self._pending_filter_settings is not None:
+            if previous and not pending and not inputs_changed:
+                _rebind_renamed_filters(self._pending_filter_settings, previous, result)
             result = self._result_with_settings(
                 result, self._pending_filter_settings, result["scientific_roi"]
             )
