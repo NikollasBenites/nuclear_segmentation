@@ -1435,6 +1435,8 @@ class DesktopWindow(QMainWindow):
             return True
         finally:
             state.restoring_project = False
+            # Restoring the modality can activate Multi-marker after its registry signal.
+            self.multi_panel.refresh()
             self._refresh_progress()
 
     def _activate_header_session(self, index):
@@ -2175,11 +2177,11 @@ class DesktopWindow(QMainWindow):
                 self.interface.last_subpages[self._workflow_scope] = self.navigation.subpage_selections()
             self.navigation.restore_subpages(self.interface.last_subpages.get(scope, ()))
             self._workflow_scope = scope
-        self.navigation.apply_presentation(presentation)
-        self.navigation.set_workflow(key)
         registry = self.project_state.nuclear_pairs
         nuclear = presentation.association and registry.modality
         multi = presentation.association and self.project_state.multi.modality
+        self.navigation.apply_presentation(presentation, multi=multi)
+        self.navigation.set_workflow(key)
         specialised = nuclear or multi
         nuclear_page = specialised and key != "export"
         self.association_modality.setVisible(presentation.association and key != "export")
@@ -2208,7 +2210,7 @@ class DesktopWindow(QMainWindow):
         if key != "proofreading":
             self.geometry_panel.clear_handoff()
             self.geometry_panel.guided.clear_context()
-        self.context_panel.set_workflow(key, self.navigation.current_subpage)
+        self.context_panel.set_workflow(key, self.navigation.current_subpage, multi=multi)
         self.matching_display.set_active(matching_inspection)
         if nuclear_page:
             self.context_panel.stack.setCurrentWidget(self.multi_page if multi else self.nuclear_page)

@@ -281,21 +281,26 @@ def stylesheet(c, points):
             border-bottom: 2px solid {c.highlight};
         }}
         QCheckBox, QRadioButton {{ spacing: {SPACE}px; padding: 3px 1px; border: 1px solid transparent; }}
+        #multiAssociationSetup QRadioButton {{ color: {c.text}; }}
         QCheckBox:disabled, QRadioButton:disabled {{ color: {c.disabled}; }}
         QCheckBox::indicator, QRadioButton::indicator,
+        QListWidget#multiTargetList::indicator,
         QListWidget#exportChannelList::indicator {{
             width: 17px; height: 17px; background: {c.field}; border: 1px solid {c.control_border}; border-radius: 4px;
         }}
         QRadioButton::indicator {{ border-radius: 9px; }}
         QCheckBox::indicator:hover, QRadioButton::indicator:hover,
+        QListWidget#multiTargetList::indicator:hover,
         QListWidget#exportChannelList::indicator:hover {{
             border-color: {c.highlight};
         }}
         QCheckBox::indicator:checked, QRadioButton::indicator:checked,
+        QListWidget#multiTargetList::indicator:checked,
         QListWidget#exportChannelList::indicator:checked {{
             border-color: {c.highlight}; background: {c.selection};
         }}
         QCheckBox::indicator:checked,
+        QListWidget#multiTargetList::indicator:checked,
         QListWidget#exportChannelList::indicator:checked {{
             image: url("{assets / ("check" + glyph_suffix + ".svg")}");
         }}
@@ -304,6 +309,7 @@ def stylesheet(c, points):
             background: {c.selection}; image: url("{assets / ("dot" + glyph_suffix + ".svg")}");
         }}
         QCheckBox::indicator:disabled, QRadioButton::indicator:disabled,
+        QListWidget#multiTargetList::indicator:disabled,
         QListWidget#exportChannelList::indicator:disabled {{
             border-color: {c.line};
         }}

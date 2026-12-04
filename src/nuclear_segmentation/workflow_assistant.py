@@ -6,7 +6,7 @@ from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from .analysis_objectives import ASSOCIATION_ANALYSIS
-from .workflow_navigation import WORKFLOWS
+from .workflow_navigation import workflow_label
 from .workflow_recovery import RecoveryControls
 
 
@@ -24,7 +24,9 @@ def tasks_for(window, stage, values):
     if not state.dataset_ready:
         return (Task("Open a calibrated image or a native project.", values["project"]),)
     if context.association and state.multi.modality:
-        return (Task("Select a common reference, inspect each component, and generate integrated evidence.", values[stage]),)
+        text = ("Create or open an integrated association." if stage == "pair_selection" else
+                "Inspect or calculate pairwise components and review integrated evidence.")
+        return (Task(text, values[stage]),)
     if context.association and state.nuclear_pairs.modality:
         description = {"pair_selection": "Choose two measured nuclear sessions.",
                        "matching": "Run overlap matching on the selected calibrated populations.",
@@ -161,7 +163,7 @@ class WorkflowAssistant(QFrame):
         context = window.interface.presentation
         state = window.project_state
         stage = window.navigation.current_workflow
-        stage_title = next(workflow.label for workflow in WORKFLOWS if workflow.key == stage)
+        stage_title = workflow_label(stage, multi=context.association and state.multi.modality)
         owner = context.owner_text(state) if state.dataset_ready else ""
         tasks = tasks_for(window, stage, values)
         identity = context.title, owner, stage_title, tasks

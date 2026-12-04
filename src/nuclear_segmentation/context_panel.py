@@ -5,7 +5,7 @@ from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QLabel, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
 from .visual_components import action
-from .workflow_navigation import WORKFLOWS
+from .workflow_navigation import WORKFLOWS, workflow_label
 from .project_panel import ProjectPanel
 from .preprocessing_panel import PreprocessingPanel
 from .image_export_panel import ImageExportPanel
@@ -122,12 +122,12 @@ class ContextPanel(QWidget):
         widget.setAutoFillBackground(False)
         return area
 
-    def set_workflow(self, key: str, subpage: str | None = None) -> None:
+    def set_workflow(self, key: str, subpage: str | None = None, *, multi=False) -> None:
         if key not in self._indexes:
             key = "project"
         workflow = next(item for item in WORKFLOWS if item.key == key)
-        self.workflow_label = workflow.label
-        self.workflow_title = CONTEXT_TITLES.get(key, workflow.label)
+        self.workflow_label = workflow_label(key, multi=multi)
+        self.workflow_title = CONTEXT_TITLES.get(key, self.workflow_label)
         self.stack.setCurrentIndex(self._indexes[key])
         if workflow.subpages:
             titles = dict(workflow.subpages)
@@ -142,4 +142,4 @@ class ContextPanel(QWidget):
             self.heading.setText(heading)
         else:
             self.heading.hide()
-            self.heading.setText(workflow.label)
+            self.heading.setText(self.workflow_label)

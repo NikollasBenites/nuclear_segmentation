@@ -6,11 +6,13 @@ import numpy as np
 import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from qtpy.QtCore import Qt
 
 from nuclear_segmentation import multi_plots
 from nuclear_segmentation.geometry_edit import GeometryEdit
 from nuclear_segmentation.multi_export import write_package
 from nuclear_segmentation.multi_quantification import integrate
+from nuclear_segmentation.multi_setup import ITEM_ID
 from test_cellpose_execution import _fake_result
 from test_integrated_matching import run_job
 from test_matching_pair import publish, select_pair, qapp
@@ -126,14 +128,20 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     window.set_workflow("pair_selection")
     window.association_modality.setCurrentIndex(2)
     panel = window.multi_panel
-    panel.ref.setCurrentIndex(panel.ref.findData(reference.session_id))
-    for t in targets:
-        panel.add_target.setCurrentIndex(panel.add_target.findData(t.session_id))
-        panel.add.click()
+    setup = panel.setup
+    setup.ref.setCurrentIndex(setup.ref.findData(reference.session_id))
+    for item in setup.items(setup.targets):
+        if item.data(ITEM_ID) in {t.session_id for t in targets}:
+            item.setCheckState(Qt.CheckState.Checked)
+    assert not state.multi.records and not state.multi.cytoplasmic and not state.nuclear_pairs.records
+    setup.create.click()
     selection = state.multi.active
     assert selection.targets == tuple(t.session_id for t in targets)
-    window.set_workflow("matching")
-    assert not panel.run.isHidden() and panel.saved.isHidden()
+    assert len(state.multi.records) == 1
+    assert all(state.multi.component(reference.session_id, t.session_id)[0].result is None for t in targets)
+    assert setup.next.text() == "Go to Automatic Matching"
+    setup.next.click()
+    assert not panel.run.isHidden() and panel.setup.isHidden()
     panel.open_pair("matching", target=targets[0].session_id)
     assert state.nuclear_pairs.active.sessions == (reference.session_id, targets[0].session_id)
     window.return_to_multi.click()
@@ -231,12 +239,14 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     assert reopened.display["comparison_graph"]["bins"] == 13
     assert reopened.display["comparison_graph"]["figure_export"] == {"format": "SVG", "dpi": 180}
     assert reopened.association_id == selection.association_id
+    window.set_workflow("pair_selection")
+    assert setup.saved.count() == 1 and setup.saved_identity() == selection.association_id
+    assert "1 recorded event" in setup.saved_details.text()
     again = integrate(state, reopened)
     assert again.patterns("automatic") == {("Associated",) * 3: [1]}
     assert again.master[1][targets[-1].session_id]["reviewed_target"] == 1
     assert reopened.display["graph"] == multi_plots.COMBINATIONS
     window.set_workflow("matching")
-    panel.target.setCurrentIndex(panel.target.findData(targets[1].session_id))
     window.set_workflow("association_review")
     from qtpy.QtWidgets import QPushButton
     review_button = next(b for b in panel.components.findChildren(QPushButton)
@@ -270,6 +280,10 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     assert state.multi.component(*pair.sessions) == (None, "Unavailable")
     surviving = state.multi.active
     assert surviving.custom_name == "Marker survey" and surviving.targets == selection.targets
+    window.set_workflow("pair_selection")
+    window.association_modality.setCurrentIndex(2)
+    assert setup.saved.count() == 1 and setup.saved_identity() == surviving.association_id
+    assert "Incomplete (2 current)" in setup.saved_details.text()
     management.delete(state, management.impact(state, surviving.association_id))
     assert state.multi.component(reference.session_id, targets[-1].session_id)[1] == "Current"
     assert not warnings

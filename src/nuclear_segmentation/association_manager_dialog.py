@@ -75,6 +75,8 @@ class AssociationManager(QDialog):
         self.shell.set_workflow("pair_selection")
         self.shell.association_modality.setCurrentIndex(mode)
         self.shell.set_workflow("pair_selection")
+        if mode == 2:
+            self.shell.multi_panel.setup.show_opened(record)
 
     def rename_record(self):
         if not self.available():

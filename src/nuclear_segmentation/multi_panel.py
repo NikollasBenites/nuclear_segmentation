@@ -5,12 +5,12 @@ from dataclasses import asdict
 from functools import partial
 
 from qtpy.QtCore import QRunnable, QSignalBlocker, QThreadPool, QTimer, Signal
-from qtpy.QtWidgets import QFormLayout, QScrollArea, QTabWidget, QInputDialog, QMessageBox, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QFormLayout, QScrollArea, QTabWidget, QVBoxLayout, QWidget
 
-from .association_management import rename
 from .collapsible_section import CollapsibleSection
 from .multi_components import ComponentRows
 from .multi_graph_panel import IntegratedGraph
+from .multi_setup import AssociationSetup
 from .multi_summary_tables import SummaryTables
 from .multi_quantification import EVALUABLE
 from .matching_pair import matching_grid
@@ -55,17 +55,8 @@ class MultiPanel(QWidget):
         self.projection_done.connect(self.projected)
         self.form = QFormLayout(self)
         self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
-        self.ref, self.add_target, self.target = combo([]), combo([]), combo([])
-        self.saved = combo([])
-        self.form.addRow("Stored integrated association", self.saved)
-        self.manage = self.button("Manage Associations…", "link", window.manage_associations)
-        self.saved.currentIndexChanged.connect(self.select_saved)
-        self.rename = self.button("Rename association…", "paint", self.rename_selection)
-        self.form.addRow("Common nuclear reference", self.ref)
-        self.form.addRow("Available target", self.add_target)
-        self.add = self.button("Add target", "plus", self.add_session)
-        self.form.addRow("Component target", self.target)
-        self.remove = self.button("Remove target", "close", self.remove_session)
+        self.setup = AssociationSetup(self)
+        self.form.addRow(self.setup)
         self.status = note()
         self.form.addRow(self.status)
         self.components = ComponentRows(self)
@@ -121,8 +112,6 @@ class MultiPanel(QWidget):
             self.graph_widget.addTab(pane, f"Graph {index}")
         self.graph = self.graphs[0].graph
         self.graph_widget.currentChanged.connect(self.draw)
-        self.ref.currentIndexChanged.connect(self.change_reference)
-        self.target.currentIndexChanged.connect(self.target_changed)
         self.view.currentIndexChanged.connect(self.change_view)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -167,6 +156,7 @@ class MultiPanel(QWidget):
             self.timer.start(0)
 
     def activate(self, stage):
+        entering_setup = stage == "pair_selection" and self.stage != stage
         self.stage = stage
         if stage is None:
             self.timer.stop()
@@ -185,89 +175,19 @@ class MultiPanel(QWidget):
             for pane in self.graphs:
                 pane.refresh()
             return
+        if entering_setup and not self.state.restoring_project:
+            self.setup.enter()
         self.refresh()
-
-    def rename_selection(self):
-        selection = self.state.multi.active
-        if not selection or not self.window._project_idle():
-            return
-        name, ok = QInputDialog.getText(self, "Rename Association", "Name (clear to restore generated name)",
-                                        text=association_label(self.state, selection))
-        if ok and self.state.multi.active is selection and self.window._project_idle():
-            try:
-                rename(self.state, selection.association_id, name)
-            except ValueError as error:
-                QMessageBox.warning(self, "Rename Association", str(error))
-
-    def select_saved(self):
-        registry = self.state.multi
-        if self.saved.currentData() in registry.records:
-            selected = registry.records[self.saved.currentData()]
-            registry.select(selected.reference, selected.targets)
-            self.refresh()
-
-    def change_reference(self):
-        key = self.ref.currentData()
-        self.cancel_jobs()
-        matches = [s for s in self.state.multi.records.values() if s.reference == key]
-        self.state.multi.selected = None if not matches else (key, tuple(sorted(matches[-1].targets)))
-        self.state.multi_association_changed.emit()
-        self.refresh()
-
-    def add_session(self):
-        multi = self.state.multi
-        targets = multi.active.targets if multi.active else ()
-        t = self.add_target.currentData()
-        if t:
-            multi.select(self.ref.currentData(), (*targets, t))
-            self.refresh()
-
-    def remove_session(self):
-        multi = self.state.multi
-        if multi.active:
-            remaining = tuple(t for t in multi.active.targets if t != self.target.currentData())
-            if remaining:
-                multi.select(multi.active.reference, remaining)
-            else:
-                multi.selected = None
-                self.state.multi_association_changed.emit()
-            self.refresh()
 
     def refresh(self):
         if not self.stage or self.state.restoring_project:
             return
         multi = self.state.multi
         selection = multi.active
-        choices(
-            self.saved,
-            [
-                ("Choose stored association…", None),
-                *(
-                    (
-                        association_label(self.state, s),
-                        k,
-                    )
-                    for k, s in multi.records.items()
-                ),
-            ],
-            multi.selected,
-        )
-        self.saved.setEnabled(not self.queue)
-        reference = selection.reference if selection else self.ref.currentData()
-        choices(
-            self.ref,
-            [(self.label(k), k) for k, s in self.state.sessions.items() if s.scientific_role == "nuclear"],
-            reference,
-        )
-        ref = self.ref.currentData()
+        setup = self.stage == "pair_selection"
+        if setup:
+            self.setup.refresh()
         targets = selection.targets if selection else ()
-        choices(
-            self.add_target,
-            [(self.label(k), k) for k in self.state.sessions if k != ref and k not in targets],
-            self.add_target.currentData(),
-        )
-        displayed = selection.display.get("selected_target") if selection else None
-        choices(self.target, [(self.label(k), k) for k in targets], displayed or self.target.currentData())
         if self.last_selection is not selection:
             self.explorer.release()
             self.criteria.clear()
@@ -283,25 +203,16 @@ class MultiPanel(QWidget):
                     {t: v for t, v in selection.display.get("conditions", {}).items() if t in targets}
                 )
 
-        self.add.setEnabled(not self.queue and self.add_target.currentData() is not None)
-        self.remove.setEnabled(not self.queue and bool(targets))
-        self.ref.setEnabled(not self.queue)
-        self.status.setText(association_label(self.state, selection) if selection else "Add one or more measured target sessions.")
-        pending = sum(multi.component(ref, t)[1] != "Current" for t in targets)
-        self.run.setText(f"Run pending associations ({pending})")
-        self.run.setEnabled(bool(pending) and not self.queue)
-        self.rename.setEnabled(bool(selection) and not self.queue)
-        self.cancel.setEnabled(bool(self.queue))
-        if selection and self.stage != "pair_selection":
+        self.status.setText(association_label(self.state, selection) if selection else "Create or open an integrated association in Association Setup.")
+        if self.stage == "matching":
+            pending = sum(multi.component(selection.reference, t)[1] != "Current" for t in targets)
+            self.run.setText(f"Run pending associations ({pending})")
+            self.run.setEnabled(bool(pending) and not self.queue)
+            self.cancel.setEnabled(bool(self.queue))
+        if selection and not setup:
             self.update_result(selection)
         else:
             self.result = self.key = None
-        self.present()
-
-    def target_changed(self):
-        if self.state.multi.active:
-            self.state.multi.active.display["selected_target"] = self.target.currentData()
-            self.window._mark_project_dirty()
         self.present()
 
     def component_message(self, ref, t):
@@ -463,8 +374,8 @@ class MultiPanel(QWidget):
         setup = stage == "pair_selection"
         matching = stage == "matching"
         selection = self.state.multi.active
-        for w in (self.saved, self.manage, self.rename, self.ref, self.add_target, self.add, self.target, self.remove):
-            self.form.setRowVisible(w, setup)
+        self.form.setRowVisible(self.setup, setup)
+        self.form.setRowVisible(self.status, not setup)
         for w in (self.run, self.progress):
             self.form.setRowVisible(w, matching)
         self.form.setRowVisible(self.cancel, matching and bool(self.queue))
@@ -475,7 +386,7 @@ class MultiPanel(QWidget):
         self.form.setRowVisible(self.export, stage in ("export", "quantification"))
         self.export.setEnabled(result is not None and not self.window.image_export.busy)
         self.form.setRowVisible(self.explorer, inspecting and result is not None)
-        self.form.setRowVisible(self.components, setup or matching or stage == "association_review")
+        self.form.setRowVisible(self.components, matching or stage == "association_review")
         show_check = inspecting and result is not None and len(result.targets) > 1
         self.form.setRowVisible(self.advanced, show_check)
         if show_check:
@@ -489,7 +400,7 @@ class MultiPanel(QWidget):
         if (id(result), view, self.key) != self.summary_key:
             self.summary_key = (id(result), view, self.key)
             self.summary = result.summary(view) if result else None
-        self.components.rebuild(selection, self.summary)
+        self.components.rebuild(selection if not setup else None, self.summary)
         if inspecting:
             self.explorer.bind(result, self.scope)
         else:
@@ -648,9 +559,9 @@ class MultiPanel(QWidget):
                 self.scope = set(scope).intersection(self.result.master) if not conditions else self.filtered_ids()
             self.present()
 
-    def open_pair(self, stage, *_, target=None):
-        selection, t = self.state.multi.active, target or self.target.currentData()
-        if not selection or not t or not self.window._project_idle():
+    def open_pair(self, stage, *_, target):
+        selection, t = self.state.multi.active, target
+        if not selection or t not in selection.targets or not self.window._project_idle():
             return
         label = self.explorer.reference.currentData()
         self.origin = (self.state.session_revision().project_id, selection.association_id, self.stage, t, label,

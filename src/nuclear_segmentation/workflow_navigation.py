@@ -50,13 +50,23 @@ WORKFLOWS = (
 )
 
 
+ASSOCIATION_SETUP = "Association Setup"
+
+
+def workflow_label(key, *, multi=False):
+    if multi and key == "pair_selection":
+        return ASSOCIATION_SETUP
+    return next(workflow.label for workflow in WORKFLOWS if workflow.key == key)
+
+
 class WorkflowButton(QToolButton):
     """Keep the two-line stage label legible at the supported minimum width."""
 
     compact_titles = {"Preprocessing": "Preprocess", "Segmentation": "Segment",
                       "Quantification": "Quantify", "Quality Control": "QC",
                       "Automatic Matching": "Matching", "Association Review": "Review",
-                      "Mask Review": "Masks", "Proofreading": "Edit", "Session Pair": "Pair"}
+                      "Mask Review": "Masks", "Proofreading": "Edit", "Session Pair": "Pair",
+                      ASSOCIATION_SETUP: "Setup"}
 
     def paintEvent(self, event):
         title = self.accessibleName()
@@ -250,7 +260,8 @@ class WorkflowNavigation(QWidget):
         self.setVisible(not collapsed)
         self.collapsed_changed.emit(collapsed)
 
-    def apply_presentation(self, presentation):
+    def apply_presentation(self, presentation, *, multi=False):
+        self._buttons["pair_selection"].setAccessibleName(workflow_label("pair_selection", multi=multi))
         for key, button in self._buttons.items():
             button.setVisible(key in presentation.stages)
         for workflow, buttons in self._subpage_buttons.items():

@@ -101,8 +101,10 @@ class RecoveryControls(QWidget):
             self.scope, self.items = scope, items
             with QSignalBlocker(self.chooser):
                 self.chooser.clear()
+                recovery = self.window.recovery
                 for item in items:
-                    self.chooser.addItem(f"{self.window.recovery.caption(item)} · {LABELS[item.action]}" if item.owner else LABELS[item.action])
+                    title = recovery.action_label(item)
+                    self.chooser.addItem(f"{recovery.caption(item)} · {title}" if item.owner else title)
             self.chooser.setVisible(len(items) > 1)
         self.present()
 
@@ -118,7 +120,7 @@ class RecoveryControls(QWidget):
         if item is None:
             return
         self.message.setText(recovery.caption(item) + "\n" + item.reason)
-        self.go.setText(LABELS[item.action])
+        self.go.setText(recovery.action_label(item))
         self.go.setToolTip(item.reason)
         self.go.setEnabled(recovery.available())
         edit = self.deferrable and self.window.navigation.current_workflow == "proofreading"
@@ -206,11 +208,18 @@ class WorkflowRecovery:
         return (s.session_revision(), s.active_session.measurement_revision, association, revisions,
                 w.navigation.current_workflow, w.navigation.current_subpage)
 
+    def action_label(self, item):
+        if item.action == "pair":
+            multi = (item.export_source[0] == "integrated" if item.export_source else self.state.multi.modality)
+            if multi:
+                return "Open Association Setup"
+        return LABELS[item.action]
+
     def caption(self, item):
         session = self.state.sessions.get(item.owner)
         if session:
             return role_label(session_label(self.state, session), session.scientific_role)
-        return LABELS[item.action]
+        return self.action_label(item)
 
     def available(self):
         w = self.window
@@ -339,7 +348,7 @@ class WorkflowRecovery:
         s = self.state
         mode, owners, _ = self.selection()
         if not owners:
-            return [Requirement("pair", "Select a common nuclear reference and at least one target session.")]
+            return [Requirement("pair", "Create or open an integrated association.")]
         if any(k not in s.sessions for k in owners):
             roles = ("reference nuclear", "target nuclear") if mode else ("nuclear", "cytoplasmic")
             missing = [role for role, k in zip(roles, owners) if k not in s.sessions]
@@ -607,11 +616,7 @@ class WorkflowRecovery:
                 return
             if action == "component_settings":
                 w.set_workflow("matching")
-                panel = w.multi_panel
-                pos = panel.target.findData(item.owner)
-                if pos >= 0:
-                    panel.target.setCurrentIndex(pos)
-                    panel.open_pair("matching")
+                w.multi_panel.open_pair("matching", target=item.owner)
                 return
             if action == "match_settings":
                 w.set_workflow("matching")

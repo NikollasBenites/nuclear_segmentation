@@ -343,8 +343,7 @@ def test_rendered_cytoplasmic_edit_and_selective_component_return(qapp, tmp_path
         _wait(qapp, lambda: window.multi_panel.queue is None, timeout=30)
         assert state.multi.active is association and unaffected.result is original
         assert state.multi.component(ref.session_id, cyto.session_id)[1] == "Current"
-        window.multi_panel.target.setCurrentIndex(window.multi_panel.target.findData(cyto.session_id))
-        window.multi_panel.open_pair("quantification")
+        window.multi_panel.open_pair("quantification", target=cyto.session_id)
         assert window.association_modality.currentIndex() == 0 and state.active_session is cyto
         assert notice.current().action == "activate"
         notice.go.click()

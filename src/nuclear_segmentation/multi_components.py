@@ -35,7 +35,7 @@ class ComponentRows(QWidget):
             old.hide()
             old.deleteLater()
         self.conditions.clear()
-        if stage not in ("pair_selection", "matching", "association_review"):
+        if stage not in ("matching", "association_review"):
             return
         for target, detail in zip(targets, details, strict=True):
             label = panel.label(target)
@@ -52,8 +52,6 @@ class ComponentRows(QWidget):
                     text += f" · {group['count']}/{group['denominator']} associated"
             status = note(text)
             layout.addRow(status)
-            if stage == "pair_selection":
-                continue
             if stage == "association_review" and summary:
                 field = self.conditions[target] = combo([])
                 choices(field, [("Any", None), *((s, s) for s in summary["per_target"][target])],

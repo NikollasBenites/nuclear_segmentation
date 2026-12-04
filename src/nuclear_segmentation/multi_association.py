@@ -4,6 +4,7 @@ from dataclasses import dataclass, field, replace
 from uuid import uuid4
 from weakref import ref
 
+from .association_management import name_value
 from .automatic_matching import MatchingSettings
 from .geometry_edit import effective_masks
 from .matching_pair import MATCHING_ROLES, InputCheck, MatchingPairSnapshot, check_population, matching_grid
@@ -43,7 +44,7 @@ class MultiAssociations:
     def active(self):
         return self.records.get(self.selected)
 
-    def select(self, reference, targets):
+    def select(self, reference, targets, *, custom_name=""):
         targets = tuple(targets)
         sessions = self.state.sessions
         if reference not in sessions or sessions[reference].scientific_role != "nuclear":
@@ -57,6 +58,7 @@ class MultiAssociations:
             self.selected = key
             self.state.multi_association_changed.emit()
             return self.active
+        custom_name = name_value(custom_name)
         for target in targets:
             owners = reference, target
             if sessions[target].scientific_role == "nuclear":
@@ -71,8 +73,7 @@ class MultiAssociations:
                         context.pending_settings if owners == context.selected_pair_ids else MatchingSettings()
                     )
                     self.cytoplasmic[owners] = CytoplasmicEvidence(owners, settings=settings)
-        if key not in self.records:
-            self.records[key] = IntegratedSelection(reference, targets)
+        self.records[key] = IntegratedSelection(reference, targets, custom_name=custom_name)
         self.selected = key
         self.state.multi_association_changed.emit()
         return self.active
