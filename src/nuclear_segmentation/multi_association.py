@@ -16,6 +16,7 @@ class IntegratedSelection:
     targets: tuple
     association_id: str = field(default_factory=lambda: uuid4().hex)
     display: dict = field(default_factory=dict)
+    custom_name: str = ""
 
 
 @dataclass
@@ -27,6 +28,7 @@ class CytoplasmicEvidence:
     historical: dict | None = None
     buffers: tuple = ()
     interrupted: bool = False
+    custom_name: str = ""
 
 
 class MultiAssociations:
@@ -51,6 +53,10 @@ class MultiAssociations:
         if any(t not in sessions or sessions[t].scientific_role not in MATCHING_ROLES for t in targets):
             raise ValueError("Unknown target session or scientific role.")
         key = (reference, tuple(sorted(targets)))
+        if key in self.records:
+            self.selected = key
+            self.state.multi_association_changed.emit()
+            return self.active
         for target in targets:
             owners = reference, target
             if sessions[target].scientific_role == "nuclear":
@@ -117,7 +123,7 @@ class MultiAssociations:
         context = self.state.matching_pair
         if record and context.selected_pair_ids == record.sessions and context.job is not None:
             return False
-        if record is None or record.result is None or record.interrupted:
+        if record is None or self.cytoplasmic.get(record.sessions) is not record or record.result is None or record.interrupted:
             return False
         result = record.result
         grid = matching_grid(self.state)

@@ -18,3 +18,65 @@ def test_names_preserve_direction_and_scientific_evidence(populations):
     assert state.nuclear_pairs.current(pair)
     assert (state.session_revision(a), owner.measurement_revision) == before[:2]
     assert owner.filtering_result is before[2] and pair.result is before[3] and pair.reviews is before[4]
+
+
+def test_delete_one_reviewed_component_reindexes_other_pair(populations):
+    from nuclear_segmentation import association_management as manager, multi_checkpoint
+    from test_integrated_matching import run_job
+    from test_matching_pair import publish, select_pair
+    state, (a, b, _) = populations
+    cells = [state.create_session(n, scientific_role="cytoplasmic", channel_index=1) for n in ("One", "Two")]
+    for cell in cells:
+        publish(state, cell)
+    multi = state.multi
+    selection = multi.select(a, (b, *(s.session_id for s in cells)))
+    for cell in cells:
+        context = select_pair(state, state.sessions[a], cell)
+        run_job(context)
+    review = context.review
+    for i in (0, 1, 0, 1):
+        multi.open_component(a, cells[i].session_id)
+        review.decide(context.current_result, 7, "Matched", 7)
+    review.undo()
+    first, second = (multi.cytoplasmic[a, s.session_id] for s in cells)
+    manager.rename(state, second.association_id, "Remaining cells")
+    manager.rename(state, selection.association_id, "Integrated")
+    manager.delete(state, manager.impact(state, first.association_id))
+    assert multi.active is selection and multi.select(a, selection.targets) is selection
+    assert multi.component(a, cells[0].session_id) == (None, "Unavailable")
+    assert multi.cyt_current(second) and review.status(context.current_result, 7) == "Matched"
+    assert len(review.events) == 3 and review.events[-1]["undone"] == 1
+    review.undo()
+    assert not review.records and review.events[-1]["undone"] == 0
+    saved = multi_checkpoint.snapshot(state)
+    assert saved["selections"][0]["component_ids"][cells[0].session_id] is None
+    assert saved["selections"][0]["custom_name"] == "Integrated"
+    manager.delete(state, manager.impact(state, selection.association_id))
+    assert not multi.records and multi.cyt_current(second)
+    recreated = multi.select(a, (cells[0].session_id,))
+    assert multi.cytoplasmic[a, cells[0].session_id].association_id != first.association_id
+    assert recreated.association_id != selection.association_id
+
+
+def test_checkpoint_preserves_named_reverse_pair_and_missing_dependency(populations):
+    from nuclear_segmentation import association_management as manager, multi_checkpoint, nuclear_checkpoint
+    state, (a, b, c) = populations
+    selected = state.multi.select(a, (c, b))
+    owner = state.nuclear_pairs
+    owner.select(b, a)
+    reverse = calculate(owner)
+    owner.decide(7, "Reject")
+    manager.rename(state, reverse.association_id, "Reverse direction")
+    dropped = owner.records[a, b].association_id
+    manager.delete(state, manager.impact(state, dropped))
+    nuclear, integrated = nuclear_checkpoint.snapshot(owner), multi_checkpoint.snapshot(state)
+    state._replace_matching_pair()
+    nuclear_checkpoint.restore(state.nuclear_pairs, nuclear)
+    saved = multi_checkpoint.validate(state, integrated, None)
+    multi_checkpoint.install(state, saved)
+    assert state.multi.active.association_id == selected.association_id
+    assert state.multi.active.targets == (c, b)
+    assert state.multi.component(a, b) == (None, "Unavailable")
+    restored = state.nuclear_pairs.records[b, a]
+    assert restored.association_id == reverse.association_id
+    assert restored.custom_name == "Reverse direction" and restored.reviews == reverse.reviews

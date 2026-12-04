@@ -10,6 +10,7 @@ from . import association_mask_export as class_masks
 from . import compartment_metrics, matched_quantification, multi_export, multi_plots, multi_quantification
 from . import nuclear_quantification as nuclear
 from .export_images_project import ImageSettings, exchange_writer, image_inputs, image_writer
+from .display_names import association_label
 from .export_plan import CATEGORIES, Option, component, plan
 from . import export_members
 from .export_profiles import _write_exact_tiff
@@ -377,7 +378,7 @@ class Inventory:
         state = self.state
         is_nuclear = modality == "Nuclear_Nuclear"
         owners = [state.sessions.get(k) for k in pair.sessions]
-        label = " → ".join(o.display_name if o else "Deleted session" for o in owners)
+        label = association_label(state, pair)
         name = component(label, pair.association_id)
         folder = ASSOC / modality / name
         current = all(owners) and (state.nuclear_pairs.current(pair) if is_nuclear else state.multi.cyt_current(pair))
@@ -447,7 +448,7 @@ class Inventory:
     def integrated(self, selection):
         state = self.state
         owners = (selection.reference, *selection.targets)
-        label = " → ".join(state.sessions[k].display_name if k in state.sessions else "Deleted session" for k in owners)
+        label = association_label(state, selection)
         name = component(label, selection.association_id)
         statuses, revisions = [], []
         for target in selection.targets:

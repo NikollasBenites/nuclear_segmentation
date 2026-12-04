@@ -53,6 +53,7 @@ class MultiPanel(QWidget):
         self.ref, self.add_target, self.target = combo([]), combo([]), combo([])
         self.saved = combo([])
         self.form.addRow("Stored integrated association", self.saved)
+        self.manage = self.button("Manage Associations…", "link", window.manage_associations)
         self.saved.currentIndexChanged.connect(self.select_saved)
         self.form.addRow("Nuclear reference", self.ref)
         self.form.addRow("Available target", self.add_target)
@@ -232,9 +233,7 @@ class MultiPanel(QWidget):
                 ("Choose stored association…", None),
                 *(
                     (
-                        self.state.sessions[s.reference].display_name
-                        + " → "
-                        + ", ".join(self.state.sessions[t].display_name for t in s.targets),
+                        association_label(self.state, s),
                         k,
                     )
                     for k, s in multi.records.items()

@@ -74,6 +74,8 @@ class ProjectPanel(QWidget):
         self.rename_session_button.clicked.connect(self._rename_session)
         self.rename_session_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         session_form.addRow(self.rename_session_button)
+        self.manage_associations = QPushButton("Manage Associations…")
+        session_form.addRow(self.manage_associations)
         layout.addWidget(session_section)
         self.session_section = session_section
 

@@ -4,13 +4,14 @@ from dataclasses import asdict, replace
 from uuid import UUID
 
 from . import association_checkpoint as checkpoint
-from .multi_association import CytoplasmicEvidence
+from .multi_association import CytoplasmicEvidence, IntegratedSelection
+from .association_management import name_value
 from .matching_pair import MATCHING_ROLES
 
 
 def snapshot(state):
     multi, current = state.multi, state.matching_pair
-    if not (multi.records or multi.modality or any(k != current.selected_pair_ids for k in multi.cytoplasmic)):
+    if not (multi.records or multi.modality or multi.cytoplasmic):
         return None
     records = []
     for key, pair in multi.cytoplasmic.items():
@@ -27,7 +28,7 @@ def snapshot(state):
             )
         records.append(
             dict(
-                id=pair.association_id,
+                id=pair.association_id, custom_name=pair.custom_name,
                 sessions=key,
                 primary=shared,
                 record=sparse,
@@ -45,10 +46,10 @@ def snapshot(state):
                 if state.sessions[target].scientific_role == "nuclear"
                 else multi.cytoplasmic
             )
-            links[target] = registry[key].association_id
+            links[target] = registry[key].association_id if key in registry else None
         selections.append(asdict(selection) | {"component_ids": links})
     return dict(
-        version=1,
+        version=2,
         selected=multi.active.association_id if multi.active else None,
         modality=multi.modality,
         selections=selections,
@@ -65,7 +66,7 @@ def prepare(saved, sessions, path, digest):
 def validate(state, saved, primary):
     if saved is None:
         return
-    if saved["version"] != 1 or type(saved["modality"]) is not bool:
+    if saved["version"] not in (1, 2) or type(saved["modality"]) is not bool:
         raise ValueError("Unsupported multi-marker checkpoint.")
     seen = set()
 
@@ -87,6 +88,7 @@ def validate(state, saved, primary):
         ):
             raise ValueError("Invalid component session identities.")
         pair = state.multi.cytoplasmic[key] = CytoplasmicEvidence(key, entry["id"])
+        pair.custom_name = name_value(entry.get("custom_name", ""))
         if entry["primary"]:
             if entry["record"] is not None or primary is None or tuple(primary[0]) != key:
                 raise ValueError("Missing primary cytoplasmic evidence.")
@@ -121,15 +123,20 @@ def validate(state, saved, primary):
                 if state.sessions[target].scientific_role == "nuclear"
                 else state.multi.cytoplasmic
             )
+            if saved["version"] == 2 and item["component_ids"][target] is None and key not in registry:
+                continue
             if key not in registry or registry[key].association_id != item["component_ids"][target]:
                 raise ValueError("Integrated dependency refers to an unknown association.")
-        selection = state.multi.select(item["reference"], item["targets"])
-        if selection.association_id in seen:
-            raise ValueError("Duplicate integrated session selection.")
-        selection.association_id = item["association_id"]
-        selection.display = dict(item["display"])
+        ref, targets = item["reference"], tuple(item["targets"])
+        key = (ref, tuple(sorted(targets)))
+        if (not targets or ref in targets or len(set(targets)) != len(targets) or key in state.multi.records
+                or state.sessions[ref].scientific_role != "nuclear"):
+            raise ValueError("Invalid or duplicate integrated selection.")
+        selection = IntegratedSelection(ref, targets, item["association_id"], dict(item["display"]),
+                                        name_value(item.get("custom_name", "")))
+        state.multi.records[key] = selection
         if selection.association_id == saved["selected"]:
-            selected = state.multi.selected
+            selected = key
     if saved["selected"] is not None and selected is None:
         raise ValueError("Missing selected integrated association.")
     return state.multi.records, selected, saved["modality"], output

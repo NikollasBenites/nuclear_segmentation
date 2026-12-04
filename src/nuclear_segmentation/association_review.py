@@ -95,6 +95,20 @@ class AssociationReview:
                 self.records[key] = previous
         self.events.append(event)
 
+    def remove_pair(self, owners):
+        """Replay surviving events, translating the global decision indexes used by Undo."""
+        kept = AssociationReview(self.pair)
+        indexes = {}
+        for old, event in enumerate(self.events):
+            if (event["nuclear_session"], event["cytoplasmic_session"]) == owners:
+                continue
+            indexes[old] = len(kept.events)
+            if event["action"] == "undo":
+                event = dict(event, undone=indexes[event["undone"]])
+            kept.append(event)
+        self.events, self.records, self.stack = kept.events, kept.records, kept.stack
+        self._stats = self._dependencies = None
+
     def undo(self):
         pair_key = self.key(None)[:2]
         for index, key, _ in reversed(self.stack):

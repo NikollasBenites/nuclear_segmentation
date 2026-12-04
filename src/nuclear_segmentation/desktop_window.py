@@ -402,6 +402,8 @@ class DesktopWindow(QMainWindow):
             self.open_project_export(category=1))
         export_panel.export_object_table.clicked.connect(self.image_export.export_cytoplasmic_measurements)
         export_panel.activate_nuclear.clicked.connect(self.results.dashboard.activate_nuclear)
+        self.context_panel.project_page.manage_associations.clicked.connect(self.manage_associations)
+        self.context_panel.manage_associations.clicked.connect(self.manage_associations)
         self.context_panel.manage_sessions.clicked.connect(lambda: self.set_workflow("project"))
         review = self.context_panel.mask_review_page
         review.sampling_edited.connect(self._sampling_edited)
@@ -748,6 +750,7 @@ class DesktopWindow(QMainWindow):
         self.workspace_menu.addAction(self.restore_layout_action)
         self.workspace_menu.addAction(self.reset_layout_action)
         tools_menu = self.menuBar().addMenu("Tools")
+        tools_menu.addAction("Manage Associations…", self.manage_associations)
         tools_menu.addAction("Preferences…", self.interface.preferences)
         tools_menu.addAction("Restore Default Appearance", self.restore_default_appearance)
         from . import processing_presets, export_profiles, syglass_files
@@ -923,6 +926,11 @@ class DesktopWindow(QMainWindow):
             project = path.name if path else (self.project_state.dataset.source_filename if self.project_state.dataset_ready else "No project open")
             self.header_project.setText(project)
             self.header_project.setToolTip(project)
+
+    def manage_associations(self):
+        from .association_manager_dialog import AssociationManager
+        if self._project_idle() and not self._project_job and not self.multi_panel.queue:
+            AssociationManager(self).exec()
 
     def _project_idle(self):
         if self.geometry_panel.guided.worker is not None:

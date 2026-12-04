@@ -3,6 +3,7 @@ from dataclasses import asdict
 from uuid import UUID
 
 from .nuclear_fluorescence_ratio import RatioConfiguration
+from .association_management import name_value
 from .nuclear_matching import ALGORITHM, NuclearSettings, match
 from .manual_review import mask_signature
 from .nuclear_pairs import REVIEW_ACTIONS, pack_reviews, unpack_reviews
@@ -14,7 +15,7 @@ def snapshot(registry):
     for pair in registry.records.values():
         valid = registry.current(pair)
         records.append(dict(association_type="nuclear_nuclear", id=pair.association_id,
-                            sessions=pair.sessions, settings=asdict(pair.settings), automatic=pair.result,
+                            custom_name=pair.custom_name, sessions=pair.sessions, settings=asdict(pair.settings), automatic=pair.result,
                             evidence=pair.evidence, reviews=pack_reviews(pair.reviews), error=pair.error, display=dict(pair.display),
                             ratio_configuration=asdict(pair.ratio_configuration) if pair.ratio_configuration else None,
                             current=valid, quantification=quantify(registry.state, pair) if valid else pair.last_summary))
@@ -37,6 +38,7 @@ def restore(registry, saved):
             raise ValueError("Invalid or duplicate nuclear association identity.")
         seen.add(identity)
         pair.association_id = identity
+        pair.custom_name = name_value(record.get("custom_name", ""))
         pair.settings = NuclearSettings(**record["settings"])
         pair.result, pair.evidence = record["automatic"], record["evidence"]
         pair.reviews = unpack_reviews(record["reviews"])

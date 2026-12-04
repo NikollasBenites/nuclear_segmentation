@@ -34,6 +34,7 @@ class NuclearPair:
     reviews: list = field(default_factory=list)
     display: dict = field(default_factory=dict)
     ratio_configuration: RatioConfiguration | None = None
+    custom_name: str = ""
     ratio_cache: tuple[tuple, RatioResult] | None = field(default=None, repr=False)
 
 

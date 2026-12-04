@@ -77,6 +77,8 @@ class ContextPanel(QWidget):
                     pair_layout.addWidget(self.matching_page.sections[section])
                 self.manage_sessions = QPushButton("Manage Project Sessions")
                 pair_layout.addWidget(self.manage_sessions)
+                self.manage_associations = QPushButton("Manage Associations…")
+                pair_layout.addWidget(self.manage_associations)
                 pair_layout.addStretch(1)
                 page = self._scroll(self.pair_page)
             elif key == "matching":
