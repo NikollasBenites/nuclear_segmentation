@@ -28,11 +28,11 @@ class CategoryButton(QPushButton):
         self.count = QLabel()
         self.count.setObjectName("secondaryText")
         details = note(description)
-        details.setObjectName("secondaryText")
+        details.setObjectName("exportCategoryDescription")
         layout.addWidget(glyph, 0, 0, Qt.AlignmentFlag.AlignTop)
         layout.addWidget(heading, 0, 1)
         layout.addWidget(self.count, 0, 2, Qt.AlignmentFlag.AlignTop)
-        layout.addWidget(details, 1, 1, 1, 2)
+        layout.addWidget(details, 1, 0, 1, 3)
         layout.setColumnStretch(1, 1)
         for widget in (glyph, heading, self.count, details):
             widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -41,6 +41,7 @@ class CategoryButton(QPushButton):
     def set_count(self, count):
         self.count.setText(str(count))
         self.setAccessibleName(f"{self.title}, {count} selected")
+        self.setToolTip(f"{count} outputs selected in {self.title}")
 
     def sizeHint(self):
         return self.layout().sizeHint()
@@ -57,7 +58,9 @@ class OutputCheckBox(QCheckBox):
 
     def __init__(self):
         super().__init__()
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
         self.title = QLabel(self)
         self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setWordWrap(True)

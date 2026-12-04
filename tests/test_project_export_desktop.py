@@ -1,10 +1,12 @@
 """Exercise the project package from the shell, including a real canvas under X11."""
 import json
+import os
+from pathlib import Path
 
 import numpy as np
-from qtpy.QtCore import QSettings, Qt
+from qtpy.QtCore import QSettings, Qt, QTimer
 from qtpy.QtTest import QTest
-from qtpy.QtWidgets import QStyle, QStyleOptionButton
+from qtpy.QtWidgets import QApplication, QDialogButtonBox, QFileDialog, QPushButton, QStyle, QStyleOptionButton
 import tifffile
 
 from nuclear_segmentation.desktop_window import DesktopWindow
@@ -20,7 +22,14 @@ from test_nuclear_pairs import calculate
 from test_session_validity import run_and_measure
 
 
-def test_full_project_package(qapp, tmp_path):
+def screenshot(widget, name):
+    directory = os.getenv("NUCYTOSEG_DESKTOP_SCREENSHOTS")
+    if directory and QApplication.platformName() not in ("minimal", "offscreen"):
+        QTest.qWait(60)
+        assert widget.screen().grabWindow(int(widget.winId())).save(str(Path(directory) / name))
+
+
+def test_full_project_package(qapp, tmp_path, monkeypatch):
     source = tmp_path / "Example.ome.tif"
     _write_ome(source)
     native = qapp.platformName() not in ("minimal", "offscreen")
@@ -60,6 +69,8 @@ def test_full_project_package(qapp, tmp_path):
         reg.select(ref.session_id, marker.session_id)
         nn = calculate(reg)
         reg.decide(1, "Confirm")
+        reg.select(marker.session_id, ref.session_id)
+        assert calculate(reg).association_id != nn.association_id
         context = select_pair(state, ref, cyto)
         result = run_job(context)
         context.review.decide(result, 1, "Matched", 1)
@@ -86,6 +97,21 @@ def test_full_project_package(qapp, tmp_path):
             assert field.currentData() == value
             qapp.processEvents()
 
+        def choose_source(view, value, *, by_row=False):
+            row = value if by_row else next(i for i in range(view.count())
+                                           if view.item(i).data(Qt.ItemDataRole.UserRole) == value)
+            workspace.scroll.ensureWidgetVisible(view)
+            view.scrollToItem(view.item(row))
+            qapp.processEvents()
+            QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualItemRect(view.item(row)).center())
+            assert view.currentRow() == row
+
+        # Apply a preset with the keyboard and clear only the displayed image source.
+        click(workspace.category_buttons[CATEGORIES[1]])
+        choose(workspace.preset, "Image Processing")
+        assert workspace.selected == {("image", "original", "image")}
+        click(workspace.clear_group)
+        assert not workspace.selected
         click(workspace.category_buttons[CATEGORIES[1]])
         for source in ("original", "prepared"):
             choose(workspace.image_source, source)
@@ -123,10 +149,37 @@ def test_full_project_package(qapp, tmp_path):
         assert window.navigation.current_subpage == "scientific_results" and len(workspace.selected) == 2
         alias = state.active_session_id
         active_layer = window.embedding.viewer.layers.selection.active
+        click(workspace.category_buttons[CATEGORIES[2]])
+        for owner, kind in ((ref, "raw"), (marker, "edited")):
+            choose_source(workspace.sources, ("session", owner.session_id))
+            click(workspace.output_rows["session", owner.session_id, kind].check)
+        choose_source(workspace.mask_groups, 1, by_row=True)
+        choose_source(workspace.sources, ("association", cyt_pair.association_id))
+        choose(workspace.evidence, "reviewed")
+        choose(workspace.population, "target")
+        class_key = ("association", cyt_pair.association_id, "reviewed/target/Matched")
+        click(workspace.output_rows[class_key].check)
+        assert "multiple classes" in workspace.association_help.text()
+        assert len(workspace.selected) == 5
+        if window.devicePixelRatioF() == 1:
+            workspace.scroll.ensureWidgetVisible(workspace.output_rows[class_key].check, 4, 55)
+            qapp.processEvents()
+            screenshot(window, "association-classes-100.png")
         click(workspace.category_buttons[CATEGORIES[3]])
         choose(workspace.representation, "prepared")
-        workspace.formats["prepared"] = ["ome", "float32"]
-        workspace.orders["prepared"] = [1, 0]
+        choose(workspace.mask_version, "raw")
+        choose(workspace.mask_version, "retained")
+        choose_source(workspace.sources, ("session", cyto.session_id))
+        click(workspace.output_rows["session", cyto.session_id, "syglass"].check)
+        click(workspace.category_buttons[CATEGORIES[1]])
+        choose(workspace.image_source, "prepared")
+        choose(workspace.dtype, "float32")
+        choose_source(workspace.channel_list, 1, by_row=True)
+        move_up = next(button for button in workspace.image_controls.findChildren(QPushButton) if button.text() == "Move Up")
+        click(move_up)
+        assert workspace.orders["prepared"] == [1, 0]
+        click(workspace.category_buttons[CATEGORIES[3]])
+        assert workspace.representation.currentData() == "prepared"
         workspace.selected.update({
             *(("session", ref.session_id, k) for k in ("csv", "pdf", "png", "raw", "edited", "retained", "excluded", "roi")),
             ("session", marker.session_id, "raw"), ("session", cyto.session_id, "measurements"),
@@ -146,20 +199,46 @@ def test_full_project_package(qapp, tmp_path):
         profile = workspace_profile(workspace)
         apply_workspace_profile(window, profile)
         assert workspace_profile(workspace) == profile
-        for size, theme in (((1024, 680), "Light"), ((1440, 900), "Dark")):
+        saved_profile = tmp_path / "profile.json"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kw: (str(saved_profile), ""))
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args, **kw: (str(saved_profile), ""))
+        click(workspace.save_profile)
+        assert json.loads(saved_profile.read_text()) == profile
+        click(workspace.clear_group)
+        def confirm_profile():
+            dialog = QApplication.activeModalWidget()
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
+        workspace.scroll.ensureWidgetVisible(workspace.load_profile)
+        qapp.processEvents()
+        QTimer.singleShot(0, confirm_profile)
+        QTest.mouseClick(workspace.load_profile, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        assert workspace_profile(workspace) == profile
+        for size, theme, width in (((1024, 680), "Light", 320), ((1440, 900), "Dark", 535)):
             window.resize(*size)
+            window.splitter.setSizes((230, size[0] - 230 - width, width))
             window.set_theme(theme)
+            workspace.scroll.verticalScrollBar().setValue(0)
             qapp.processEvents()
-            assert all(button.isVisible() and button.width() >= 200 and button.height() >= 35
+            assert all(button.isVisible() and button.width() >= 190 and button.height() >= 35
                        for button in workspace.category_buttons.values())
             assert workspace.preset.width() >= 140 and workspace.representation.width() >= 140
             assert workspace.sources.width() >= 180 and workspace.sources.height() >= 24
+            assert abs(window.context_container.width() - width) <= 20
             assert workspace.scroll.horizontalScrollBar().maximum() == 0
             assert workspace.summary.height() >= workspace.summary.heightForWidth(workspace.summary.width())
             folders = [workspace.tree.topLevelItem(i).text(0) for i in range(workspace.tree.topLevelItemCount())]
             assert folders == sorted(folders)
             assert workspace.isVisible() and workspace.export.isEnabled(), [(i.option.key, i.option.reason)
                 for i in workspace.preview.items if i.option.reason]
+            scale = window.devicePixelRatioF()
+            if (theme == "Light" and scale > 1) or (theme == "Dark" and scale == 1):
+                screenshot(window, f"export-{theme.lower()}-{round(100 * scale)}.png")
+        if window.devicePixelRatioF() > 1:
+            window.resize(1024, 680)
+        workspace.scroll.ensureWidgetVisible(workspace.channel_list, 4, 20)
+        qapp.processEvents()
+        screenshot(window, f"syglass-{round(100 * window.devicePixelRatioF())}.png")
         expected = set()
         for item in workspace.preview.items:
             o = item.option
@@ -168,7 +247,8 @@ def test_full_project_package(qapp, tmp_path):
             expected.update((item.path if o.bundle else item.path.parent) / name for name in o.files)
             if o.classification:
                 expected.add(item.path.parent / "association_class_masks.json")
-        assert workspace.execute(False), workspace.message.text()
+        click(workspace.export)
+        assert window.image_export.busy, workspace.message.text()
         assert not workspace.execute(False)
         _wait(qapp, lambda: not window.image_export.busy, timeout=45)
         folder = tmp_path / "Example_Export"

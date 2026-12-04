@@ -4,7 +4,7 @@ from pathlib import Path
 
 from qtpy.QtCore import QSignalBlocker, Qt, QUrl
 from qtpy.QtGui import QDesktopServices
-from qtpy.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
+from qtpy.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
                             QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy,
                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -98,7 +98,7 @@ class ProjectExportPanel(QWidget):
         self.preset = combo((s, s) for s in PRESETS)
         form.addRow("Selection preset", self.preset)
         outer.addLayout(form)
-        outer.addWidget(note("Presets select outputs. Review and edit the selection before exporting."))
+        outer.addWidget(note("Choose a preset, then adjust its output selections."))
         presets = QHBoxLayout()
         self.load_profile = QPushButton("Load Profile…")
         self.save_profile = QPushButton("Save Profile…")
@@ -110,12 +110,15 @@ class ProjectExportPanel(QWidget):
 
         self.category_buttons = {}
         self.categories = QButtonGroup(self)
+        self.category_grid = QGridLayout()
+        self.category_columns = 1
         for category, (symbol, description) in zip(CATEGORIES, CATEGORY_INFO, strict=True):
             button = CategoryButton(category, description, symbol)
             button.clicked.connect(lambda checked, category=category: self.set_category(category))
             self.category_buttons[category] = button
             self.categories.addButton(button)
-            outer.addWidget(button)
+            self.category_grid.addWidget(button, len(self.category_buttons) - 1, 0)
+        outer.addLayout(self.category_grid)
         self.category_buttons[self.category].setChecked(True)
 
         self.mask_groups = source_list("Mask source group")
@@ -170,8 +173,9 @@ class ProjectExportPanel(QWidget):
         self.exchange_heading = section_title("syGlass TIFF Exchange")
         self.exchange_help = note("Export calibrated fluorescence images and integer segmentation masks for external 3D "
                                   "visualization and proofreading. The package contains visualization Uint16 fluorescence, "
-                                  "a Uint16 reference mask on the same calibrated grid, and a manifest. Use Tools → "
-                                  "Compare Returned syGlass Mask to inspect differences before any separate geometry edits.")
+                                  "a Uint16 reference mask on the same calibrated grid, and a manifest. Tools → "
+                                  "Compare Returned syGlass Mask reports differences. Committed geometry is edited "
+                                  "through the NuCytoSeg proofreading workflow.")
         outer.addWidget(self.exchange_heading)
         outer.addWidget(self.exchange_help)
         self.source_heading = section_title("Export source")
@@ -190,9 +194,6 @@ class ProjectExportPanel(QWidget):
         masks.addRow("Population", self.population)
         self.skip_empty = QCheckBox("Skip empty classifications")
         masks.addRow(self.skip_empty)
-        for label in ("Exchange mask version", "Evidence", "Population"):
-            field = {"Exchange mask version": self.mask_version, "Evidence": self.evidence, "Population": self.population}[label]
-            masks.labelForField(field).setBuddy(field)
         outer.addLayout(masks)
         self.association_help = note()
         outer.addWidget(self.association_help)
@@ -245,11 +246,9 @@ class ProjectExportPanel(QWidget):
         root.addWidget(self.message)
         self.open_folder = QPushButton("Open Export Folder")
         self.open_manifest = QPushButton("View Export Manifest")
-        row = QHBoxLayout()
         for button in (self.open_folder, self.open_manifest):
-            row.addWidget(button)
+            outer.addWidget(button)
             button.hide()
-        outer.addLayout(row)
         outer.addStretch(1)
         root.addWidget(self.export)
         self.preset.activated.connect(self.use_preset)
@@ -281,6 +280,14 @@ class ProjectExportPanel(QWidget):
         wrap = QFormLayout.RowWrapPolicy
         for form in getattr(self, "forms", ()):
             form.setRowWrapPolicy(wrap.WrapAllRows if self.width() < 460 else wrap.WrapLongRows)
+        columns = 2 if self.width() >= 440 else 1
+        if columns != self.category_columns:
+            self.category_columns = columns
+            for i, button in enumerate(self.category_buttons.values()):
+                self.category_grid.removeWidget(button)
+                self.category_grid.addWidget(button, i // columns, i % columns)
+            self.category_grid.setColumnStretch(0, 1)
+            self.category_grid.setColumnStretch(1, int(columns == 2))
 
     def profile_dialog(self, save):
         from .export_profiles import dialog
@@ -310,6 +317,17 @@ class ProjectExportPanel(QWidget):
 
     def bind(self, window):
         self.window_ref = window
+
+    def session_removed(self, confirmed):
+        self.selected.difference_update(confirmed.exports)
+        source = "normalized/" + confirmed.identity
+        self.orders.pop(source, None)
+        self.formats.pop(source, None)
+        if confirmed.exports:
+            self.preset.setCurrentIndex(0)
+        self.refresh()
+        if confirmed.exports:
+            self.message.setText(f"Removed {len(confirmed.exports)} export selections tied to “{confirmed.name}”.")
 
     def browse(self):
         folder = QFileDialog.getExistingDirectory(self, "Select export parent", self.parent_path.text())
@@ -632,13 +650,15 @@ class ProjectExportPanel(QWidget):
                 nodes[path] = QTreeWidgetItem(parent, [path.name])
                 nodes[path].setToolTip(0, path.as_posix())
             return nodes[path]
-        paths = {Path("export_manifest.json")}
+        paths = set()
         dynamic = False
         volume_bytes = 0
         for item in self.preview.items:
             o = item.option
             if o.reason or item.omitted:
-                QTreeWidgetItem(self.tree, [f"{o.owner} · {o.title} · {o.reason or item.omitted}"])
+                entry = QTreeWidgetItem(self.tree, [f"{o.owner} · {o.title} · {o.reason or item.omitted}"])
+                if o.key not in inv.options:
+                    entry.setToolTip(0, "Unavailable source identity · " + " / ".join(o.key))
                 continue
             entry = node(item.path)
             meta = o.metadata
@@ -666,7 +686,10 @@ class ProjectExportPanel(QWidget):
                 path = item.path.parent / "association_class_masks.json"
                 node(path)
                 paths.add(path)
-        node(Path("export_manifest.json"))
+        if self.preview.items:
+            manifest = Path("export_manifest.json")
+            paths.add(manifest)
+            node(manifest)
         self.tree.sortItems(0, Qt.SortOrder.AscendingOrder)
         self.tree.expandToDepth(0)
         destination = Path(self.parent_path.text()) / self.package.text()
@@ -738,8 +761,9 @@ class ProjectExportPanel(QWidget):
     def completed(self, path, details):
         self.last_folder = Path(path)
         message = (f"{details['sources']} sources · {details['outputs']} outputs completed · "
-                   f"{details['skipped']} skipped\n{path}")
+                   f"{details['skipped']} skipped · {self.last_folder.name}")
         self.message.setText(message)
+        self.message.setToolTip(str(path))
         self.open_manifest.show()
         self.open_folder.show()
-        self.window_ref.image_export.panel.set_results(message, scientific_folder=path)
+        self.window_ref.image_export.panel.set_results(f"{message}\n{path}", scientific_folder=path)

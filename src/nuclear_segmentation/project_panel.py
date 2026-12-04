@@ -74,6 +74,8 @@ class ProjectPanel(QWidget):
         self.rename_session_button.clicked.connect(self._rename_session)
         self.rename_session_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         session_form.addRow(self.rename_session_button)
+        self.manage_sessions = QPushButton("Manage Segmentation Sessions…")
+        session_form.addRow(self.manage_sessions)
         self.manage_associations = QPushButton("Manage Associations…")
         session_form.addRow(self.manage_associations)
         layout.addWidget(session_section)
@@ -241,16 +243,23 @@ class ProjectPanel(QWidget):
             self.session_creation_requested.emit(name.text(), role.currentData(), source.currentData())
 
     def _rename_session(self) -> None:
+        self.rename_session(self.project_state.active_session_id)
+
+    def rename_session(self, session_id) -> None:
         window = self.window()
+
         def available():
             return not hasattr(window, "_project_idle") or (window._project_idle() and not window._project_job and not window.multi_panel.queue)
+
         if not available():
             return
-        session = self.project_state.active_session
+        session = self.project_state.sessions.get(session_id)
+        if session is None:
+            return
         name, accepted = QInputDialog.getText(
             self, "Rename Segmentation Session", "Display name", text=session.display_name
         )
-        if accepted and available() and self.project_state.active_session is session:
+        if accepted and available() and self.project_state.sessions.get(session_id) is session:
             try:
                 self.project_state.rename_session(session.session_id, name)
             except ValueError as error:

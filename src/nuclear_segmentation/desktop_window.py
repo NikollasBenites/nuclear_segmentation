@@ -404,7 +404,9 @@ class DesktopWindow(QMainWindow):
         export_panel.activate_nuclear.clicked.connect(self.results.dashboard.activate_nuclear)
         self.context_panel.project_page.manage_associations.clicked.connect(self.manage_associations)
         self.context_panel.manage_associations.clicked.connect(self.manage_associations)
-        self.context_panel.manage_sessions.clicked.connect(lambda: self.set_workflow("project"))
+        self.context_panel.project_page.manage_sessions.clicked.connect(self.manage_sessions)
+        self.context_panel.manage_sessions.clicked.connect(self.manage_sessions)
+        state.session_removed.connect(self._session_removed)
         review = self.context_panel.mask_review_page
         review.sampling_edited.connect(self._sampling_edited)
         state.changed.connect(self._load_initial_sampling)
@@ -633,6 +635,12 @@ class DesktopWindow(QMainWindow):
         self.rename_session_button.setAccessibleName(self.rename_session_button.toolTip())
         self.rename_session_button.clicked.connect(self.context_panel.project_page.rename_session_button.click)
         layout.addWidget(self.rename_session_button)
+        self.manage_sessions_button = QToolButton()
+        self.manage_sessions_button.setIcon(icon("sliders"))
+        self.manage_sessions_button.setAccessibleName("Manage Segmentation Sessions")
+        self.manage_sessions_button.setToolTip("Manage Segmentation Sessions")
+        self.manage_sessions_button.clicked.connect(self.manage_sessions)
+        layout.addWidget(self.manage_sessions_button)
         layout.addWidget(self.interface.context_selector)
         layout.addWidget(self.interface.selector)
         self.theme_combo = QComboBox()
@@ -754,6 +762,7 @@ class DesktopWindow(QMainWindow):
         self.workspace_menu.addAction(self.restore_layout_action)
         self.workspace_menu.addAction(self.reset_layout_action)
         tools_menu = self.menuBar().addMenu("Tools")
+        tools_menu.addAction("Manage Segmentation Sessions…", self.manage_sessions)
         tools_menu.addAction("Manage Associations…", self.manage_associations)
         tools_menu.addAction("Preferences…", self.interface.preferences)
         tools_menu.addAction("Restore Default Appearance", self.restore_default_appearance)
@@ -935,6 +944,46 @@ class DesktopWindow(QMainWindow):
         from .association_manager_dialog import AssociationManager
         if self._project_idle() and not self._project_job and not self.multi_panel.queue:
             AssociationManager(self).exec()
+
+    def manage_sessions(self):
+        from .session_manager_dialog import SessionManager
+        if self._session_management_ready():
+            SessionManager(self).exec()
+
+    def _session_management_ready(self):
+        if not self.project_state.dataset_ready:
+            self.statusBar().showMessage("Open an image or native project to manage segmentation sessions.", 5000)
+            return False
+        if self.project_state.restoring_project or self._project_job or self.multi_panel.queue or self.recovery.executing:
+            self.statusBar().showMessage("Wait for the active project operation to finish.", 5000)
+            return False
+        return self._session_switch_ready()
+
+    def session_deletion_impact(self, identity):
+        from .session_management import impact
+        workspace = self.context_panel.export_page.workspace
+        return impact(self.project_state, identity, workspace.selected, workspace.representation.currentData())
+
+    def delete_segmentation_session(self, confirmed, replacement=None):
+        from .session_management import delete
+        if not self._session_management_ready():
+            return False
+        workspace = self.context_panel.export_page.workspace
+        mode, owners, association = self.recovery.selection()
+        affected = confirmed.identity in owners or any(a.identity == association for a in confirmed.associations)
+        delete(self.project_state, confirmed, replacement=replacement,
+               selected=workspace.selected, exchange_source=workspace.representation.currentData())
+        if affected and self.interface.presentation.association:
+            self.set_workflow("pair_selection")
+        message = f"Deleted segmentation session “{confirmed.name}”."
+        if replacement is not None:
+            message += f" Active session is now “{self.project_state.active_session.display_name}”."
+        self.statusBar().showMessage(message, 8000)
+        return True
+
+    def _session_removed(self, confirmed):
+        self.recovery.session_removed(confirmed.identity, {a.identity for a in confirmed.associations})
+        self.context_panel.export_page.workspace.session_removed(confirmed)
 
     def _project_idle(self):
         if self.geometry_panel.guided.worker is not None:
@@ -1407,6 +1456,7 @@ class DesktopWindow(QMainWindow):
             self.session_selector.setEnabled(state.dataset_ready and not self.geometry_panel.busy)
             self.new_session_button.setEnabled(self.session_selector.isEnabled())
             self.rename_session_button.setEnabled(self.session_selector.isEnabled())
+            self.manage_sessions_button.setEnabled(self.session_selector.isEnabled())
         name = state.active_session.display_name
         label = self.active_session_title
         text = f"Session · {name}"
@@ -1415,15 +1465,18 @@ class DesktopWindow(QMainWindow):
         self.active_session_title.setVisible(state.dataset_ready)
 
     def _select_session(self, session_id):
-        review = self.context_panel.mask_review_page
-        if not self._project_idle():
-            self.context_panel.project_page.refresh_sessions()
-            return
-        if review._filter_timer.isActive():
-            self.statusBar().showMessage("Wait for the filter settings to settle before switching sessions.", 5000)
+        if not self._session_switch_ready():
             self.context_panel.project_page.refresh_sessions()
             return
         self.project_state.select_session(session_id)
+
+    def _session_switch_ready(self):
+        if not self._project_idle():
+            return False
+        if self.context_panel.mask_review_page._filter_timer.isActive():
+            self.statusBar().showMessage("Wait for the pending filter settings before changing segmentation sessions.", 5000)
+            return False
+        return True
 
     def _create_session(self, name, role, channel_index):
         if not self.project_state.dataset_ready or self._project_job is not None or not self._project_idle():
@@ -2127,7 +2180,7 @@ class DesktopWindow(QMainWindow):
         multi = presentation.association and self.project_state.multi.modality
         specialised = nuclear or multi
         nuclear_page = specialised and key != "export"
-        self.association_modality.setVisible(presentation.association)
+        self.association_modality.setVisible(presentation.association and key != "export")
         with QSignalBlocker(self.association_modality):
             self.association_modality.setCurrentIndex(2 if self.project_state.multi.modality else int(registry.modality))
         if not (nuclear and nuclear_page):

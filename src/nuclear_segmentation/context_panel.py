@@ -129,11 +129,11 @@ class ContextPanel(QWidget):
         self.workflow_label = workflow.label
         self.workflow_title = CONTEXT_TITLES.get(key, workflow.label)
         self.stack.setCurrentIndex(self._indexes[key])
-        self.heading.setVisible(bool(workflow.subpages))
         if workflow.subpages:
             titles = dict(workflow.subpages)
             if subpage not in titles:
                 subpage = next(iter(titles))
+            self.heading.setVisible((key, subpage) != ("export", "scientific_results"))
             self._subpage_stacks[key].setCurrentIndex(list(titles).index(subpage))
             heading = (
                 "Segmentation Input Normalization" if subpage == "normalization"
@@ -141,4 +141,5 @@ class ContextPanel(QWidget):
             )
             self.heading.setText(heading)
         else:
+            self.heading.hide()
             self.heading.setText(workflow.label)

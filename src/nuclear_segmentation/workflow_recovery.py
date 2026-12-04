@@ -155,6 +155,25 @@ class WorkflowRecovery:
             self.published.clear()
             self.origin = self.deferred = self.pending_selection = None
 
+    def session_removed(self, identity, associations):
+        self.edited.pop(identity, None)
+        self.published.pop(identity, None)
+        for key in ("origin", "pending_selection"):
+            origin = getattr(self, key)
+            if origin and (identity in origin.owners or origin.association in associations):
+                setattr(self, key, None)
+        if self.export_origin:
+            _, owner, _, (_, owners, association) = self.export_origin
+            if identity == owner or identity in owners or association in associations:
+                self.export_origin = None
+        if self.deferred:
+            scope, item = self.deferred
+            selection = scope[2]
+            if (scope[0].session_id == identity or selection and
+                    (identity in selection[1] or selection[2] in associations) or item and
+                    (item.owner == identity or item.export_source and item.export_source[1] in associations)):
+                self.deferred = None
+
     def committed(self):
         self.sync_project()
         owner = self.state.session_revision()
@@ -546,7 +565,7 @@ class WorkflowRecovery:
                 return
         self.export_origin = self.origin = None
         w.interface.set_mode(analysis)
-        w.open_project_export()
+        w.open_project_export(category=w.context_panel.export_page.workspace.category)
 
     def run_association(self, action):
         if action == "components":

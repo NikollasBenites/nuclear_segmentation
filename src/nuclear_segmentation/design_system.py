@@ -220,6 +220,7 @@ def stylesheet(c, points):
         QLabel#associationOutcomeLabel {{ font-size: {secondary}pt; }}
         QPushButton#exportCategory {{ padding: 0; }}
         QLabel#exportCategoryTitle, QLabel#exportSectionTitle {{ font-weight: 600; }}
+        QLabel#exportCategoryDescription {{ color: {c.muted}; font-size: {max(9, points - 3)}pt; }}
         QPushButton[priority="inspection"], QToolButton[priority="inspection"] {{
             border-color: {c.highlight}; color: {c.highlight};
         }}

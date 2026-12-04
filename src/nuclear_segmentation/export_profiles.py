@@ -295,6 +295,11 @@ def apply_workspace_profile(window, profile):
     source = data["exchange_source"]
     with QSignalBlocker(panel.representation):
         if panel.representation.findData(source) < 0:
-            panel.representation.addItem("Unavailable · " + source, source)
+            panel.representation.addItem("Unavailable fluorescence source", source)
         panel.representation.setCurrentIndex(panel.representation.findData(source))
     panel.refresh()
+    missing = panel.selected.difference(panel.inventory.options)
+    if missing:
+        panel.tree_box.set_expanded(True)
+        panel.message.setText(f"This profile contains {len(missing)} unavailable source or output selections. "
+                              "Review them in the export preview.")

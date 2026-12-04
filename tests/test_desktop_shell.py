@@ -96,8 +96,15 @@ def test_hierarchical_navigation_at_supported_sizes(window, size):
             assert navigation.current_subpage == key and button.isChecked()
             assert button.width() >= button.sizeHint().width()
             assert button.toolTip()
-            scroll = context._subpage_stacks[workflow].currentWidget()
-            assert scroll.widget() is context.stack.currentWidget().pages[key]
+            container = context._subpage_stacks[workflow].currentWidget()
+            page = context.stack.currentWidget().pages[key]
+            if (workflow, key) == ("export", "scientific_results"):
+                assert container is page
+                scroll = page.scroll
+                assert scroll.isAncestorOf(page.preset) and not scroll.isAncestorOf(page.export)
+            else:
+                scroll = container
+                assert scroll.widget() is page
             assert scroll.viewport().height() >= 105
             assert scroll.horizontalScrollBar().maximum() == 0
 
