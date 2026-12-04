@@ -310,6 +310,9 @@ class QuantificationDashboard(QWidget):
         self.reasons, reason_layout = details_section("no_match_reasons", "No-match Reasons")
         self.reason_table = OutcomeTable()
         reason_layout.addWidget(self.reason_table)
+        reason_reset = action("Reset display filter", "restore")
+        reason_reset.clicked.connect(self.reset_display_filter)
+        reason_layout.addWidget(reason_reset)
         self._reason_result = None
         self.detail = note()
         layout.addWidget(self.detail)
@@ -522,9 +525,12 @@ class QuantificationDashboard(QWidget):
         self.outcomes.set_outcomes((("Nuclei", len(all_nuclei)),), classification)
         shared = members["manual_multiple" if reviewed else "multiple"]
         shared_objects = members["manual_shared" if reviewed else "shared"]
+        object_label = "object" if multiple == 1 else "objects"
+        nucleus_label = "nucleus" if len(shared) == 1 else "nuclei"
+        multiple_value = f"{multiple:,} {object_label} · {len(shared):,} {nucleus_label}"
         quantitative = [(title, metrics[title]) for title in ("Matched fraction", "Matched nuclear density")]
         for key, cards in (("overview", overview),
-                           ("multiple", [card("Multiple associations", f"{multiple:,} objects · {len(shared):,} nuclei",
+                           ("multiple", [card("Multiple associations", multiple_value,
                                               shared, shared_objects,
                                               criteria=None if reviewed else DisplayCriteria(frozenset(COLORS), multiple=True))]),
                            ("quantification", quantitative)):
@@ -561,9 +567,13 @@ class QuantificationDashboard(QWidget):
                 criteria = DisplayCriteria(frozenset({"NO_MATCH"}), reason=reason)
                 scope = PairScope(title, result, frozenset(self._members["reasons"][reason]), criteria=criteria)
                 rows.append((title, association_color("No match"), ((count, lambda _, s=scope:
-                                                                      self.inspect_pair_population(s)),)))
+                                                                      self.inspect_qc_population(s)),)))
         self.reason_table.set_outcomes((("No-match nuclei", result.class_counts["NO_MATCH"] if result else 0),), rows)
         self.present_pair_population()
+
+    def inspect_qc_population(self, scope):
+        self.window.matching_display.set_active(True)
+        self.inspect_pair_population(scope)
 
     def inspect_pair_population(self, scope):
         self.window._restore_occupancy_display()

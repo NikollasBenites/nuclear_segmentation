@@ -53,9 +53,10 @@ def draw(figure, kind, rows, name, view, measurements, *, bins=25, identity=Fals
     else:
         if kind == COMPONENTS:
             def label(component):
-                index = 0 if component == "numerator" else 1
-                side = measurements[component]["mask_source"].title()
-                channel = rows[0][component + "_channel_name"] if rows else name.split(" / ", 1)[index]
+                source = measurements[component]
+                side = source["mask_source"].title()
+                channel = (rows[0][component + "_channel_name"] if rows
+                           else source.get("published_channel_name", f"Channel {source['channel_index']}"))
                 return f"{channel}\n{side} mask · Intensity (a.u.)"
 
             x, y = "denominator_intensity", "numerator_intensity"

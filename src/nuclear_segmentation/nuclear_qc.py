@@ -63,6 +63,7 @@ class NuclearQC(QWidget):
         self.context.setText(message)
         self.setEnabled(pair is not None)
         if key != self.data_key:
+            self.ratio_picks.clear()
             self.reset_inspection()
             self.pair = pair
             self.data_key = key

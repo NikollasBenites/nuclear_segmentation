@@ -151,7 +151,8 @@ class RatioMeasurements(QWidget):
         self.rows = result.rows(view, self.panel.state.channels) if result else []
         frame = pd.DataFrame.from_records(self.rows, columns=FIELDS).astype(object)
         frame = frame.where(pd.notna(frame), "—")
-        frame.columns = [field.replace("_", " ").capitalize() for field in FIELDS]
+        labels = {"iou": "IoU", "distance_um": "Centroid distance (µm)", "ratio": "Fluorescence ratio"}
+        frame.columns = [labels.get(field, field.replace("_", " ").capitalize()) for field in FIELDS]
         self.table.model().set_frame(frame)
         if result is None:
             self.status.show_status("Unavailable", "Awaiting a current association" if not valid else "Configure a fluorescence ratio")
