@@ -364,13 +364,12 @@ class ResultsWorkspace(QTabWidget):
         rich = ((page is self.orthogonal_page and self.orthogonal.grid is not None)
                 or (page is self.graph_page and (state.filtering_is_current or state.matching_pair.current_result is not None))
                 or (page is self.pages["z_correction"] and bool(state.z_correction_reports)))
-        lines = 14 if rich or page is self.dashboard_page else 6
+        lines = 14 if rich or page in (self.dashboard_page, self.nuclear_dashboard_page) else 6
         return min(self.tabBar().sizeHint().height() + lines * self.fontMetrics().lineSpacing(), available // 3)
 
     def refresh(self, *args):
         state = self.window.project_state
         presentation = self.window.interface.presentation
-        state = self.window.project_state
         self.dashboard.refresh_reasons(self.stage == "quality_control" and presentation.association
                                        and not (state.nuclear_pairs.modality or state.multi.modality))
         self.refresh_nuclear_table()

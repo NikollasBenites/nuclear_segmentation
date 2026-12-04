@@ -2165,6 +2165,9 @@ class DesktopWindow(QMainWindow):
             self._progress_timer.start(350)
 
     def _show_dashboard(self):
+        if self.interface.presentation.association and self.project_state.nuclear_pairs.modality:
+            self.nuclear_panel.open_dashboard()
+            return
         self.toggle_results_action.setChecked(True)
         self.results.setCurrentWidget(self.results.dashboard_page)
         self.results.dashboard.refresh(force=True)

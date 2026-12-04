@@ -90,7 +90,14 @@ def test_header_cards_and_graph_switching(project):
     assert state.nuclear_pairs.current(pair)
     window.set_workflow("matching")
     window.set_workflow("quantification")
+    window._show_dashboard()
     assert window.results.currentWidget() is window.results.nuclear_dashboard_page
+    panel.dashboard.detach.click()
+    assert window.results.dashboard_window.isVisible()
+    panel.dashboard.navigate("ratio")
+    assert window.results.currentWidget() is window.results.ratio_page
+    assert not window.results.dashboard_window.isVisible()
+    window._show_dashboard()
     panel.dashboard.cards.cards[1].click()
     assert panel.explorer.shown["reference"] == {7}
     assert "Display filter" in panel.dashboard.status.text()

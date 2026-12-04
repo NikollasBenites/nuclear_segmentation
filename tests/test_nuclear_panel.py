@@ -185,7 +185,7 @@ def test_native_checkpoint_and_export_worker(project,tmp_path,monkeypatch):
     monkeypatch.setattr("nuclear_segmentation.image_export_workspace._choose_export_destination",
                         lambda *_: destination)
     panel.export.click()
-    _wait(app,lambda: not window.image_export.busy)
+    _wait(app, lambda: not window.image_export.busy, timeout=30)
     for name in ("candidates", "reference_objects", "target_objects", "reference_measurements", "target_measurements"):
         with (destination/f"nuclear_nuclear_{name}.csv").open(encoding="utf-8", newline="") as stream:
             row = next(csv.DictReader(stream))

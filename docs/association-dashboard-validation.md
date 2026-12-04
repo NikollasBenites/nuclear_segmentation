@@ -14,6 +14,23 @@ The native audit exercised normal and 150% Qt scale, 1024 × 680 window dimensio
 expanded and detached Results, long session names, a partially reviewed population,
 and the 2D/3D opacity transition. macOS and Windows native rendering remain untested.
 
+## Automated results
+
+The 640-test Linux regression suite was run in six groups. After focused reruns,
+637 tests passed. Three remaining GUI assertions also failed at the starting
+commit `2ffcec7`. They cover two narrow preprocessing dropdown cases and the sampling-control
+font assertion. Two additional preprocessing popup assertions at 150% scale
+also reproduced on the starting commit with the virtual display dimensions.
+
+The full parallel run exceeded the original test deadline while the export worker
+produced the expanded figure package. The focused run passed with a 30-second
+worker deadline. Two legacy live-plot timer assertions passed when rerun separately.
+
+Focused coverage exercises numerical validity, same-mask and paired-mask measurements,
+repeated targets, reviewed and stale decisions, native save and reopen, display-name
+changes, background correction, histogram selections, CSV and JSON agreement,
+PNG and SVG figures, and association-class TIFF memberships and instance labels.
+
 ## Changed files
 
 All source paths below are relative to `src/nuclear_segmentation`.
