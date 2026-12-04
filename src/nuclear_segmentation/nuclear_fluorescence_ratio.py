@@ -182,7 +182,10 @@ def observations(pair, view, config, numerator, denominator):
 
 
 def current_result(state, pair):
-    if pair is None or pair.ratio_configuration is None or not state.nuclear_pairs.current(pair):
+    if pair is None or pair.ratio_configuration is None:
+        return None
+    if not state.nuclear_pairs.current(pair):
+        pair.ratio_cache = None
         return None
     config = pair.ratio_configuration
     if not {config.numerator, config.denominator} <= {c.index for c in state.channels}:
@@ -190,7 +193,8 @@ def current_result(state, pair):
     owners = [state.sessions[owner] for owner in pair.sessions]
     gains = tuple(state.measurement_z_gain_sha256(index) for index in (config.numerator, config.denominator))
     key = (config, id(pair.result), len(pair.reviews), gains, tuple(
-        (id(owner.filtering_result), owner.measurement_revision, owner.geometry_revision) for owner in owners))
+        (id(owner.filtering_result), id(owner.filtering_result.get("properties")),
+         owner.measurement_revision, owner.geometry_revision) for owner in owners))
     if pair.ratio_cache is not None and pair.ratio_cache[0] == key:
         return pair.ratio_cache[1]
     numerator, num_details, num_error = measurement_source(state, pair, config.numerator, config.numerator_mask, config)
@@ -221,8 +225,12 @@ def export_capture(state, pair):
         reference_session_id=pair.sessions[0], target_session_id=pair.sessions[1],
         relative_units="Dimensionless", association_validity="Current at capture",
         ratio_validity="Unavailable" if result.unavailable else "Current at capture",
+        matching_algorithm=pair.result["algorithm"], matching_dependencies=pair.evidence,
+        retained_geometry_sha256=dict(zip(SIDES, pair.result["geometry_sha256"], strict=True)),
+        source_sha256=state.original_dataset.source_sha256,
         unavailable_reason=result.unavailable, invalidity_rules=VALIDITY, percentile_convention=QUANTILES,
         standard_deviation="Sample standard deviation, ddof=1; requires at least two valid observations",
         repeated_targets="One observation per accepted reference assignment. Shared targets create statistical dependence.",
         summaries=result.summaries,
+        plot_preferences={kind: dict(options) for kind, options in pair.display.get("qc_options", {}).items()},
     ), {view: result.rows(view, channels) for view in VIEWS}

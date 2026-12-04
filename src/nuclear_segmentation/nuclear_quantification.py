@@ -92,9 +92,13 @@ def quantify(state, pair, rows=None):
         summary["reference_density"] = dict(effective_volume_mm3=volume, counting_rule=q["counting_rule"],
                                              roi_sha256=q["scientific_roi_sha256"],
                                              effective_sampling_planes=list(map(bool, q["effective_sampling_planes"])),
-                                             automatic_per_mm3=ref["automatic_counts"]["Matched"]/volume,
-                                             reviewed_per_mm3=ref["reviewed_matched"]/volume)
+                                             automatic_per_mm3=reference_density(ref["automatic_counts"]["Matched"], q),
+                                             reviewed_per_mm3=reference_density(ref["reviewed_matched"], q))
     return summary
+
+
+def reference_density(count, verified_record):
+    return count / verified_record["roi_effective_volume_mm3"]
 
 
 def eligible_counting_record(owner, reference_ids):
@@ -115,11 +119,12 @@ def eligible_counting_record(owner, reference_ids):
 def export_snapshot(state, pair):
     if not state.nuclear_pairs.current(pair):
         raise ValueError("Run current nuclear matching before exporting.")
+    from .nuclear_fluorescence_ratio import export_capture
     from .nuclear_matching_plots import OVERVIEW, PLOTS, default_options
     rows = object_rows(pair)
     kind = pair.display.get("qc_graph", OVERVIEW)
     if kind not in PLOTS:
-        kind = OVERVIEW
+        kind = pair.display.get("qc_matching_graph", OVERVIEW)
     provenance = dict(association_type="nuclear_nuclear", association_id=pair.association_id,
                       algorithm=pair.result["algorithm"], dependencies=pair.evidence,
                       source_sha256=state.original_dataset.source_sha256, retained_geometry_sha256=dict(zip(SIDES, pair.result["geometry_sha256"], strict=True)),
@@ -138,11 +143,12 @@ def export_snapshot(state, pair):
         props = f.get("properties")
         if props is not None:
             tables[side] = props.loc[list(pair.result[side])].copy()
-    return provenance, rows, list(pair.result["candidates"]), pack_reviews(pair.reviews), quantify(state, pair, rows), tables
+    ratio = export_capture(state, pair)
+    return provenance, rows, list(pair.result["candidates"]), pack_reviews(pair.reviews), quantify(state, pair, rows), tables, ratio
 
 
 def write_package(destination, snapshot):
-    provenance, rows, candidates, history, summary, tables = snapshot
+    provenance, rows, candidates, history, summary, tables, ratio = snapshot
     destination.mkdir()
     try:
         def save_json(name, value):
@@ -187,6 +193,25 @@ def write_package(destination, snapshot):
         figure.savefig(destination / (stem + ".svg"))
         plot_candidates(figure, candidates)
         figure.savefig(destination / "nuclear_nuclear_candidate_qc.png")
+        if ratio:
+            from .nuclear_fluorescence_ratio import FIELDS
+            from .nuclear_ratio_plots import DISTRIBUTION, PLOTS as RATIO_PLOTS, draw
+            metadata, observations = ratio
+            save_json("nuclear_nuclear_fluorescence_ratio_summary.json", metadata)
+            with (destination / "nuclear_nuclear_fluorescence_ratios.csv").open("x", newline="", encoding="utf-8") as stream:
+                writer = csv.DictWriter(stream, fieldnames=FIELDS)
+                writer.writeheader()
+                for records in observations.values():
+                    writer.writerows(records)
+            for view, records in observations.items():
+                for plot in RATIO_PLOTS:
+                    options = metadata["plot_preferences"].get(plot, {})
+                    draw(figure, plot, records, metadata["ratio_definition"], view, metadata["measurement_provenance"],
+                         bins=options.get("bins", 25) if plot == DISTRIBUTION else 25,
+                         identity=options.get("identity", False), unavailable=metadata["unavailable_reason"])
+                    stem = "nuclear_nuclear_" + view.lower() + "_" + "_".join(plot.lower().split())
+                    figure.savefig(destination / (stem + ".png"), dpi=300)
+                    figure.savefig(destination / (stem + ".svg"))
     except Exception:
         rmtree(destination)
         raise

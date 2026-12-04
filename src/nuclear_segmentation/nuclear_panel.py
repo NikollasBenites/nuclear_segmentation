@@ -21,6 +21,7 @@ class NuclearPanel(QWidget):
         self.window = window
         self.state = window.project_state
         self.stage = None
+        self._ratio_inspection_key = None
         self.execution = NuclearExecution(self.state, self)
         self.sections = {}
         self.root = QVBoxLayout(self)
@@ -93,7 +94,7 @@ class NuclearPanel(QWidget):
         self.show_results.clicked.connect(self.open_dashboard)
         form.addRow(self.show_results)
         self.dashboard = NuclearDashboard(self)
-        self.qc = NuclearQC(window)
+        self.qc = NuclearQC(self)
         form = self.section("qc", "Nuclear quality control")
         form.addRow(self.qc)
         form = self.section("export", "Nuclear association export")
@@ -111,7 +112,8 @@ class NuclearPanel(QWidget):
         for signal in (self.state.nuclear_association_changed, self.state.sessions_changed, self.state.changed,
                        self.state.filtering_result_changed, self.state.segmentation_result_changed,
                        self.state.inactive_session_validity_changed, self.state.quantification_result_changed,
-                       self.state.channels_changed, self.state.calibration_changed):
+                       self.state.channels_changed, self.state.calibration_changed,
+                       self.state.scientific_roi_changed, self.state.active_session_changed):
             signal.connect(self.refresh)
 
     @property
@@ -120,7 +122,7 @@ class NuclearPanel(QWidget):
 
     def open_dashboard(self):
         self.window.toggle_results_action.setChecked(True)
-        self.window.results.setCurrentWidget(self.dashboard)
+        self.window.results.setCurrentWidget(self.window.results.nuclear_dashboard_page)
 
     def section(self, key, title):
         box = self.sections[key] = CollapsibleSection(key, title)
@@ -131,6 +133,8 @@ class NuclearPanel(QWidget):
         return layout
 
     def activate(self, stage):
+        if self.stage != stage:
+            self.clear_ratio_inspection()
         if stage != "quantification":
             self.dashboard.reset_filter()
         if stage != "quality_control":
@@ -173,6 +177,9 @@ class NuclearPanel(QWidget):
         message = "\n".join(f"{s.title()} · {c.message}" for s, c in zip(SIDES, checks, strict=True))
         self.readiness.setText(message)
         current = registry.current(pair)
+        if self.explorer.dashboard_exact is not None and (
+                not current or self._ratio_inspection_key != self.ratio_inspection_key(pair)):
+            self.clear_ratio_inspection()
         self.sections["settings"].setEnabled(pair is not None)
         settings = asdict(pair.settings if pair else NuclearSettings())
         for key, w in self.fields.items():
@@ -193,7 +200,8 @@ class NuclearPanel(QWidget):
         if self.stage in ("matching", "association_review"):
             self.explorer.bind(pair, grid, checks)
             self.present_review()
-        elif self.stage != "quantification" or self.dashboard.selection is None or not current:
+        elif (self.explorer.dashboard_exact is None
+              and (self.stage != "quantification" or self.dashboard.selection is None or not current)):
             self.explorer.release()
         names = [f"{self.state.sessions[k].display_name} ({channels.get(self.state.sessions[k].source_channel_index, '—')})"
                  if k in self.state.sessions else "Select session" for k in registry.selected]
@@ -208,6 +216,24 @@ class NuclearPanel(QWidget):
             self.export_note.clear()
         if not current:
             self.export_note.setText(status)
+
+    @staticmethod
+    def ratio_inspection_key(pair):
+        return pair, id(pair.result), len(pair.reviews), pair.ratio_configuration
+
+    def clear_ratio_inspection(self):
+        self._ratio_inspection_key = None
+        if self.explorer.dashboard_exact is not None:
+            self.explorer.dashboard_exact = None
+            self.explorer.release()
+
+    def inspect_ratio_rows(self, pair, rows):
+        registry = self.state.nuclear_pairs
+        if registry.active is pair and registry.current(pair):
+            self._ratio_inspection_key = self.ratio_inspection_key(pair)
+            self.explorer.dashboard_population = None
+            self.explorer.dashboard_exact = {side: {row[f"{side}_label_id"] for row in rows} for side in SIDES}
+            self.explorer.bind(pair, *registry.inspect(pair.sessions))
 
     def review_object(self):
         ex = self.explorer

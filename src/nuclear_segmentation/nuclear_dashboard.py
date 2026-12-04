@@ -2,12 +2,13 @@
 from functools import partial
 
 from qtpy.QtCore import QSignalBlocker, Qt
-from qtpy.QtWidgets import QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QHBoxLayout, QProgressBar, QScrollArea, QVBoxLayout, QWidget
 
 from .association_dashboard import DashboardActions, OutcomeTable, association_color, details_section, heading, interpretation_selector
+from .nuclear_fluorescence_ratio import current_result
 from .nuclear_matching_plots import NuclearMatchingPlotData
 from .nuclear_pairs import SIDES
-from .nuclear_quantification import eligible_counting_record, object_rows
+from .nuclear_quantification import eligible_counting_record, object_rows, reference_density
 from .visual_components import MetricGrid, StatusIndicator, action, note
 
 
@@ -30,6 +31,10 @@ class NuclearDashboard(QScrollArea):
         self.view.currentTextChanged.connect(self.change_view)
         header.addWidget(self.validity, 1)
         header.addWidget(self.view)
+        self.expand = action("Expand", "expand")
+        self.detach = action("Detach", "export")
+        header.addWidget(self.expand)
+        header.addWidget(self.detach)
         layout.addLayout(header)
         self.results = QWidget()
         results = QVBoxLayout(self.results)
@@ -37,7 +42,9 @@ class NuclearDashboard(QScrollArea):
         layout.addWidget(self.results)
         self.cards = MetricGrid()
         self.outcomes = OutcomeTable()
-        self.review_progress = note()
+        self.review_progress = QProgressBar()
+        self.review_progress.setAccessibleName("Explicit review decisions")
+        self.review_attention = note()
         self.status = note()
         self.reset = action("Reset", "restore")
         self.reset.setAccessibleName("Reset population display filter")
@@ -49,13 +56,14 @@ class NuclearDashboard(QScrollArea):
         self.ratio_status = note()
         self.ratio_status.hide()
         results.addLayout(filter_row)
-        for widget in (self.cards, self.outcomes, self.review_progress, self.quantification, self.ratio_status):
+        for widget in (self.cards, self.outcomes, self.review_progress, self.review_attention, self.quantification, self.ratio_status):
             results.addWidget(widget)
         self.sampling, details = details_section("nuclear_sampling", "Sampling Details")
         self.details = note()
         details.addWidget(self.details)
         results.addWidget(self.sampling)
         destinations = (("Measurements", "bars", "measurements"), ("Quality Control", "quality", "quality_control"),
+                        ("Fluorescence Ratio", "bars", "ratio"),
                         ("Manual Review", "review", "association_review"), ("Export", "export", "export"))
         results.addWidget(DashboardActions((title, symbol, partial(self.navigate, destination))
                                            for title, symbol, destination in destinations))
@@ -63,19 +71,22 @@ class NuclearDashboard(QScrollArea):
 
     def navigate(self, destination, *_):
         window = self.panel.window
-        if destination == "measurements":
+        if destination in {"measurements", "ratio"}:
             window.toggle_results_action.setChecked(True)
-            window.results.setCurrentWidget(window.results.nuclear_table)
+            window.results.setCurrentWidget(window.results.ratio_page if destination == "ratio"
+                                            else window.results.nuclear_measurements)
         else:
             window.set_workflow(destination)
 
     def change_view(self):
         if self.pair:
+            self.panel.clear_ratio_inspection()
             self.pair.display["dashboard_view"] = self.view.currentText()
             self.panel.window._mark_project_dirty()
             self.panel.refresh()
 
     def restore_population(self):
+        self.panel.clear_ratio_inspection()
         registry = self.panel.state.nuclear_pairs
         if registry.active is self.pair and registry.current(self.pair):
             self.panel.explorer.dashboard_population = ("both", None)
@@ -92,7 +103,7 @@ class NuclearDashboard(QScrollArea):
 
     def show_filter(self):
         side, ids, title = self.selection or ("both", None, "")
-        self.status.setText(f"Display filter · {title} · {len(ids):,} {side} nuclei" if ids is not None
+        self.status.setText(f"Display filter · {title} · {len(ids):,} {side} nuclei and counterparts" if ids is not None
                             else "Display filter · All retained nuclei")
         self.reset.setEnabled(ids is not None)
         self.outcomes.select(side.title(), title)
@@ -100,6 +111,7 @@ class NuclearDashboard(QScrollArea):
             card.setChecked(role == side and title == f"Retained {role} nuclei")
 
     def inspect(self, side, ids, title, *_):
+        self.panel.clear_ratio_inspection()
         registry = self.panel.state.nuclear_pairs
         if registry.active is not self.pair or not registry.current(self.pair):
             return
@@ -127,6 +139,18 @@ class NuclearDashboard(QScrollArea):
             self.key = key
             self.render_populations(pair)
         self.render_metrics(pair)
+        ratio = current_result(self.panel.state, pair)
+        self.ratio_status.setVisible(pair.ratio_configuration is not None)
+        if ratio is not None:
+            stats = ratio.summaries[self.view.currentText()]
+            name = ratio.name(self.panel.state.channels)
+            if stats["valid"]:
+                self.ratio_status.setText(f"{name} · Median {stats['median']:.4g} · "
+                                          f"IQR {stats['q1']:.4g}–{stats['q3']:.4g} · {stats['valid']:,} valid")
+            else:
+                self.ratio_status.setText(f"{name} · {ratio.unavailable or 'No valid ratio observations'}")
+        elif pair.ratio_configuration is not None:
+            self.ratio_status.setText("Fluorescence ratio unavailable")
 
     def render_populations(self, pair):
         rows = object_rows(pair)
@@ -155,13 +179,17 @@ class NuclearDashboard(QScrollArea):
         total = len(rows["reference"])
         explicit = total - len(reviewed["Requires review"]) - len(reviewed["Not reviewed"])
         percent = f" · {explicit / total:.1%}" if total else ""
-        progress = f"Review decisions · {explicit:,} / {total:,}{percent}"
+        self.review_progress.setRange(0, max(total, 1))
+        self.review_progress.setValue(explicit)
+        self.review_progress.setFormat(f"Review decisions · {explicit:,} / {total:,}{percent}")
+        attention = []
         if reviewed["Unresolved"]:
-            progress += f"\nUnresolved · {len(reviewed['Unresolved']):,}"
+            attention.append(f"Unresolved · {len(reviewed['Unresolved']):,}")
         if reviewed["Requires review"]:
-            progress += f"\nStale decisions · {len(reviewed['Requires review']):,}"
-        self.review_progress.setText(progress)
+            attention.append(f"Stale decisions · {len(reviewed['Requires review']):,}")
+        self.review_attention.setText("  •  ".join(attention))
         self.review_progress.setVisible(view == "Automatic")
+        self.review_attention.setVisible(view == "Automatic" and bool(attention))
         self.show_filter()
 
     def render_metrics(self, pair):
@@ -177,7 +205,7 @@ class NuclearDashboard(QScrollArea):
         details = "Density requires a verified reference counting population, reviewed ROI and effective sampling volume."
         if record is not None:
             volume = record["roi_effective_volume_mm3"]
-            density = f"{self._associated / volume:,.4g} nuclei/mm³"
+            density = f"{reference_density(self._associated, record):,.4g} nuclei/mm³"
             details = (f"Verified reference population · {total:,}\nEffective volume · {volume:.5g} mm³"
                        f"\nCounting rule · {record['counting_rule']}\nROI SHA-256 · {record['scientific_roi_sha256']}"
                        f"\nEffective sampling planes · {sum(record['effective_sampling_planes']):,}")

@@ -2,7 +2,8 @@
 from qtpy.QtCore import QSignalBlocker
 from qtpy.QtWidgets import QCheckBox, QFormLayout, QSpinBox, QVBoxLayout, QWidget
 
-from . import nuclear_matching_plots as plots
+from . import nuclear_matching_plots as plots, nuclear_ratio_plots as ratio_plots
+from .nuclear_fluorescence_ratio import current_result
 from .design_system import style_plot
 from .nuclear_explorer import combo
 from .nuclear_quantification import object_rows
@@ -10,9 +11,12 @@ from .visual_components import note
 
 
 class NuclearQC(QWidget):
-    def __init__(self, window):
+    def __init__(self, panel):
         super().__init__()
-        self.window = window
+        self.panel = panel
+        self.window = panel.window
+        self.ratio_picks = {}
+        self.ratio_selection = None
         self.pair = self.data = self.data_key = self.render_key = None
         self.canvas = None
         self.graph = QWidget()
@@ -20,7 +24,7 @@ class NuclearQC(QWidget):
         form = self.form = QFormLayout(self)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         self.controls = {}
-        self.kind = combo(plots.PLOTS)
+        self.kind = combo((*plots.PLOTS, *ratio_plots.PLOTS))
         form.addRow("Graph", self.kind)
         for key, label, items in (
             ("side", "Retained population", ("reference", "target", "both")),
@@ -35,7 +39,8 @@ class NuclearQC(QWidget):
         bins.setRange(1, 250)
         form.addRow("Bins", bins)
         bins.valueChanged.connect(self.changed)
-        for key, label in (("relative", "Within-group frequencies"), ("separate", "Separate panels")):
+        for key, label in (("relative", "Within-group frequencies"), ("separate", "Separate panels"),
+                           ("identity", "Show equal-intensity line")):
             self.controls[key] = widget = QCheckBox(label)
             form.addRow(widget)
             widget.toggled.connect(self.changed)
@@ -47,12 +52,18 @@ class NuclearQC(QWidget):
         self.context = note()
         form.addRow(self.context)
         self.kind.currentIndexChanged.connect(self.choose)
+        from .visual_components import action
+        self.reset = action("Reset mask inspection", "restore")
+        self.reset.clicked.connect(self.reset_inspection)
+        self.reset.hide()
+        form.addRow(self.reset)
 
     def bind(self, pair, message):
         key = (id(pair.result), len(pair.reviews), pair.association_id) if pair else None
         self.context.setText(message)
         self.setEnabled(pair is not None)
         if key != self.data_key:
+            self.reset_inspection()
             self.pair = pair
             self.data_key = key
             self.data = plots.NuclearMatchingPlotData(object_rows(pair), pair.result["candidates"],
@@ -70,7 +81,12 @@ class NuclearQC(QWidget):
 
     def choose(self):
         if self.pair:
-            self.pair.display["qc_graph"] = self.kind.currentText()
+            previous = self.pair.display.get("qc_graph", plots.OVERVIEW)
+            kind = self.kind.currentText()
+            self.pair.display["qc_graph"] = kind
+            if kind in plots.PLOTS or previous in plots.PLOTS:
+                self.pair.display["qc_matching_graph"] = kind if kind in plots.PLOTS else previous
+            self.reset_inspection()
             self.window._mark_project_dirty()
             self.configure()
             self.draw()
@@ -88,6 +104,8 @@ class NuclearQC(QWidget):
                 widget.clear()
                 widget.addItems(items)
         defaults = p.default_options(kind)
+        if kind in ratio_plots.PLOTS:
+            defaults.update(view=self.pair.display.get("dashboard_view", "Automatic"), identity=False)
         for key, value in (defaults | options).items():
             if key not in self.controls:
                 continue
@@ -95,7 +113,7 @@ class NuclearQC(QWidget):
             with QSignalBlocker(widget):
                 if key == "bins":
                     widget.setValue(value)
-                elif key in ("relative", "separate"):
+                elif key in ("relative", "separate", "identity"):
                     widget.setChecked(value)
                 else:
                     widget.setCurrentText(p.METRICS[value] if key == "metric" else value)
@@ -113,8 +131,12 @@ class NuclearQC(QWidget):
                     pool=kind in (p.BEST, p.LINKS, p.METRIC, p.OVERLAP, p.DISTANCE), metric=kind == p.METRIC,
                     bins=kind in (p.OVERVIEW, p.HISTOGRAM, p.METRIC, p.BEST),
                     relative=kind == p.HISTOGRAM, separate=kind == p.HISTOGRAM)
+        show["identity"] = kind == ratio_plots.COMPONENTS
+        if kind in ratio_plots.PLOTS:
+            show.update(view=True, bins=kind == ratio_plots.DISTRIBUTION)
         for key, widget in self.controls.items():
             self.form.setRowVisible(widget, show[key])
+        self.form.setRowVisible(self.reset, kind in ratio_plots.PLOTS and self.ratio_selection is not None)
         groups = self.data.groups(self.controls["side"].currentText(), self.controls["view"].currentText()
                                   ) if kind in (p.ECDF, p.HISTOGRAM) else {}
         for name, widget in self.classes.items():
@@ -124,13 +146,14 @@ class NuclearQC(QWidget):
         w = self.controls
         return dict(side=w["side"].currentText(), view=w["view"].currentText(), pool=w["pool"].currentText(),
                     metric=tuple(plots.METRICS)[w["metric"].currentIndex()], bins=w["bins"].value(),
-                    relative=w["relative"].isChecked(), separate=w["separate"].isChecked(),
+                    relative=w["relative"].isChecked(), separate=w["separate"].isChecked(), identity=w["identity"].isChecked(),
                     hidden=[name for name, box in self.classes.items() if not box.isChecked()])
 
     def changed(self):
         if self.pair:
             self.pair.display.setdefault("qc_options", {})[self.kind.currentText()] = self.options()
             self.window._mark_project_dirty()
+            self.reset_inspection()
             self.visibility()
             self.draw()
 
@@ -141,11 +164,51 @@ class NuclearQC(QWidget):
             self.canvas = FigureCanvasQTAgg(Figure(figsize=(7, 4), layout="constrained"))
             self.graph_layout.addWidget(NavigationToolbar2QT(self.canvas, self.graph))
             self.graph_layout.addWidget(self.canvas, 1)
+            self.canvas.mpl_connect("pick_event", self.pick_ratio)
         kind, options = self.kind.currentText(), self.options()
         title = self.context.text()
-        key = (self.data_key, kind, options, title, self.window.theme_combo.currentText())
+        ratio = current_result(self.panel.state, self.pair) if kind in ratio_plots.PLOTS else None
+        channel_names = tuple((channel.index, channel.name) for channel in self.panel.state.channels)
+        ratio_key = (id(ratio), options["view"]) if ratio else None
+        if self.ratio_selection is not None and self.ratio_selection != ratio_key:
+            self.reset_inspection()
+        key = (self.data_key, kind, options, title, self.window.theme_combo.currentText(), ratio_key, channel_names)
         if self.render_key != key:
-            self.data.draw(self.canvas.figure, kind, **options, title=title)
+            self.ratio_picks = {}
+            if ratio:
+                view = options["view"]
+                self.ratio_picks = ratio_plots.draw(
+                    self.canvas.figure, kind, ratio.rows(view, self.panel.state.channels),
+                    ratio.name(self.panel.state.channels), view, ratio.measurements, bins=options["bins"],
+                    identity=options["identity"], unavailable=ratio.unavailable)
+            elif kind in ratio_plots.PLOTS:
+                self.canvas.figure.clear()
+                axes = self.canvas.figure.subplots()
+                axes.text(.5, .5, "Configure a current ratio in Fluorescence Ratio measurements.",
+                          transform=axes.transAxes, ha="center", va="center", wrap=True)
+                axes.set_axis_off()
+            else:
+                self.data.draw(self.canvas.figure, kind, **options, title=title)
             style_plot(self.canvas.figure)
             self.canvas.draw_idle()
             self.render_key = key
+
+    def reset_inspection(self):
+        self.ratio_selection = None
+        self.panel.clear_ratio_inspection()
+        self.form.setRowVisible(self.reset, False)
+
+    def pick_ratio(self, event):
+        if self.canvas.toolbar.mode or event.mouseevent.button != 1:
+            return
+        group = self.ratio_picks.get(event.artist)
+        if not group or self.pair is not self.panel.state.nuclear_pairs.active:
+            return
+        result = current_result(self.panel.state, self.pair)
+        if result is None:
+            return
+        view = self.controls["view"].currentText()
+        rows = [row for index in event.ind for row in group[index]] if hasattr(event, "ind") else group
+        self.panel.inspect_ratio_rows(self.pair, rows)
+        self.ratio_selection = id(result), view
+        self.form.setRowVisible(self.reset, True)

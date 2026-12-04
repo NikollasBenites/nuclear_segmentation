@@ -2082,7 +2082,8 @@ class DesktopWindow(QMainWindow):
             self.nuclear_panel.activate(None)
         if not (multi and nuclear_page):
             self.multi_panel.activate(None)
-        matching_inspection = not specialised and (key == "matching" or (key == "quantification" and presentation.association))
+        matching_inspection = not specialised and (key == "matching" or (
+            key in {"quantification", "quality_control"} and presentation.association))
         if not matching_inspection:
             self.matching_display.set_active(False)
         review.active = not specialised and key == "association_review"

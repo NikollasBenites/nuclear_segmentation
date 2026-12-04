@@ -146,8 +146,27 @@ class ResultsWorkspace(QTabWidget):
         self.nuclear_model = MeasurementModel(self.nuclear_table)
         self.nuclear_table.setModel(self.nuclear_model)
         self._nuclear_table_key = None
-        page("nuclear_pairs", "Nuclear association evidence", self.nuclear_table,
+        self.nuclear_measurements = QTabWidget()
+        self.nuclear_measurements.addTab(self.nuclear_table, "Association evidence")
+        self.nuclear_measurement_models = {}
+        for side in ("reference", "target"):
+            table = QTableView()
+            model = self.nuclear_measurement_models[side] = MeasurementModel(table)
+            table.setModel(model)
+            table.setSortingEnabled(True)
+            self.nuclear_measurements.addTab(table, f"{side.title()} measurements")
+        page("nuclear_pairs", "Measurements", self.nuclear_measurements,
              "pair_selection matching association_review quantification quality_control export")
+        from .nuclear_ratio_panel import RatioMeasurements
+        ratio_table = QTableView()
+        ratio_table.setModel(MeasurementModel(ratio_table))
+        ratio_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.ratio_measurements = RatioMeasurements(window.nuclear_panel, ratio_table)
+        ratio_scroll = QScrollArea()
+        ratio_scroll.setWidgetResizable(True)
+        ratio_scroll.setWidget(self.ratio_measurements)
+        self.ratio_page = ratio_scroll
+        page("nuclear_ratio", "Fluorescence Ratio", ratio_scroll, "quantification")
         self.multi_tables = QTabWidget()
         self.multi_models = []
         for title in ("Reference nuclei", "Component relationships"):
@@ -292,12 +311,19 @@ class ResultsWorkspace(QTabWidget):
         graph_controls.insertWidget(1, self.dashboard.reasons)
         self.dashboard.reasons.hide()
         page("dashboard", TITLE, self.dashboard_page, "quantification pair_selection")
-        page("nuclear_dashboard", "Nuclear association dashboard", window.nuclear_panel.dashboard, "quantification")
+        self.nuclear_dashboard_page = QWidget()
+        layout = QVBoxLayout(self.nuclear_dashboard_page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(window.nuclear_panel.dashboard)
+        window.nuclear_panel.dashboard.detach.clicked.connect(self.toggle_dashboard)
+        window.nuclear_panel.dashboard.expand.clicked.connect(self.orthogonal._toggle_height)
+        page("nuclear_dashboard", "Nuclear association dashboard", self.nuclear_dashboard_page, "quantification")
         page("multi_dashboard", "Multi-marker dashboard", window.multi_panel.dashboard, "quantification")
         self.currentChanged.connect(self._remember)
         for signal in (state.changed, state.active_session_changed, state.filtering_result_changed,
                        state.quantification_result_changed, state.scientific_roi_changed,
-                       state.segmentation_result_changed, state.matching_selection_changed, state.association_review_changed):
+                       state.segmentation_result_changed, state.matching_selection_changed, state.association_review_changed,
+                       state.nuclear_association_changed, state.channels_changed, state.inactive_session_validity_changed):
             signal.connect(self.refresh)
         context.quantification_page.presentation_changed.connect(self.refresh)
         for plot in (z_panel, self.graphs, self.comparison_graphs):
@@ -361,14 +387,25 @@ class ResultsWorkspace(QTabWidget):
     def refresh_nuclear_table(self):
         registry = self.window.project_state.nuclear_pairs
         pair = registry.active
-        if not (registry.modality and self.window.interface.presentation.association and registry.current(pair)):
+        active = registry.modality and self.window.interface.presentation.association
+        current = active and registry.current(pair)
+        self.ratio_measurements.bind(pair if active else None, current)
+        if not current:
             self._nuclear_table_key = None
             self.nuclear_model.set_frame(None)
+            for model in self.nuclear_measurement_models.values():
+                model.set_frame(None)
             return
-        key = (pair.association_id, id(pair.result), len(pair.reviews))
+        frames = {side: self.window.project_state.sessions[owner].filtering_result.get("properties")
+                  for side, owner in zip(self.nuclear_measurement_models, pair.sessions, strict=True)}
+        key = (pair.association_id, id(pair.result), len(pair.reviews), tuple(map(id, frames.values())))
         if self._nuclear_table_key == key:
             return
         self._nuclear_table_key = key
+        for side, frame in frames.items():
+            if frame is not None and set(frame.index) != pair.result[side].keys():
+                frame = frame.reindex(list(pair.result[side]))
+            self.nuclear_measurement_models[side].set_frame(frame)
         import pandas as pd
         from .nuclear_quantification import object_rows
         rows = []
@@ -417,8 +454,8 @@ class ResultsWorkspace(QTabWidget):
             if multi:
                 visible = (stage, key) in {("quantification", "multi_dashboard"), ("quality_control", "graphs")} or (key == "multi_evidence" and stage != "pair_selection")
             elif presentation.association and self.window.project_state.nuclear_pairs.modality:
-                visible = key == "nuclear_pairs" or (stage, key) in {("quantification", "nuclear_dashboard"), ("quality_control", "graphs")}
-            elif key in ("nuclear_pairs", "nuclear_dashboard", "multi_dashboard", "multi_evidence"):
+                visible = key == "nuclear_pairs" or (stage, key) in {("quantification", "nuclear_dashboard"), ("quantification", "nuclear_ratio"), ("quality_control", "graphs")}
+            elif key in ("nuclear_pairs", "nuclear_dashboard", "nuclear_ratio", "multi_dashboard", "multi_evidence"):
                 visible = False
             self.setTabVisible(i, visible)
             if visible and (first is None or self.tabText(i) == wanted):
@@ -439,19 +476,25 @@ class ResultsWorkspace(QTabWidget):
         if self.dashboard_window.isVisible():
             self.dashboard_window.close()
         else:
-            self.dashboard_window.layout().addWidget(self.dashboard)
+            nuclear = self.currentWidget() is self.nuclear_dashboard_page
+            dashboard = self.window.nuclear_panel.dashboard if nuclear else self.dashboard
+            self.detached_dashboard = dashboard
+            self.dashboard_window.setWindowTitle("NuCytoSeg — Nuclear–Nuclear" if nuclear else f"NuCytoSeg — {TITLE}")
+            self.dashboard_window.layout().addWidget(dashboard)
             self.dashboard_return.show()
-            self.dashboard.expand.setEnabled(False)
-            self.dashboard.detach.setText("Redock")
+            dashboard.expand.setEnabled(False)
+            dashboard.detach.setText("Redock")
             self.dashboard_window.show()
-            self.dashboard.show()
+            dashboard.show()
 
     def dock_dashboard(self, *_):
-        self.dashboard_page.layout().insertWidget(0, self.dashboard)
+        dashboard = getattr(self, "detached_dashboard", self.dashboard)
+        page = self.dashboard_page if dashboard is self.dashboard else self.nuclear_dashboard_page
+        page.layout().insertWidget(0, dashboard)
         self.dashboard_return.hide()
-        self.dashboard.expand.setEnabled(True)
-        self.dashboard.detach.setText("Detach")
-        self.dashboard.show()
+        dashboard.expand.setEnabled(True)
+        dashboard.detach.setText("Detach")
+        dashboard.show()
 
     def toggle_sections(self):
         if self.section_window.isVisible():
