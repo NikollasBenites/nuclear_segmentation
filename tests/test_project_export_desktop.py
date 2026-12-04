@@ -7,6 +7,7 @@ from qtpy.QtTest import QTest
 import tifffile
 
 from nuclear_segmentation.desktop_window import DesktopWindow
+from nuclear_segmentation.export_plan import capture, plan
 from nuclear_segmentation.export_profiles import apply_workspace_profile, workspace_profile
 from nuclear_segmentation.image_export_workspace import _write_scientific_package, scientific_namespace
 from test_cellpose_execution import _fake_result
@@ -153,6 +154,12 @@ def test_full_project_package(qapp, tmp_path):
             if item.option.key[-1] == "raw":
                 session = state.sessions[item.option.key[1]]
                 np.testing.assert_array_equal(tifffile.imread(folder / item.path), session.segmentation_result["masks"])
+        inventory = workspace.inventory
+        eligible = plan(inventory.options, [("session", ref.session_id, "counted")], inventory.project, inventory.record)
+        entry = eligible.items[0]
+        assert entry.option.metadata["population_ids"] == list(ref.quantification_result["retained_mask_ids"])
+        counted = capture(eligible, tmp_path / "Counted").write()
+        np.testing.assert_array_equal(tifffile.imread(counted / entry.path), ref.filtering_result["filtered_masks"])
         workspace.simple.setChecked(True)
         workspace.selected = {("session", cyto.session_id, "raw")}
         workspace.package.setText("Simple_Export")

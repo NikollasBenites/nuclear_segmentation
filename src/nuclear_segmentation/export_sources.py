@@ -289,6 +289,15 @@ class Inventory:
                     density = "Apply the current filter and counting settings before exporting."
 
             counting = owner.quantification_result or {}
+            retained_option = self.options[("session", sid, "retained")]
+            eligible_ids = counting.get("retained_mask_ids", ()) if not density else ()
+            add("counted", MASKS, "Eligible counting nuclei",
+                "Whole nuclei included in this session’s validated counting population using its executed sampling rule.",
+                SEG / name, name + "_counting_eligible.tif", density, retained_option.bind,
+                extra=dict(axes="ZYX", shape=list(grid.shape_zyx), dtype=retained_option.metadata["dtype"],
+                           object_count=len(eligible_ids) if not density else None, population_ids=list(eligible_ids),
+                           counting_rule=counting.get("counting_rule"), roi_sha256=counting.get("scientific_roi_sha256")),
+                recovery="count")
             def counting_mask():
                 planes = np.asarray(counting["effective_sampling_planes"], dtype=bool)
                 if planes.shape != (len(roi),):
