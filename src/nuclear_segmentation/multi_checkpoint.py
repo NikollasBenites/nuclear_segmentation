@@ -1,4 +1,4 @@
-"""Version-one integrated selections and sparse cytoplasmic component checkpoints."""
+"""Versioned integrated selections and sparse cytoplasmic component checkpoints."""
 
 from dataclasses import asdict, replace
 from uuid import UUID

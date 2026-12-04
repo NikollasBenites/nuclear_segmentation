@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from napari.utils.colormaps import DirectLabelColormap
 from qtpy.QtCore import QSignalBlocker
-from qtpy.QtWidgets import QCheckBox, QFormLayout, QWidget
+from qtpy.QtWidgets import QCheckBox, QFormLayout, QHBoxLayout, QWidget
 
 from .mask_selection import pick_world_label
 from .matching_appearance import lock_labels
@@ -44,6 +44,13 @@ class IntegratedExplorer(QWidget):
             ("Layer opacity", self.opacity),
         ):
             form.addRow(title, widget)
+        nav = QHBoxLayout()
+        for title, step in (("Previous reference", -1), ("Next reference", 1)):
+            button = action(title, "select")
+            button.clicked.connect(lambda checked=False, step=step: self.reference.setCurrentIndex(
+                max(0, min(self.reference.count() - 1, self.reference.currentIndex() + step))))
+            nav.addWidget(button)
+        form.addRow(nav)
         for widget in (self.visible, self.isolate, self.detail, self.focus, self.edit):
             form.addRow(widget)
         self.population.currentIndexChanged.connect(self.update_controls)
@@ -57,6 +64,13 @@ class IntegratedExplorer(QWidget):
         self.scope = None
 
     def bind(self, result, ids=None):
+        if result is not None and self.result is result:
+            labels = [(self.panel.label(k), k) for k in self.layers]
+            if labels != [(self.population.itemText(i), self.population.itemData(i)) for i in range(self.population.count())]:
+                choices(self.population, labels, self.population.currentData())
+                for text, key in labels:
+                    self.layers[key].name = "Multi-marker · " + text
+                self.describe()
         if self.result is result and self.scope == ids:
             return
         if self.result is not result:
@@ -74,7 +88,7 @@ class IntegratedExplorer(QWidget):
                 session = state.sessions[owner]
                 layer = self.viewer.add_labels(
                     session.filtering_result["filtered_masks"],
-                    name=f"Multi-marker · {session.display_name}",
+                    name=f"Multi-marker · {self.panel.label(owner)}",
                     scale=grid.spacing_zyx_um,
                     translate=grid.translation_zyx_um,
                     units=("µm",) * 3,
@@ -91,7 +105,7 @@ class IntegratedExplorer(QWidget):
                 self.edges[edge["reference_id"]].append(edge)
             self.viewer.mouse_drag_callbacks.append(self.pick)
             choices(
-                self.population, [(state.sessions[k].display_name, k) for k in self.layers], result.reference
+                self.population, [(self.panel.label(k), k) for k in self.layers], result.reference
             )
             with QSignalBlocker(self.isolate):
                 self.isolate.setChecked(bool(state.multi.active.display.get("isolate", False)))

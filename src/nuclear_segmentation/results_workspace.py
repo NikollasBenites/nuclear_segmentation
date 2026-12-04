@@ -425,6 +425,9 @@ class ResultsWorkspace(QTabWidget):
     def _remember(self, index):
         if self.stage and index >= 0:
             self.last_tab[self.scope, self.stage] = self.tabText(index)
+            multi = self.window.multi_panel
+            if self.currentWidget() is self.graph_page and self.window.project_state.multi.modality and multi.stage:
+                multi.draw()
 
     def set_stage(self, stage, preferred=""):
         scope = self.window.interface.scope
@@ -452,7 +455,7 @@ class ResultsWorkspace(QTabWidget):
             i = self.indexOf(widget)
             visible = stage in self.applicable[key] and presentation.result_allowed(key)
             if multi:
-                visible = (stage, key) in {("quantification", "multi_dashboard"), ("quality_control", "graphs")} or (key == "multi_evidence" and stage != "pair_selection")
+                visible = (stage, key) in {("quantification", "multi_dashboard"), ("quality_control", "graphs"), ("matching", "graphs"), ("association_review", "graphs")} or (key == "multi_evidence" and stage != "pair_selection")
             elif presentation.association and self.window.project_state.nuclear_pairs.modality:
                 visible = key == "nuclear_pairs" or (key == "graphs" and stage in {"matching", "association_review"}) or (stage, key) in {("quantification", "nuclear_dashboard"), ("quantification", "nuclear_ratio"), ("quality_control", "graphs")}
             elif key in ("nuclear_pairs", "nuclear_dashboard", "nuclear_ratio", "multi_dashboard", "multi_evidence"):

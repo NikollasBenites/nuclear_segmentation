@@ -168,7 +168,8 @@ class NuclearDashboard(QScrollArea):
                 self.reset_filter()
             self.pair, self.key = pair, None
             return
-        self.names = tuple(self.panel.state.sessions[k].display_name for k in pair.sessions)
+        from .display_names import session_label
+        self.names = tuple(session_label(self.panel.state, self.panel.state.sessions[k]) for k in pair.sessions)
         key = (pair, id(pair.result), len(pair.reviews), self.view.currentText(), self.names)
         self.pair = pair
         if key != self.key:

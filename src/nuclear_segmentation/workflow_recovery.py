@@ -6,6 +6,7 @@ from qtpy.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QScrollArea, QSi
 
 from . import matched_quantification
 from .analysis_objectives import ASSOCIATION_ANALYSIS
+from .display_names import association_label, participants, session_label
 from .collapsible_section import CollapsibleSection
 from .matching_navigation import SpatialView
 from .nuclear_pairs import latest_reviews
@@ -189,7 +190,7 @@ class WorkflowRecovery:
     def caption(self, item):
         session = self.state.sessions.get(item.owner)
         if session:
-            return f"{session.display_name} · {session.scientific_role.title()}"
+            return f"{session_label(self.state, session)} · {session.scientific_role.title()}"
         return LABELS[item.action]
 
     def available(self):
@@ -229,7 +230,12 @@ class WorkflowRecovery:
         pair = s.matching_pair
         if pair.attempted_for_selected_pair and owner in pair.selected_pair_ids:
             keys.add(pair.selected_pair_ids)
-        return sorted(" → ".join(s.sessions[k].display_name for k in key) for key in keys if all(k in s.sessions for k in key))
+        names = []
+        for key in keys:
+            if all(k in s.sessions for k in key):
+                pair = s.nuclear_pairs.records.get(key) or s.multi.cytoplasmic.get(key)
+                names.append(association_label(s, pair) if pair else participants(s, key[0], key[1:]))
+        return sorted(names)
 
     def density(self, session, ids=None):
         if session.scientific_role != "nuclear":
@@ -334,7 +340,7 @@ class WorkflowRecovery:
         if mode == 2:
             missing = [t for t in owners[1:] if s.multi.component(owners[0], t)[1] != "Current"]
             if missing:
-                items.append(Requirement("components", "Resolve components for " + ", ".join(s.sessions[t].display_name for t in missing) + ".", owners[0]))
+                items.append(Requirement("components", "Resolve components for " + ", ".join(session_label(s, s.sessions[t]) for t in missing) + ".", owners[0]))
         elif stage != "pair_selection":
             current = s.nuclear_pairs.current(s.nuclear_pairs.active) if mode else s.matching_pair.current_result is not None
             if not current:

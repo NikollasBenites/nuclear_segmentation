@@ -1,4 +1,5 @@
 from nuclear_segmentation.display_names import association_label, session_label
+from test_native_project import project
 from test_nuclear_pairs import calculate, populations
 
 
@@ -53,6 +54,10 @@ def test_delete_one_reviewed_component_reindexes_other_pair(populations):
     assert saved["selections"][0]["custom_name"] == "Integrated"
     manager.delete(state, manager.impact(state, selection.association_id))
     assert not multi.records and multi.cyt_current(second)
+    multi.open_component(a, cells[0].session_id)
+    empty, status = multi.component(a, cells[0].session_id)
+    assert empty.association_id != first.association_id and status == "Unavailable"
+    assert not any(e["cytoplasmic_session"] == cells[0].session_id for e in review.events)
     recreated = multi.select(a, (cells[0].session_id,))
     assert multi.cytoplasmic[a, cells[0].session_id].association_id != first.association_id
     assert recreated.association_id != selection.association_id
@@ -112,3 +117,47 @@ def test_export_rename_and_delete_revalidate_confirmed_plan(populations, tmp_pat
         capture(current, tmp_path / "deleted")
     assert preview().items[0].option.reason
     assert not list(tmp_path.iterdir())
+
+
+def test_active_deletion_clears_inspection_and_keeps_other_sources(project, monkeypatch):
+    from qtpy.QtWidgets import QMessageBox
+    from nuclear_segmentation.association_manager_dialog import AssociationManager
+    from test_integrated_matching import run_job
+    from test_matching_pair import publish, select_pair
+
+    window, app, _, _, _ = project
+    state = window.project_state
+    a = state.active_session
+    b = state.create_session("Nuclear marker", channel_index=1)
+    c = state.create_session("Cell", scientific_role="cytoplasmic", channel_index=1)
+    for owner in (a, b, c):
+        publish(state, owner, window=window)
+    state.nuclear_pairs.select(a.session_id, b.session_id)
+    nuclear = calculate(state.nuclear_pairs)
+    context = select_pair(state, a, c)
+    run_job(context)
+    cyt = state.multi.cytoplasmic[a.session_id, c.session_id]
+    integrated = state.multi.select(a.session_id, (b.session_id, c.session_id))
+    masks = {s.session_id: s.segmentation_result["masks"] for s in (a, b, c)}
+    def confirm(box):
+        assert box.defaultButton() == box.button(QMessageBox.StandardButton.Cancel)
+        next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.ButtonRole.DestructiveRole).click()
+    monkeypatch.setattr(QMessageBox, "exec", confirm)
+    for mode, record in ((2, integrated), (1, nuclear), (0, cyt)):
+        window.set_workflow("pair_selection")
+        window.association_modality.setCurrentIndex(mode)
+        window.set_workflow("association_review")
+        manager = AssociationManager(window)
+        manager.refresh(record.association_id)
+        manager.delete_record()
+        app.processEvents()
+        assert window.navigation.current_workflow == "pair_selection"
+        assert window.recovery.selection()[2] is None
+        assert not window.multi_panel.explorer.layers and not window.nuclear_panel.explorer.layers
+        assert all(state.sessions[k].segmentation_result["masks"] is array for k, array in masks.items())
+        if mode:
+            assert state.multi.cyt_current(cyt)
+        if mode == 2:
+            assert state.nuclear_pairs.current(nuclear)
+        manager.close()
+    assert context.current_result is None and context.selected_pair_ids == (None, None)

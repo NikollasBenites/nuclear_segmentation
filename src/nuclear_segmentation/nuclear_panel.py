@@ -199,7 +199,7 @@ class NuclearPanel(QWidget):
         self.run.setEnabled(not busy and pair is not None and all(c.input is not None for c in checks))
         status = "Current" if current else "Outdated · recalculate" if pair and pair.result else "Awaiting matching"
         if registry.job:
-            names = [self.state.sessions[key].display_name for key in registry.job.pair.sessions]
+            names = [session_label(self.state, self.state.sessions[key]) for key in registry.job.pair.sessions]
             status = "Calculating · " + " → ".join(names)
         self.status.setText(registry.error or status)
         if self.stage in ("matching", "association_review"):

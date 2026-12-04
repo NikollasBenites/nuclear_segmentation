@@ -3,6 +3,7 @@ from napari.utils.colormaps import DirectLabelColormap
 from qtpy.QtCore import QSignalBlocker, Signal
 from qtpy.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QWidget
 
+from .display_names import session_label
 from .collapsible_section import CollapsibleSection
 from .mask_selection import pick_world_label
 from .matching_appearance import lock_labels
@@ -144,7 +145,7 @@ class NuclearExplorer(QWidget):
                 self.window.mask_display.suspend(keep_hidden=True)
                 for side, source in zip(SIDES, inputs, strict=True):
                     layer = self.viewer.add_labels(source.labels, name=f"Nuclear association · {side} · "
-                                                   f"{self.state.sessions[source.owner.session_id].display_name}",
+                                                   f"{session_label(self.state, self.state.sessions[source.owner.session_id])}",
                                                    scale=grid.spacing_zyx_um, translate=grid.translation_zyx_um,
                                                    units=("µm",)*3, blending="additive",
                                                    metadata={MATCHING_LAYER: side, "association_id": pair.association_id,

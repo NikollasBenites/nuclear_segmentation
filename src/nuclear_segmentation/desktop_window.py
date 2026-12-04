@@ -500,6 +500,10 @@ class DesktopWindow(QMainWindow):
         self.return_to_association.clicked.connect(self._return_from_recovery)
         layout.addWidget(self.return_to_association)
         self.return_to_association.hide()
+        self.return_to_multi = QPushButton("Return to Multi-marker")
+        self.return_to_multi.clicked.connect(lambda: self.multi_panel.return_to_multi())
+        layout.addWidget(self.return_to_multi)
+        self.return_to_multi.hide()
         self.return_and_recalculate = QPushButton("Return and Recalculate Association")
         self.return_and_recalculate.clicked.connect(lambda: self.recovery.return_to_association(recalculate=True))
         self.return_and_recalculate.hide()
@@ -1523,6 +1527,10 @@ class DesktopWindow(QMainWindow):
         if confirm and not self._confirm_close_project():
             return False
         self.graph_window.hide()
+        # Release active inspection callbacks before clearing layers. An active reviewer
+        # can otherwise republish its overlays as each layer is removed.
+        if self.interface.presentation.association:
+            self.set_workflow("project")
         self.mask_selection.clear_selection()
         self.selected_mask_panel.set_selection(None, None)
         self.context_panel.mask_review_page.set_selection(None, None)
@@ -2206,6 +2214,8 @@ class DesktopWindow(QMainWindow):
         scope = self.recovery.scope()
         self.recovery_notice.bind(scope, items)
         self.assistant.refresh(self, values, scope, items)
+        self.return_to_multi.setVisible(self.multi_panel.can_return())
+        self.return_to_multi.setEnabled(self.recovery.available())
         can_return = self.recovery.can_return()
         export_return = self.recovery.can_return_to_export()
         self.return_to_association.setVisible(export_return or can_return or (

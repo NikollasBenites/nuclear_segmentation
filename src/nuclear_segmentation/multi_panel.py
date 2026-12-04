@@ -1,14 +1,18 @@
 """Common-reference association navigation, component jobs and read-only results."""
 
 from .display_names import session_label, association_label
-from collections import defaultdict
+from dataclasses import asdict
 from functools import partial
 
 from qtpy.QtCore import QRunnable, QSignalBlocker, QThreadPool, QTimer, Signal
-from qtpy.QtWidgets import QCheckBox, QFormLayout, QScrollArea, QSpinBox, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QFormLayout, QScrollArea, QTabWidget, QInputDialog, QMessageBox, QVBoxLayout, QWidget
 
-from . import multi_plots as plots
-from .design_system import style_plot
+from .association_management import rename
+from .collapsible_section import CollapsibleSection
+from .multi_components import ComponentRows
+from .multi_graph_panel import IntegratedGraph
+from .multi_summary_tables import SummaryTables
+from .multi_quantification import EVALUABLE
 from .matching_pair import matching_grid
 from .multi_explorer import IntegratedExplorer
 from .multi_quantification import capture, project_evidence
@@ -41,6 +45,7 @@ class MultiPanel(QWidget):
         super().__init__()
         self.window, self.state = window, window.project_state
         self.stage = self.result = self.key = self.queue = None
+        self.origin = self.pending_reference = self.summary_key = self.summary = None
         self.criteria = {}
         self.scope = None
         self.last_selection = self.dashboard_key = None
@@ -55,37 +60,45 @@ class MultiPanel(QWidget):
         self.form.addRow("Stored integrated association", self.saved)
         self.manage = self.button("Manage Associations…", "link", window.manage_associations)
         self.saved.currentIndexChanged.connect(self.select_saved)
-        self.form.addRow("Nuclear reference", self.ref)
+        self.rename = self.button("Rename association…", "paint", self.rename_selection)
+        self.form.addRow("Common nuclear reference", self.ref)
         self.form.addRow("Available target", self.add_target)
         self.add = self.button("Add target", "plus", self.add_session)
         self.form.addRow("Component target", self.target)
         self.remove = self.button("Remove target", "close", self.remove_session)
         self.status = note()
         self.form.addRow(self.status)
-        self.run = self.button("Run missing or outdated pairs", "link", self.start)
+        self.components = ComponentRows(self)
+        self.form.addRow(self.components)
+        self.run = self.button("Run pending associations", "link", self.start)
         self.cancel = self.button("Cancel remaining calculations", "close", self.cancel_jobs)
         self.progress = note()
         self.form.addRow(self.progress)
-        self.open = self.button("Open component matching", "eye", partial(self.open_pair, "matching"))
-        self.review = self.button(
-            "Review component relationship", "review", partial(self.open_pair, "association_review")
-        )
-        self.generate = self.button("Generate integrated results", "bars", self.generate_result)
+        self.generate = self.button("View Integrated Results", "bars", self.generate_result)
         self.view = combo(["Automatic", "Reviewed"])
         self.form.addRow("Integrated outcome view", self.view)
-        self.filter = combo([])
-        self.form.addRow("Target state for display filter", self.filter)
-        self.apply = self.button("Apply target condition", "select", self.apply_filter)
         self.reset = self.button("Reset display filters", "restore", self.reset_filter)
         self.filter_note = note()
         self.form.addRow(self.filter_note)
         self.explorer = IntegratedExplorer(self)
         self.form.addRow(self.explorer)
         self.outer = combo([])
-        self.form.addRow("Expected containing target (optional)", self.outer)
-        self.check = self.button("Check expected containment", "quality", self.check_containment)
+        self.advanced = CollapsibleSection("multi_spatial", "Advanced Spatial Checks", expanded=False)
+        spatial = QFormLayout()
+        spatial.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        spatial.addRow(note("Estimate a lower bound on inner-target voxels outside the containing target within "
+                            "the common reference mask. Complete overlap between target masks is unknown."))
+        self.inner = combo([])
+        spatial.addRow("Inner target", self.inner)
+        spatial.addRow("Expected containing target", self.outer)
+        self.check = action("Check expected containment", "quality")
+        self.check.clicked.connect(self.check_containment)
+        spatial.addRow(self.check)
         self.check_note = note()
-        self.form.addRow(self.check_note)
+        spatial.addRow(self.check_note)
+        self.advanced.set_content_layout(spatial)
+        self.form.addRow(self.advanced)
+        self.inner.currentIndexChanged.connect(self.spatial_targets)
         self.explorer.reference.currentIndexChanged.connect(self.check_note.clear)
         self.outer.currentIndexChanged.connect(self.check_note.clear)
         self.export = self.button("Export integrated evidence…", "export", self.export_result)
@@ -100,33 +113,17 @@ class MultiPanel(QWidget):
         layout.addWidget(self.recovery_controls)
         self.cards = MetricGrid()
         layout.addWidget(self.cards)
-        self.graph_widget = QWidget()
-        self.graph_layout = QVBoxLayout(self.graph_widget)
-        self.canvas = None
-        self.graph = combo(plots.PLOTS)
-        self.form.addRow("Integrated graph", self.graph)
-        self.pattern, self.measure, self.other = combo([]), combo([]), combo([])
-        self.metric = combo(["reference_fraction", "iou"])
-        self.form.addRow("Observed pattern", self.pattern)
-        self.form.addRow("Measurement · mask and channel", self.measure)
-        self.form.addRow("Second reference channel", self.other)
-        self.form.addRow("Candidate metric", self.metric)
-        self.bins = QSpinBox()
-        self.bins.setRange(1, 250)
-        self.bins.setValue(25)
-        self.relative, self.separate = QCheckBox("Within-group frequencies"), QCheckBox("Separate panels")
-        self.form.addRow("Histogram bins", self.bins)
-        self.form.addRow(self.relative)
-        self.form.addRow(self.separate)
+        self.tables = SummaryTables(self.inspect)
+        layout.addWidget(self.tables)
+        self.graph_widget = QTabWidget()
+        self.graphs = (IntegratedGraph(self), IntegratedGraph(self, secondary=True))
+        for index, pane in enumerate(self.graphs, 1):
+            self.graph_widget.addTab(pane, f"Graph {index}")
+        self.graph = self.graphs[0].graph
+        self.graph_widget.currentChanged.connect(self.draw)
         self.ref.currentIndexChanged.connect(self.change_reference)
         self.target.currentIndexChanged.connect(self.target_changed)
-        self.target.currentIndexChanged.connect(self.check_note.clear)
         self.view.currentIndexChanged.connect(self.change_view)
-        for control in (self.graph, self.measure, self.other, self.metric, self.pattern):
-            control.currentIndexChanged.connect(self.plot_changed)
-        self.bins.valueChanged.connect(self.plot_changed)
-        self.relative.toggled.connect(self.plot_changed)
-        self.separate.toggled.connect(self.plot_changed)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.refresh)
@@ -182,11 +179,25 @@ class MultiPanel(QWidget):
             self.criteria.clear()
             if hasattr(self.window, "results"):
                 self.window.results.bind_multi_tables(None)
-            if self.canvas:
-                self.canvas.figure.clear()
-                self.canvas.draw_idle()
+            self.summary_key = self.summary = None
+            self.components.rebuild(None, None)
+            self.tables.bind(None, None, self.label)
+            for pane in self.graphs:
+                pane.refresh()
             return
         self.refresh()
+
+    def rename_selection(self):
+        selection = self.state.multi.active
+        if not selection or not self.window._project_idle():
+            return
+        name, ok = QInputDialog.getText(self, "Rename Association", "Name (clear to restore generated name)",
+                                        text=association_label(self.state, selection))
+        if ok and self.state.multi.active is selection and self.window._project_idle():
+            try:
+                rename(self.state, selection.association_id, name)
+            except ValueError as error:
+                QMessageBox.warning(self, "Rename Association", str(error))
 
     def select_saved(self):
         registry = self.state.multi
@@ -271,18 +282,16 @@ class MultiPanel(QWidget):
                 self.criteria.update(
                     {t: v for t, v in selection.display.get("conditions", {}).items() if t in targets}
                 )
-                self.restore_plot(selection.display)
+
         self.add.setEnabled(not self.queue and self.add_target.currentData() is not None)
         self.remove.setEnabled(not self.queue and bool(targets))
         self.ref.setEnabled(not self.queue)
-        self.status.setText(
-            "\n".join(self.component_message(ref, t) for t in targets)
-            or "Add one or more measured target sessions."
-        )
-        self.run.setEnabled(bool(targets) and not self.queue)
+        self.status.setText(association_label(self.state, selection) if selection else "Add one or more measured target sessions.")
+        pending = sum(multi.component(ref, t)[1] != "Current" for t in targets)
+        self.run.setText(f"Run pending associations ({pending})")
+        self.run.setEnabled(bool(pending) and not self.queue)
+        self.rename.setEnabled(bool(selection) and not self.queue)
         self.cancel.setEnabled(bool(self.queue))
-        self.open.setEnabled(bool(targets) and not self.queue)
-        self.review.setEnabled(bool(targets) and not self.queue)
         if selection and self.stage != "pair_selection":
             self.update_result(selection)
         else:
@@ -297,20 +306,25 @@ class MultiPanel(QWidget):
 
     def component_message(self, ref, t):
         pair, status = self.state.multi.component(ref, t)
-        settings = pair.settings if pair else None
-        from dataclasses import asdict
+        configured = asdict(pair.settings) if pair and pair.settings else {}
+        executed = {}
+        if pair and getattr(pair, "evidence", None):
+            executed = pair.evidence["settings"]
+        elif pair and getattr(pair.result, "settings", None):
+            executed = asdict(pair.result.settings)
+        elif pair and getattr(pair, "historical", None):
+            executed = pair.historical.get("settings", {})
 
-        options = (
-            ", ".join(
-                f"{k}={v}"
-                for k, v in asdict(settings).items()
-                if k not in ("denominator", "ranking", "method", "centroid_or_proximity_used")
-            )
-            if settings
-            else "component defaults"
-        )
-        reason = self.state.multi.readiness(ref, t) if status != "Current" else ""
-        return f"{self.label(t)} · {status} · {options}" + (f" · {reason}" if reason else "")
+        def describe(values):
+            return ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in values.items()
+                             if k not in ("denominator", "ranking", "method", "centroid_or_proximity_used"))
+
+        lines = ["Executed thresholds · " + describe(executed)] if executed else []
+        if configured and configured != executed:
+            lines.append("Configured thresholds · " + describe(configured))
+        if status != "Current":
+            lines.append(self.state.multi.readiness(ref, t) or "Inputs ready for matching.")
+        return "\n".join(lines)
 
     def update_result(self, selection):
         state = self.state
@@ -334,7 +348,7 @@ class MultiPanel(QWidget):
                     reviews,
                     pair.settings if pair else None,
                     state.session_revision(target),
-                    self.label(target),
+                    pair.association_id if pair else None,
                     state.sessions[target].measurement_revision,
                 )
             )
@@ -351,7 +365,6 @@ class MultiPanel(QWidget):
             owner.quantification_is_current,
             id(owner.quantification_result),
             owner.scientific_roi_reviewed,
-            self.label(selection.reference),
             matching_grid(state),
             id(owner.scientific_roi_provenance),
         )
@@ -388,7 +401,6 @@ class MultiPanel(QWidget):
             self.window.recovery.restore_selection()
 
     def generate_result(self):
-        self.key = None
         self.window.set_workflow("quantification")
         self.window.toggle_results_action.setChecked(True)
         self.window.results.setCurrentWidget(self.dashboard)
@@ -411,13 +423,17 @@ class MultiPanel(QWidget):
             if all(row[t][view] == v for t, v in self.criteria.items())
         }
 
-    def apply_filter(self):
-        if self.result and self.filter.currentText():
-            self.criteria[self.target.currentData()] = self.filter.currentText()
-            self.scope = self.filtered_ids()
-            self.state.multi.active.display["conditions"] = dict(self.criteria)
-            self.window._mark_project_dirty()
-            self.present()
+    def set_condition(self, target, value):
+        if not self.result or target not in self.result.targets:
+            return
+        if value:
+            self.criteria[target] = value
+        else:
+            self.criteria.pop(target, None)
+        self.scope = self.filtered_ids()
+        self.state.multi.active.display["conditions"] = dict(self.criteria)
+        self.window._mark_project_dirty()
+        self.present()
 
     def reset_filter(self):
         if self.state.multi.active and self.state.multi.active.display.pop("conditions", None):
@@ -443,48 +459,66 @@ class MultiPanel(QWidget):
         result = self.result
         self.window.results.bind_multi_tables(result)
         stage = self.stage
-        graphing = stage == "quality_control"
         inspecting = stage in ("matching", "association_review", "quantification")
-        for w in (self.saved, self.ref, self.add_target, self.add, self.remove):
-            self.form.setRowVisible(w, stage == "pair_selection")
-        for w in (self.filter, self.apply, self.reset, self.filter_note):
-            self.form.setRowVisible(w, inspecting)
-        self.form.setRowVisible(self.view, stage != "pair_selection")
-        self.form.setRowVisible(self.export, stage == "export")
+        setup = stage == "pair_selection"
+        matching = stage == "matching"
+        selection = self.state.multi.active
+        for w in (self.saved, self.manage, self.rename, self.ref, self.add_target, self.add, self.target, self.remove):
+            self.form.setRowVisible(w, setup)
+        for w in (self.run, self.progress):
+            self.form.setRowVisible(w, matching)
+        self.form.setRowVisible(self.cancel, matching and bool(self.queue))
+        self.form.setRowVisible(self.generate, matching or stage == "association_review")
+        for w in (self.reset, self.filter_note):
+            self.form.setRowVisible(w, stage in ("association_review", "quantification"))
+        self.form.setRowVisible(self.view, not setup)
+        self.form.setRowVisible(self.export, stage in ("export", "quantification"))
         self.export.setEnabled(result is not None and not self.window.image_export.busy)
         self.form.setRowVisible(self.explorer, inspecting and result is not None)
+        self.form.setRowVisible(self.components, setup or matching or stage == "association_review")
         show_check = inspecting and result is not None and len(result.targets) > 1
-        for w in (self.outer, self.check, self.check_note):
-            self.form.setRowVisible(w, show_check)
+        self.form.setRowVisible(self.advanced, show_check)
         if show_check:
-            choices(
-                self.outer,
-                [(self.label(k), k) for k in result.targets if k != self.target.currentData()],
-                self.outer.currentData(),
-            )
+            choices(self.inner, [(self.label(t), t) for t in result.targets], self.inner.currentData())
+            self.spatial_targets()
+        view = self.view.currentText().lower()
+        if result:
+            result.provenance["reference_name"] = self.label(result.reference)
+            for t in result.targets:
+                result.provenance["targets"][t]["name"] = self.label(t)
+        if (id(result), view, self.key) != self.summary_key:
+            self.summary_key = (id(result), view, self.key)
+            self.summary = result.summary(view) if result else None
+        self.components.rebuild(selection, self.summary)
         if inspecting:
             self.explorer.bind(result, self.scope)
         else:
             self.explorer.release()
-        view = self.view.currentText().lower()
-        t = self.target.currentData()
-        if result and t:
-            values = sorted({row[t][view] for row in result.master.values()})
-            choices(self.filter, [(v, v) for v in values], self.criteria.get(t, self.filter.currentText()))
-        conditions = ", ".join(f"{self.state.sessions[k].display_name} {v}" for k, v in self.criteria.items())
-        self.filter_note.setText(
-            f"Display-only · {len(self.scope)} reference nuclei · {conditions}"
-            if self.scope is not None
-            else "Showing the full reference population"
-        )
+        if self.pending_reference is not None and result and inspecting:
+            identity, revision, reference = self.pending_reference
+            if result.identity == identity and self.state.session_revision(result.reference) == revision:
+                pos = self.explorer.reference.findData(reference)
+                if pos >= 0:
+                    self.explorer.reference.setCurrentIndex(pos)
+            self.pending_reference = None
+        total = len(result.master) if result else 0
+        n = len(self.scope) if self.scope is not None else total
+        conditions = ", ".join(f"{self.label(k)} {v}" for k, v in self.criteria.items())
+        self.filter_note.setText(f"Showing {n:,} of {total:,} retained references"
+                                 + (f" ({n / total:.1%})" if total else "")
+                                 + (f" · {conditions}" if conditions else ""))
+        self.view.setToolTip("Changing interpretation clears display conditions. Reviewed outcomes require explicit decisions.")
         if stage == "quantification":
             self.show_dashboard()
-        if (graphing or stage == "export") and result:
-            self.graph_sources()
-        self.graph_controls(graphing)
-        if graphing:
+        if stage == "quality_control" or (inspecting and self.window.results.currentWidget() is self.window.results.graph_page):
             self.draw()
-        self.generate.setEnabled(self.state.multi.active is not None)
+        self.generate.setEnabled(selection is not None)
+
+    def spatial_targets(self, *_):
+        if self.result:
+            choices(self.outer, [(self.label(k), k) for k in self.result.targets if k != self.inner.currentData()],
+                    self.outer.currentData())
+        self.check_note.clear()
 
     def check_containment(self):
         label = self.explorer.reference.currentData()
@@ -492,7 +526,7 @@ class MultiPanel(QWidget):
             self.check_note.setText("Select a reference nucleus.")
             return
         bound = self.result.containment_bound(
-            label, self.target.currentData(), self.outer.currentData(), self.view.currentText().lower()
+            label, self.inner.currentData(), self.outer.currentData(), self.view.currentText().lower()
         )
         if bound is None:
             text = "Both targets need accepted associations in this view."
@@ -504,7 +538,7 @@ class MultiPanel(QWidget):
 
     def show_dashboard(self):
         r = self.result
-        key = (id(r), self.view.currentText(), self.key, self.status.text())
+        key = (self.summary_key, self.status.text(), tuple(self.label(t) for t in r.targets) if r else ())
         if self.dashboard_key == key:
             return
         self.dashboard_key = key
@@ -554,142 +588,74 @@ class MultiPanel(QWidget):
                     )
                 ),
             )
-            for t in r.targets:
-                groups = defaultdict(list)
-                for i, row in r.master.items():
-                    groups[row[t][view]].append(i)
-                for state in dict.fromkeys(("Associated", "Unmatched", *groups)):
-                    card(f"{self.state.sessions[t].display_name} · {state}", groups[state])
+            card("Evaluable combinations", (i for i, row in r.master.items()
+                                           if all(row[t][view] in EVALUABLE for t in r.targets)))
             card(
                 "Associated with all targets",
                 (i for i, row in r.master.items() if all(row[t][view] == "Associated" for t in r.targets)),
             )
-            patterns = sorted(r.patterns(view).items(), key=lambda item: (-len(item[1]), item[0]))
-            if len(patterns) > 20:
-                self.context.setText(
-                    self.context.text() + f" · showing 20 of {len(patterns)} observed patterns. "
-                    "Use target conditions to inspect any combination."
-                )
-            for pattern, ids in patterns[:20]:
-                card(plots.pattern_label(pattern), ids)
             if r.counting:
-                volume = r.counting["volume_mm3"]
-                densities = [
-                    f"{self.state.sessions[t].display_name} · "
-                    f"{sum(row[t][view] == 'Associated' for row in r.master.values()) / volume:.4g} /mm³"
-                    for t in r.targets
-                    if r.provenance["targets"][t]["validity"] == "Current"
-                ]
-                self.context.setText(
-                    self.context.text()
-                    + f" · eligible reference sampling volume {volume:.4g} mm³\n"
-                    + f"{view.title()} associated reference densities · "
-                    + ", ".join(densities)
-                )
+                self.context.setText(self.context.text() + f"\n{r.counting['eligible']:,} eligible references · "
+                                     f"{r.counting['volume_mm3']:,.8g} mm³ effective sampling volume")
             else:
                 self.context.setText(
                     self.context.text() + "\nDensity unavailable · a current eligible reference count "
                     "and effective sampling volume are required."
                 )
+        self.tables.bind(r, self.summary, self.label)
         self.cards.set_metrics(cards)
         for card in self.cards.cards:
             card.setToolTip("Inspect distinct nuclei from the common reference population. A reference nucleus can participate in several component associations.")
 
-    def graph_sources(self):
-        r = self.result
-        d = self.state.multi.active.display
-        patterns = r.patterns(self.view.currentText().lower())
-        choices(
-            self.pattern,
-            [("All patterns", None), *((plots.pattern_label(p), p) for p in patterns)],
-            d.get("pattern"),
-        )
-        sources = plots.intensity_sources(r)
-        if self.graph.currentText() == plots.SCATTER:
-            sources = [s for s in sources if s[0] == r.reference]
-        choices(
-            self.measure,
-            [(f"{self.state.sessions[s].display_name} · {c}", (s, c)) for s, c in sources],
-            d.get("intensity"),
-        )
-        choices(
-            self.other,
-            [(c, c) for s, c in sources if s == r.reference and (s, c) != self.measure.currentData()],
-            d.get("other"),
-        )
-        target = self.target.currentData()
-        items = ["reference_fraction"] + (
-            ["iou"] if self.state.sessions[target].scientific_role == "nuclear" else []
-        )
-        choices(self.metric, [(v, v) for v in items], d.get("metric"))
+    @property
+    def canvas(self):
+        return self.graphs[0].canvas
 
-    def graph_controls(self, graphing):
-        k = self.graph.currentText()
-        for w, show in (
-            (self.graph, True),
-            (self.pattern, True),
-            (self.measure, k in (plots.INTENSITY, plots.SCATTER)),
-            (self.other, k == plots.SCATTER),
-            (self.metric, k == plots.OVERLAPS),
-            (self.bins, k in (plots.INTENSITY, plots.VOLUME, plots.OVERLAPS)),
-            (self.relative, k in (plots.INTENSITY, plots.VOLUME)),
-            (self.separate, k in (plots.INTENSITY, plots.VOLUME)),
-        ):
-            self.form.setRowVisible(w, graphing and show)
+    def draw(self, *_):
+        if self.stage:
+            self.graph_widget.currentWidget().refresh()
 
-    def restore_plot(self, d):
-        for w, setter, value in (
-            (self.graph, "setCurrentText", d.get("graph", plots.RATES)),
-            (self.bins, "setValue", d.get("bins", 25)),
-            (self.separate, "setChecked", d.get("separate", False)),
-            (self.relative, "setChecked", d.get("relative", False)),
-        ):
-            with QSignalBlocker(w):
-                getattr(w, setter)(value)
+    def resolve(self, target, *_):
+        recovery = self.window.recovery
+        ref = self.state.multi.active.reference
+        item = next((r for r in recovery.requirements() if r.owner in (ref, target)), None)
+        if item:
+            recovery.execute(recovery.scope(), item)
 
-    def options(self):
-        return dict(
-            view=self.view.currentText().lower(),
-            target=self.target.currentData(),
-            bins=self.bins.value(),
-            intensity=self.measure.currentData(),
-            other=self.other.currentData(),
-            metric=self.metric.currentText() or "reference_fraction",
-            pattern=self.pattern.currentData(),
-            relative=self.relative.isChecked(),
-            separate=self.separate.isChecked(),
-        )
+    def can_return(self):
+        if not self.origin:
+            return False
+        project, identity, *_ = self.origin
+        if (project != self.state.session_revision().project_id or
+                all(r.association_id != identity for r in self.state.multi.records.values())):
+            self.origin = None
+            return False
+        return not self.state.multi.modality
 
-    def plot_changed(self):
-        if self.stage == "quality_control" and self.result:
-            self.state.multi.active.display.update(
-                self.options() | dict(graph=self.graph.currentText(), view=self.view.currentText())
-            )
-            self.window._mark_project_dirty()
-            self.graph_sources()
-            self.graph_controls(True)
-            self.draw()
+    def return_to_multi(self):
+        if not self.can_return() or not self.window._project_idle():
+            return
+        _, identity, stage, target, reference, revision, scope, view, conditions = self.origin
+        selection = next(r for r in self.state.multi.records.values() if r.association_id == identity)
+        self.origin = None
+        selection.display.update(selected_target=target, view=view, conditions=conditions)
+        self.state.multi.select(selection.reference, selection.targets)
+        self.window.association_modality.setCurrentIndex(2)
+        self.window.set_workflow(stage)
+        if self.state.session_revision(selection.reference) == revision:
+            self.pending_reference = (selection.association_id, revision, reference)
+            if self.result and scope is not None:
+                self.scope = set(scope).intersection(self.result.master) if not conditions else self.filtered_ids()
+            self.present()
 
-    def draw(self):
-        from matplotlib.figure import Figure
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
-
-        if self.canvas is None:
-            self.canvas = FigureCanvasQTAgg(Figure(figsize=(7, 4), layout="constrained"))
-            self.graph_layout.addWidget(NavigationToolbar2QT(self.canvas, self.graph_widget))
-            self.graph_layout.addWidget(self.canvas, 1)
-        if self.result:
-            plots.draw(self.canvas.figure, self.result, self.graph.currentText(), **self.options())
-            style_plot(self.canvas.figure)
-        else:
-            self.canvas.figure.clear()
-        self.canvas.draw_idle()
-
-    def open_pair(self, stage, *_):
-        selection, t = self.state.multi.active, self.target.currentData()
+    def open_pair(self, stage, *_, target=None):
+        selection, t = self.state.multi.active, target or self.target.currentData()
         if not selection or not t or not self.window._project_idle():
             return
         label = self.explorer.reference.currentData()
+        self.origin = (self.state.session_revision().project_id, selection.association_id, self.stage, t, label,
+                       self.state.session_revision(selection.reference),
+                       frozenset(self.scope) if self.scope is not None else None, self.view.currentText(), dict(self.criteria))
         modality = self.state.multi.open_component(selection.reference, t)
         if not modality:
             self.window.context_panel.matching_page.sync_thresholds(self.state.matching_pair.pending_settings)
@@ -704,14 +670,17 @@ class MultiPanel(QWidget):
             else:
                 self.window.matching_display.select_object("nuclear", label)
 
-    def start(self):
+    def start(self, *_, only=None):
         selection = self.state.multi.active
         if not selection or not self.window._project_idle():
             return
         targets = []
         self.queue_report = []
-        for target in selection.targets:
-            if self.state.multi.component(selection.reference, target)[1] == "Current":
+        if only is not None and only not in selection.targets:
+            return
+        requested = (only,) if only is not None else selection.targets
+        for target in requested:
+            if only is None and self.state.multi.component(selection.reference, target)[1] == "Current":
                 continue
             reason = self.state.multi.readiness(selection.reference, target)
             if reason:
@@ -737,7 +706,8 @@ class MultiPanel(QWidget):
             self.progress.setText(
                 "Components requiring attention · " + "\n".join(self.queue_report)
                 if self.queue_report
-                else "All selected components are current."
+                else "All selected components are current." if all(registry.component(selection.reference, t)[1] == "Current"
+                                                                  for t in selection.targets) else "Component run finished. Other components are pending."
             )
             self.queue = None
             self.refresh()

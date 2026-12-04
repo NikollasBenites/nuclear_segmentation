@@ -132,6 +132,12 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
         panel.add.click()
     selection = state.multi.active
     assert selection.targets == tuple(t.session_id for t in targets)
+    window.set_workflow("matching")
+    assert not panel.run.isHidden() and panel.saved.isHidden()
+    panel.open_pair("matching", target=targets[0].session_id)
+    assert state.nuclear_pairs.active.sessions == (reference.session_id, targets[0].session_id)
+    window.return_to_multi.click()
+    assert state.multi.active is selection and panel.stage == "matching"
     panel.run.click()
     _wait(app, lambda: panel.queue is None, timeout=15)
     assert all(state.multi.component(reference.session_id, t.session_id)[1] == "Current" for t in targets), (
@@ -140,6 +146,37 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     window.set_workflow("quantification")
     assert window.results.currentWidget() is panel.dashboard
     assert panel.result.patterns("automatic") == {("Associated",) * 3: [1]}
+    assert panel.tables.patterns.topLevelItemCount() == 1
+    panel.tables.inspect_row(panel.tables.patterns.topLevelItem(0))
+    assert panel.scope == {1}
+    window.set_workflow("association_review")
+    evidence = panel.result
+    for target in targets[:2]:
+        panel.components.conditions[target.session_id].setCurrentText("Associated")
+    assert len(panel.criteria) == 2 and panel.scope == {1}
+    assert panel.result is evidence and not panel.advanced.expanded
+    panel.advanced.set_expanded(True)
+    panel.check.click()
+    assert panel.check_note.text()
+    panel.open_pair("association_review", target=targets[0].session_id)
+    assert state.nuclear_pairs.selected == (reference.session_id, targets[0].session_id)
+    window.return_to_multi.click()
+    assert panel.stage == "association_review" and len(panel.criteria) == 2
+    assert panel.explorer.reference.currentData() == 1
+    panel.view.setCurrentText("Reviewed")
+    assert not panel.criteria and panel.result.master[1][targets[0].session_id]["reviewed"] == "Not reviewed"
+    panel.view.setCurrentText("Automatic")
+    from qtpy.QtWidgets import QInputDialog
+    from nuclear_segmentation import association_management as management
+    state.select_session(reference.session_id)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("Nuclear reference", True))
+    before = panel.result
+    window.rename_session_button.click()
+    panel.refresh()
+    assert state.sessions[reference.session_id].display_name == "Nuclear reference"
+    assert panel.result is before and panel.result.provenance["reference_name"].startswith("Nuclear reference")
+    management.rename(state, selection.association_id, "Marker survey")
+    window.set_workflow("quantification")
     panel.cards.cards[0].click()
     assert len(panel.explorer.layers) == 4 and panel.explorer.shown[reference.session_id] == {1}
     assert all(
@@ -155,6 +192,11 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     assert not panel.explorer.layers
     panel.graph.setCurrentText(multi_plots.COMBINATIONS)
     assert panel.canvas.figure.axes
+    panel.graph_widget.setCurrentIndex(1)
+    second = panel.graphs[1]
+    second.graph.setCurrentText(multi_plots.VOLUME)
+    second.bins.setValue(13)
+    assert second.canvas.figure.axes and panel.graph.currentText() == multi_plots.COMBINATIONS
     window.set_workflow("export")
     out = tmp_path / "integrated export"
     panel.export.click()
@@ -176,6 +218,8 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     open_saved(window, app, folder, replacement=relocated)
     assert not warnings
     reopened = state.multi.active
+    assert reopened.custom_name == "Marker survey"
+    assert reopened.display["comparison_graph"]["bins"] == 13
     assert reopened.association_id == selection.association_id
     again = integrate(state, reopened)
     assert again.patterns("automatic") == {("Associated",) * 3: [1]}
@@ -183,9 +227,42 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     assert reopened.display["graph"] == multi_plots.COMBINATIONS
     window.set_workflow("matching")
     panel.target.setCurrentIndex(panel.target.findData(targets[1].session_id))
-    panel.review.click()
+    window.set_workflow("association_review")
+    from qtpy.QtWidgets import QPushButton
+    review_button = next(b for b in panel.components.findChildren(QPushButton)
+                         if b.isVisibleTo(panel.components) and b.text() == f"Review {panel.label(targets[1].session_id)} relationship")
+    review_button.click()
     assert window.association_modality.currentIndex() == 0
     assert state.matching_pair.current_result is not None
+
+    from qtpy.QtCore import QTimer
+    from qtpy.QtWidgets import QApplication, QMessageBox
+    from nuclear_segmentation.association_manager_dialog import AssociationManager
+    manager = AssociationManager(window)
+    pair = state.nuclear_pairs.records[reference.session_id, targets[0].session_id]
+    manager.refresh(pair.association_id)
+    def confirm(proceed):
+        box = QApplication.activeModalWidget()
+        button = (next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.ButtonRole.DestructiveRole)
+                  if proceed else box.button(QMessageBox.StandardButton.Cancel))
+        button.click()
+    QTimer.singleShot(0, lambda: confirm(False))
+    manager.delete_record()
+    assert state.nuclear_pairs.records[pair.sessions] is pair
+    QTimer.singleShot(0, lambda: confirm(True))
+    manager.delete_record()
+    assert state.multi.component(*pair.sessions) == (None, "Unavailable")
+    assert all(state.sessions[k].filtering_is_current for k in (reference.session_id, *reopened.targets))
+    manager.close()
+    save(window, app)
+    assert window.close_project(confirm=False)
+    open_saved(window, app, folder)
+    assert state.multi.component(*pair.sessions) == (None, "Unavailable")
+    surviving = state.multi.active
+    assert surviving.custom_name == "Marker survey" and surviving.targets == selection.targets
+    management.delete(state, management.impact(state, surviving.association_id))
+    assert state.multi.component(reference.session_id, targets[-1].session_id)[1] == "Current"
+    assert not warnings
 
 
 def test_four_evaluable_combinations_and_intensity_provenance(populations):
@@ -364,7 +441,7 @@ def test_delayed_projection_cannot_replace_another_selection(project, monkeypatc
     assert not panel.explorer.layers and not panel.result
 
 
-def test_real_canvas_component_pick_and_geometry_handoff(qapp, tmp_path):
+def test_real_canvas_component_pick_and_geometry_handoff(qapp, tmp_path, monkeypatch):
     from types import SimpleNamespace
     from qtpy.QtCore import QSettings
     from qtpy.QtTest import QTest
@@ -386,12 +463,50 @@ def test_real_canvas_component_pick_and_geometry_handoff(qapp, tmp_path):
         c = state.create_session("Target cell", channel_index=1, scientific_role="cytoplasmic")
         for owner in (a, b, c):
             publish(state, owner, retained=(7, 500), window=w)
+        from qtpy.QtWidgets import QInputDialog
+        state.select_session(a.session_id)
+        monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: (b.display_name, True))
+        previous = a.filtering_result
+        w.rename_session_button.click()
+        assert a.display_name == b.display_name and a.filtering_result is previous
+        state.nuclear_pairs.select(b.session_id, a.session_id)
+        reverse = calculate(state.nuclear_pairs)
         state.nuclear_pairs.select(a.session_id, b.session_id)
         calculate(state.nuclear_pairs)
         run_job(select_pair(state, a, c))
         state.multi.select(a.session_id, (b.session_id, c.session_id))
         w.set_workflow("matching")
         w.association_modality.setCurrentIndex(2)
+        panel = w.multi_panel
+        original = state.multi.active
+        from nuclear_segmentation.association_manager_dialog import AssociationManager
+        manager = AssociationManager(w)
+        manager.refresh(reverse.association_id)
+        manager.rename_record()
+        assert reverse.custom_name == b.display_name and state.nuclear_pairs.current(reverse)
+        manager.open_record()
+        assert state.nuclear_pairs.active is reverse and w.association_modality.currentIndex() == 1
+        manager = AssociationManager(w)
+        manager.refresh(original.association_id)
+        manager.open_record()
+        assert state.multi.active is original and w.association_modality.currentIndex() == 2
+        w.set_workflow("association_review")
+        for size, theme in (((1024, 680), "Light"), ((1440, 900), "Dark")):
+            w.resize(*size)
+            w.set_theme(theme)
+            qapp.processEvents()
+            assert set(panel.components.conditions) == {b.session_id, c.session_id}
+        panel.components.conditions[b.session_id].setCurrentText("Associated")
+        panel.components.conditions[c.session_id].setCurrentText("Associated")
+        assert panel.scope == {7, 500} and panel.summary["retained"] == 2
+        panel.open_pair("association_review", target=c.session_id)
+        assert state.matching_pair.selected_pair_ids == (a.session_id, c.session_id)
+        w.return_to_multi.click()
+        assert panel.stage == "association_review" and panel.scope == {7, 500}
+        w.set_workflow("quantification")
+        panel.tables.inspect_row(panel.tables.patterns.topLevelItem(0))
+        assert panel.scope == {7, 500}
+        w.set_workflow("matching")
         ex = w.multi_panel.explorer
         ex.population.setCurrentIndex(ex.population.findData(b.session_id))
         layer = ex.layers[b.session_id]

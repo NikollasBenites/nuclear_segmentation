@@ -193,26 +193,27 @@ class MultiAssociations:
         if context.selected_pair_ids != key:
             for role, owner in zip(MATCHING_ROLES, key, strict=True):
                 context.select(role, owner)
-        if record is not None:
-            context.set_settings(record.settings)
-            if self.cyt_current(record):
-                snap = context.capture()
-                result = record.result
-                if result.statistics.population_identity != snap.population_identity:
-                    result = replace(
-                        result,
-                        statistics=replace(result.statistics, population_identity=snap.population_identity),
-                    )
-                record.result = context._result = result
-                context.executed_settings = result.settings
-                context.historical_result = context.error = None
-                context.attempted = True
-                context.last_attempt_pair = key
-                self.state.matching_result_changed.emit()
-            elif context._result is not None:
-                from .association_checkpoint import scientific_record
-
-                context.historical_result = scientific_record(context._result)
-                context._result = None
-                self.state.matching_result_changed.emit()
+        if record is None:
+            record = self.cytoplasmic[key] = CytoplasmicEvidence(key)
+            self.state.multi_association_changed.emit()
+        context.set_settings(record.settings)
+        if self.cyt_current(record):
+            snap = context.capture()
+            result = record.result
+            if result.statistics.population_identity != snap.population_identity:
+                result = replace(
+                    result,
+                    statistics=replace(result.statistics, population_identity=snap.population_identity),
+                )
+            record.result = context._result = result
+            context.executed_settings = result.settings
+            context.historical_result = context.error = None
+            context.attempted = True
+            context.last_attempt_pair = key
+            self.state.matching_result_changed.emit()
+        elif context._result is not None:
+            from .association_checkpoint import scientific_record
+            context.historical_result = scientific_record(context._result)
+            context._result = None
+            self.state.matching_result_changed.emit()
         return 0
