@@ -639,6 +639,8 @@ may temporarily block the viewer and require additional RAM.
 
 The [nuclear QC and dashboard guide](docs/nuclear-refinement.md) describes graph populations, review interpretation, interactive inspection and figure export.
 
+See the [association management guide](docs/association-management.md) for session renaming and deletion, and the [validation report](docs/identity-workflow-validation.md) for scientific checks, desktop results and the acceptance procedure.
+
 The [multi-marker workflow](docs/multi-marker-association.md) covers common-reference selection, component review, integrated graph populations, native v4 checkpoints and scientific export.
 
 See the [implementation and validation report](docs/association-refinement-validation.md) for the tested revisions, results, limitations and manual acceptance procedure.
