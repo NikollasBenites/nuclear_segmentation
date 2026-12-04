@@ -6,7 +6,7 @@ from qtpy.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QScrollArea, QSi
 
 from . import matched_quantification
 from .analysis_objectives import ASSOCIATION_ANALYSIS
-from .display_names import association_label, participants, session_label
+from .display_names import association_label, participants, role_label, session_label
 from .collapsible_section import CollapsibleSection
 from .matching_navigation import SpatialView
 from .nuclear_pairs import latest_reviews
@@ -190,7 +190,7 @@ class WorkflowRecovery:
     def caption(self, item):
         session = self.state.sessions.get(item.owner)
         if session:
-            return f"{session_label(self.state, session)} · {session.scientific_role.title()}"
+            return role_label(session_label(self.state, session), session.scientific_role)
         return LABELS[item.action]
 
     def available(self):

@@ -28,7 +28,8 @@ class IntegratedExplorer(QWidget):
         self.visible = QCheckBox("Show population")
         self.opacity = number()
         self.color = combo(["cyan", "magenta", "yellow", "lime", "orange", "white"])
-        self.isolate = QCheckBox("Isolate reference and its candidates")
+        self.isolate = QCheckBox("Isolate reference")
+        self.isolate.setToolTip("Show the selected reference and its component candidates.")
         self.detail = note()
         self.focus = action("Go to selected mask", "focus", "inspection")
         self.edit = action("Edit selected session mask", "paint", "analysis")
@@ -45,8 +46,9 @@ class IntegratedExplorer(QWidget):
         ):
             form.addRow(title, widget)
         nav = QHBoxLayout()
-        for title, step in (("Previous reference", -1), ("Next reference", 1)):
+        for title, step in (("Previous", -1), ("Next", 1)):
             button = action(title, "select")
+            button.setToolTip(title + " reference nucleus")
             button.clicked.connect(lambda checked=False, step=step: self.reference.setCurrentIndex(
                 max(0, min(self.reference.count() - 1, self.reference.currentIndex() + step))))
             nav.addWidget(button)

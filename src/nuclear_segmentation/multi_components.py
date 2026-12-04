@@ -1,7 +1,7 @@
 """Stage-specific controls for the ordered targets of an integrated association."""
 from functools import partial
 
-from qtpy.QtWidgets import QFormLayout, QGridLayout, QGroupBox, QPushButton, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QFormLayout, QGridLayout, QGroupBox, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from .nuclear_explorer import choices, combo
 from .visual_components import note
@@ -20,10 +20,12 @@ class ComponentRows(QWidget):
         panel = self.panel
         stage = panel.stage
         targets = selection.targets if selection else ()
+        width = panel.window.multi_page.viewport().width() if hasattr(panel.window, "multi_page") else 320
+        columns = 1 if width < 440 else 2
         conditions = tuple(sorted(panel.criteria.items()))
         names = tuple(panel.label(k) for k in (selection.reference, *targets)) if selection else ()
         details = tuple(panel.component_message(selection.reference, t) for t in targets)
-        key = (stage, selection.association_id if selection else None, names, details, panel.key,
+        key = (stage, columns, selection.association_id if selection else None, names, details, panel.key,
                conditions, panel.view.currentText(), bool(panel.queue), bool(panel.result))
         if self.key == key:
             return
@@ -72,7 +74,12 @@ class ComponentRows(QWidget):
                 buttons = [(f"Review {label} relationship", partial(panel.open_pair, "association_review", target=target))]
             for i, (title, callback) in enumerate(buttons):
                 button = QPushButton(title)
-                actions.addWidget(button, i // 2, i % 2)
+                button.setAccessibleName(title)
+                button.setToolTip(title)
+                button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+                if stage == "association_review" and button.sizeHint().width() > width - 60:
+                    button.setText("Review relationship")
+                actions.addWidget(button, i // columns, i % columns)
                 button.setEnabled(not panel.queue and (title != "Run Matching" or not reason))
                 button.clicked.connect(callback)
             layout.addRow(actions)

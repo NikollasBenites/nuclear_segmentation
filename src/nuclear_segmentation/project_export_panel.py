@@ -10,6 +10,7 @@ from qtpy.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGri
 
 from .collapsible_section import CollapsibleSection
 from .core import safe_filename
+from .display_names import role_label
 from .export_images_project import ImageSettings, channels
 from .export_plan import CATEGORIES, PRESETS, capture, plan
 from .export_sources import Inventory
@@ -41,7 +42,11 @@ class ProjectExportPanel(QWidget):
         self.inventory = self.preview = self.project = self.last_folder = None
         outer = QVBoxLayout(self)
         self.summary = note("Load a calibrated acquisition.")
-        self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        policy = self.summary.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        policy.setHeightForWidth(True)
+        self.summary.setSizePolicy(policy)
+        outer.addWidget(self.summary)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         outer.addLayout(form)
@@ -300,7 +305,7 @@ class ProjectExportPanel(QWidget):
                 if owner not in roots:
                     role = (o.metadata.get("scientific_role") or o.metadata.get("modality") or
                             {"integrated": "Multi-marker", "image": "Fluorescence"}.get(owner[0], owner[0]))
-                    roots[owner] = QTreeWidgetItem(self.list, [f"{labels[owner]} · {role.replace('_', '–').title()}"])
+                    roots[owner] = QTreeWidgetItem(self.list, [role_label(labels[owner], role.replace("_", "–"))])
                     roots[owner].setToolTip(0, "Source ID · " + owner[1])
                     roots[owner].setExpanded(True)
                 count = o.metadata.get("object_count")

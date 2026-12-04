@@ -504,7 +504,7 @@ class MultiPanel(QWidget):
         total = len(result.master) if result else 0
         n = len(self.scope) if self.scope is not None else total
         conditions = ", ".join(f"{self.label(k)} {v}" for k, v in self.criteria.items())
-        self.filter_note.setText(f"Showing {n:,} of {total:,} retained references"
+        self.filter_note.setText(f"{n:,} of {total:,} retained references"
                                  + (f" ({n / total:.1%})" if total else "")
                                  + (f" · {conditions}" if conditions else ""))
         self.view.setToolTip("Changing interpretation clears display conditions. Reviewed outcomes require explicit decisions.")

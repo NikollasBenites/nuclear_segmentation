@@ -6,6 +6,12 @@ def folded(name):
     return unicodedata.normalize("NFKC", name).strip().casefold()
 
 
+def role_label(name, role):
+    if folded(name) == folded(role) or " — " + role.title() in name:
+        return name
+    return f"{name} · {role.title()}"
+
+
 def channel_name(state, session):
     return next((c.name for c in state.channels if c.index == session.source_channel_index), "")
 

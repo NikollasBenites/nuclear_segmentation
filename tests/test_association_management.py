@@ -1,4 +1,4 @@
-from nuclear_segmentation.display_names import association_label, session_label
+from nuclear_segmentation.display_names import association_label, role_label, session_label
 from test_native_project import project
 from test_nuclear_pairs import calculate, populations
 
@@ -13,6 +13,8 @@ def test_names_preserve_direction_and_scientific_evidence(populations):
     channel = next(c.name for c in state.channels if c.index == owner.source_channel_index)
     state.rename_session(a, channel.swapcase())
     assert session_label(state, owner, channel=True) == channel.swapcase()
+    assert role_label("Nuclear", "nuclear") == "Nuclear"
+    assert role_label("Sox", "nuclear") == "Sox · Nuclear"
     state.rename_session(b, channel)
     assert session_label(state, owner) != session_label(state, state.sessions[b])
     assert association_label(state, pair) == session_label(state, owner) + " → " + session_label(state, state.sessions[b])

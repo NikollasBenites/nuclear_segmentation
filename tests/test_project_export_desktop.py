@@ -124,6 +124,9 @@ def test_full_project_package(qapp, tmp_path):
             window.resize(*size)
             window.set_theme(theme)
             qapp.processEvents()
+            assert workspace.summary.height() >= workspace.summary.heightForWidth(workspace.summary.width())
+            folders = [workspace.tree.topLevelItem(i).text(0) for i in range(workspace.tree.topLevelItemCount())]
+            assert folders == sorted(folders)
             assert workspace.isVisible() and workspace.export.isEnabled(), [(i.option.key, i.option.reason)
                 for i in workspace.preview.items if i.option.reason]
         expected = set()

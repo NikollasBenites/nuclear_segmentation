@@ -240,7 +240,7 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     window.set_workflow("association_review")
     from qtpy.QtWidgets import QPushButton
     review_button = next(b for b in panel.components.findChildren(QPushButton)
-                         if b.isVisibleTo(panel.components) and b.text() == f"Review {panel.label(targets[1].session_id)} relationship")
+                         if b.isVisibleTo(panel.components) and b.accessibleName() == f"Review {panel.label(targets[1].session_id)} relationship")
     review_button.click()
     assert window.association_modality.currentIndex() == 0
     assert state.matching_pair.current_result is not None
@@ -515,6 +515,8 @@ def test_real_canvas_component_pick_and_geometry_handoff(qapp, tmp_path, monkeyp
         assert panel.stage == "association_review" and panel.scope == {7, 500}
         w.set_workflow("quantification")
         panel.tables.inspect_row(panel.tables.patterns.topLevelItem(0))
+        qapp.processEvents()
+        assert panel.width() <= w.multi_page.viewport().width()
         assert panel.scope == {7, 500}
         w.set_workflow("matching")
         ex = w.multi_panel.explorer
