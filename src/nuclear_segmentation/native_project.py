@@ -883,12 +883,12 @@ def _validate_results(state):
             raise ValueError("The checkpoint contains incompatible measurement ROI geometry.")
         provenance = filtering.get("measurement_provenance", {})
         expected_markers = {
-            (item["channel_index"], channel_names[item["channel_index"]], item["ring_inner_um"],
+            (item["channel_index"], item["ring_inner_um"],
              item["ring_outer_um"], item["pixel_threshold"])
             for item in state.perinuclear_markers if item["enabled"]
         }
         measured_markers = {
-            (item["channel_index"], item["name"], item["ring_inner_um"],
+            (item["channel_index"], item["ring_inner_um"],
              item["ring_outer_um"], item["configured_pixel_threshold"])
             for item in filtering["perinuclear_definitions"]
         }
@@ -906,8 +906,10 @@ def _validate_results(state):
             filtering["roi_reviewed"] = state.scientific_roi_reviewed
         measured = session.measured_channels(state.channels)
         corrections = state.legacy_z_corrections()
+        published_names = {item["index"]: item["name"] for item in filtering["intensity_definitions"]}
+        published_names.update({item["channel_index"]: item["name"] for item in filtering["perinuclear_definitions"]})
         measured_routes_match = "z_corrections" in provenance and all(
-            correction_route(provenance["z_corrections"].get(channel.name), "measurement")
+            correction_route(provenance["z_corrections"].get(published_names.get(channel.index, channel.name)), "measurement")
             == correction_route(corrections.get(channel.name), "measurement")
             for channel in state.channels if channel.index in measured
         )
@@ -922,7 +924,7 @@ def _validate_results(state):
             and filtering["input_segmentation_provenance"] == segmentation.get("input_provenance")
             and measured_routes_match
             and same_input_except_z_corrections(provenance, segmentation["input_provenance"])
-            and all(channel_names[item["index"]] == item["name"] for item in filtering["intensity_definitions"])
+            and set(published_names) <= channel_names.keys()
             and expected_markers == measured_markers
             and (measured_roi is not None or session.scientific_role == "cytoplasmic")
             and session.roi_grid_compatible

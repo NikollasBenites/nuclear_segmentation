@@ -988,10 +988,6 @@ class ProjectState(QObject):
                 report = reports.get(index)
                 if report and self.z_report_matches_channel(report, index, current.name):
                     reports[index] = dict(report, current_channel_name=updated.name)
-            for session in self.sessions.values():
-                if index in session.measured_channels(self.channels):
-                    self._invalidate_session(session, f"measurement channel {current.name} renamed to {updated.name}",
-                                             masks=False, operation="rename project channel")
         self.channels_changed.emit(tuple(self.channels))
 
     def set_segmentation_result(self, result: dict[str, Any]) -> None:

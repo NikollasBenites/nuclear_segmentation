@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from uuid import UUID
 
+from .nuclear_fluorescence_ratio import RatioConfiguration
 from .nuclear_matching import ALGORITHM, NuclearSettings, match
 from .manual_review import mask_signature
 from .nuclear_pairs import REVIEW_ACTIONS, pack_reviews, unpack_reviews
@@ -15,6 +16,7 @@ def snapshot(registry):
         records.append(dict(association_type="nuclear_nuclear", id=pair.association_id,
                             sessions=pair.sessions, settings=asdict(pair.settings), automatic=pair.result,
                             evidence=pair.evidence, reviews=pack_reviews(pair.reviews), error=pair.error, display=dict(pair.display),
+                            ratio_configuration=asdict(pair.ratio_configuration) if pair.ratio_configuration else None,
                             current=valid, quantification=quantify(registry.state, pair) if valid else pair.last_summary))
     return dict(version=1, selected=registry.selected, modality=registry.modality, records=records)
 
@@ -40,6 +42,8 @@ def restore(registry, saved):
         pair.reviews = unpack_reviews(record["reviews"])
         pair.error = record["error"]
         pair.display = dict(record["display"])
+        if record.get("ratio_configuration") is not None:
+            pair.ratio_configuration = RatioConfiguration(**record["ratio_configuration"])
         pair.last_summary = record["quantification"]
         if pair.result is None:
             if pair.reviews or pair.evidence is not None:

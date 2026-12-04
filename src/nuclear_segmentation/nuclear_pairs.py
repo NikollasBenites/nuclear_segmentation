@@ -1,7 +1,10 @@
 """Project-owned ordered nuclear pairs, immutable job captures and review history."""
+from __future__ import annotations
+
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from threading import Event
+from typing import TYPE_CHECKING
 from uuid import uuid4
 from weakref import ref
 
@@ -10,6 +13,9 @@ from .manual_review import mask_signature
 from .matching_pair import InputCheck, check_population, matching_grid, validate_retained_labels
 from .normalization import mask_digest
 from .nuclear_matching import ALGORITHM, NuclearSettings, match
+
+if TYPE_CHECKING:
+    from .nuclear_fluorescence_ratio import RatioConfiguration, RatioResult
 
 SIDES = ("reference", "target")
 REVIEW_ACTIONS = ("Confirm", "Reject", "Choose candidate", "Mark unmatched", "Unresolved")
@@ -27,6 +33,8 @@ class NuclearPair:
     last_summary: dict | None = None
     reviews: list = field(default_factory=list)
     display: dict = field(default_factory=dict)
+    ratio_configuration: RatioConfiguration | None = None
+    ratio_cache: tuple[tuple, RatioResult] | None = field(default=None, repr=False)
 
 
 @dataclass(eq=False)
