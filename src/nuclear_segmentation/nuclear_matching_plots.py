@@ -17,12 +17,19 @@ OVERVIEW, PROPORTIONS, HISTOGRAM, ECDF, LINKS, BEST, DECISION, VOLUMES, OVERLAP,
 METRICS = dict(iou="Intersection over union", dice="Dice coefficient",
                reference_fraction="Intersection / reference volume", target_fraction="Intersection / target volume",
                distance_um="Centroid distance (µm)", volume_ratio="Reference / target volume",
-               intersection_um3="Intersection volume (µm³)")
+               intersection_um3="Intersection volume (µm³)", volume_similarity="Smaller / larger nuclear volume")
 POOLS = ("All intersecting", "Initially qualifying", "Plausible", "Accepted", "Rejected")
 REVIEW = ("Matched", "Unmatched", "Rejected", "Unresolved", "Requires review", "Not reviewed")
 COLORS = dict(zip((*CLASSES, *REVIEW[2:], "No reviewed link", "Assigned", "Plausible", "Manually accepted"),
                   ("#218566", "#788696", "#d4921e", "#b95065", "#af5353", "#b88126", "#975eb0", "#81909b",
                    "#81909b", "#218566", "#d4921e", "#386fc1"), strict=True))
+
+
+def edge_metric(edge, metric):
+    if metric == "volume_similarity":
+        ratio = edge["volume_ratio"]
+        return min(ratio, 1 / ratio)
+    return edge[metric]
 
 
 def default_options(kind):
@@ -109,7 +116,7 @@ class NuclearMatchingPlotData:
                          target_volume_um3=volumes["target"][t]) for r,t in sorted(self.accepted[view]))
         else:
             fields = ("reference_id", "target_id", "candidate_status", "reviewed_accepted", *METRICS)
-            rows = ({k: e[k] for k in fields if k != "reviewed_accepted"} |
+            rows = ({k: edge_metric(e, k) for k in fields if k != "reviewed_accepted"} |
                     {"reviewed_accepted": (e["reference_id"], e["target_id"]) in self.accepted["Reviewed"]}
                     for e in self.edges("All intersecting" if kind == OVERVIEW else pool, view))
         return fields, rows
@@ -195,7 +202,7 @@ class NuclearMatchingPlotData:
             edges = self.edges(pool, view)
             ax.set_title(f"{pool} candidate pairs (n={len(edges)})")
             if kind == METRIC:
-                ax.hist([e[metric] for e in edges], bins=bins)
+                ax.hist([edge_metric(e, metric) for e in edges], bins=bins)
                 ax.set(xlabel=METRICS[metric], ylabel="Candidate pairs per bin")
             else:
                 x, y = ("reference_fraction", "target_fraction") if kind == OVERLAP else ("distance_um", "iou")

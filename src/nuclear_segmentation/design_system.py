@@ -216,6 +216,8 @@ def stylesheet(c, points):
         QToolButton:checked, QPushButton:checked, QTabBar::tab:selected {{
             background: {c.selection}; border-color: {c.highlight};
         }}
+        QPushButton#associationOutcomeButton {{ font-size: {secondary}pt; padding: 2px 7px; min-height: 20px; }}
+        QLabel#associationOutcomeLabel {{ font-size: {secondary}pt; }}
         QPushButton[priority="inspection"], QToolButton[priority="inspection"] {{
             border-color: {c.highlight}; color: {c.highlight};
         }}

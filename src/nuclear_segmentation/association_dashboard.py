@@ -1,6 +1,6 @@
 """Shared presentation for association results and display-only population selection."""
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QComboBox, QGridLayout, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QComboBox, QGridLayout, QLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from .collapsible_section import CollapsibleSection
 from .nuclear_matching_plots import COLORS
@@ -46,6 +46,8 @@ class OutcomeTable(QWidget):
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setHorizontalSpacing(7)
         self.grid.setVerticalSpacing(3)
+        self.grid.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.buttons = {}
 
     def set_outcomes(self, columns, rows):
@@ -59,18 +61,24 @@ class OutcomeTable(QWidget):
             self.grid.addWidget(heading(name), 0, col)
             bar = ProportionBar()
             bar.setAccessibleName(f"{name} classification proportions")
+            bar.setFixedHeight(8)
             bar.set_pieces((cells[col - 2][0], color) for _, color, cells in rows if cells[col - 2] is not None)
             self.grid.addWidget(bar, 1, col)
         for row, (title, color, cells) in enumerate(rows, 2):
             self.grid.addWidget(Swatch(color), row, 0)
-            self.grid.addWidget(note(title), row, 1)
+            classification = note(title)
+            classification.setObjectName("associationOutcomeLabel")
+            self.grid.addWidget(classification, row, 1)
             for col, cell in enumerate(cells, 2):
                 if cell is None:
-                    self.grid.addWidget(note("—"), row, col)
+                    empty = note("—")
+                    empty.setObjectName("associationOutcomeLabel")
+                    self.grid.addWidget(empty, row, col)
                     continue
                 count, callback = cell
                 name, total = columns[col - 2]
-                button = action(proportion_text(count, total), "eye", "inspection")
+                button = action(proportion_text(count, total), "eye")
+                button.setObjectName("associationOutcomeButton")
                 button.setAccessibleName(f"{name} {title}, {button.text()}")
                 button.setToolTip(f"Inspect {name.lower()} · {title.lower()}")
                 button.setCursor(Qt.CursorShape.PointingHandCursor)

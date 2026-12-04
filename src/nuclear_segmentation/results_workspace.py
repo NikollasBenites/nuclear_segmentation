@@ -322,7 +322,8 @@ class ResultsWorkspace(QTabWidget):
         self.currentChanged.connect(self._remember)
         for signal in (state.changed, state.active_session_changed, state.filtering_result_changed,
                        state.quantification_result_changed, state.scientific_roi_changed,
-                       state.segmentation_result_changed, state.matching_selection_changed, state.association_review_changed,
+                       state.segmentation_result_changed, state.matching_selection_changed, state.matching_result_changed,
+                       state.association_review_changed,
                        state.nuclear_association_changed, state.channels_changed, state.inactive_session_validity_changed):
             signal.connect(self.refresh)
         context.quantification_page.presentation_changed.connect(self.refresh)

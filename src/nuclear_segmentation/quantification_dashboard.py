@@ -46,10 +46,6 @@ def section(layout, title):
     layout.addWidget(label)
 
 
-def proportion(count, denominator):
-    return f"{count:,} · {count / denominator:.1%}" if denominator else f"{count:,} · —"
-
-
 class PairSections(QWidget):
     def __init__(self):
         super().__init__()
@@ -280,12 +276,11 @@ class QuantificationDashboard(QWidget):
         filter_row.addWidget(self.reset_filter)
         pair_layout.addLayout(filter_row)
         self.pair_grids = {}
-        self.pair_headings = {}
         groups = PairSections()
         pair_layout.addWidget(groups)
         for key, title in (("overview", "Population overview"), ("classification", "Association outcomes"),
                            ("multiple", "Multiple associations"), ("quantification", "Quantification")):
-            group = self.pair_headings[key] = QWidget()
+            group = QWidget()
             group_layout = QVBoxLayout(group)
             group_layout.setContentsMargins(0, 0, 0, 0)
             section(group_layout, title)
@@ -547,6 +542,8 @@ class QuantificationDashboard(QWidget):
         details = "Matched fraction uses eligible nuclei. Densities use the effective sampling volume."
         if eligible != "Unavailable":
             details += f"\nCounting rule · {q.get('counting_rule', '—')}\nROI SHA-256 · {q.get('scientific_roi_sha256', '—')}"
+            if "z_guard_um" in q:
+                details += f"\nGuard zone · {q['z_guard_um']:g} µm ({q['z_guard_mode']})"
         self.pair_note.setText(details)
         self.present_pair_population()
 
@@ -590,9 +587,9 @@ class QuantificationDashboard(QWidget):
                      else f"{len(scope.nuclei):,} nuclei")
             label = f"{title} · {count}"
         else:
-            label = (("Custom display filter" if controls.constrained or controls.cytoplasmic.currentData()
-                      else "All populations") + "\n" + controls.summary.text())
-        self.active_filter.setText(label)
+            label = ("Custom · " + controls.summary.text()
+                     if controls.constrained or controls.cytoplasmic.currentData() else "All populations")
+        self.active_filter.setText(f"Display filter · {label}")
         self.outcomes.select("Nuclei", "Matched" if title == "Matched nuclei" else title)
         self.reason_table.select("No-match nuclei", title)
         with QSignalBlocker(self.filter_mode):

@@ -84,6 +84,8 @@ def measurement_source(state, pair, channel_index, side, config):
     details = dict(session_id=session.session_id, mask_source=side, channel_index=channel_index,
                    measurement_revision=session.measurement_revision, geometry_revision=session.geometry_revision,
                    measurement_provenance=provenance)
+    if channel_index not in {channel.index for channel in state.channels}:
+        return None, details, f"Acquisition channel {channel_index} is unavailable."
     if frame is None or len(definitions) != 1:
         return None, details, "Published channel measurements are unavailable."
     published_name = definitions[0]["name"]
@@ -188,8 +190,6 @@ def current_result(state, pair):
         pair.ratio_cache = None
         return None
     config = pair.ratio_configuration
-    if not {config.numerator, config.denominator} <= {c.index for c in state.channels}:
-        return None
     owners = [state.sessions[owner] for owner in pair.sessions]
     gains = tuple(state.measurement_z_gain_sha256(index) for index in (config.numerator, config.denominator))
     key = (config, id(pair.result), len(pair.reviews), gains, tuple(
@@ -229,7 +229,7 @@ def export_capture(state, pair):
         retained_geometry_sha256=dict(zip(SIDES, pair.result["geometry_sha256"], strict=True)),
         source_sha256=state.original_dataset.source_sha256,
         unavailable_reason=result.unavailable, invalidity_rules=VALIDITY, percentile_convention=QUANTILES,
-        standard_deviation="Sample standard deviation, ddof=1; requires at least two valid observations",
+        standard_deviation="Sample standard deviation (ddof=1), available for at least two valid observations",
         repeated_targets="One observation per accepted reference assignment. Shared targets create statistical dependence.",
         summaries=result.summaries,
         plot_preferences={kind: dict(options) for kind, options in pair.display.get("qc_options", {}).items()},

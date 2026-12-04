@@ -144,9 +144,11 @@ class NuclearQC(QWidget):
 
     def options(self):
         w = self.controls
+        if self.kind.currentText() in ratio_plots.PLOTS:
+            return dict(view=w["view"].currentText(), bins=w["bins"].value(), identity=w["identity"].isChecked())
         return dict(side=w["side"].currentText(), view=w["view"].currentText(), pool=w["pool"].currentText(),
                     metric=tuple(plots.METRICS)[w["metric"].currentIndex()], bins=w["bins"].value(),
-                    relative=w["relative"].isChecked(), separate=w["separate"].isChecked(), identity=w["identity"].isChecked(),
+                    relative=w["relative"].isChecked(), separate=w["separate"].isChecked(),
                     hidden=[name for name, box in self.classes.items() if not box.isChecked()])
 
     def changed(self):

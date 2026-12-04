@@ -19,8 +19,14 @@ def draw(figure, kind, rows, name, view, measurements, *, bins=25, identity=Fals
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
         if valid:
             values = [row["ratio"] for row in valid]
-            edges = np.histogram_bin_edges(values, bins=bins)
-            counts, _, bars = ax.hist(values, bins=edges, color="#3677ac")
+            low, high = min(values), max(values)
+            if low == high:
+                spread = max(.05, high * .05)
+                low, high = max(0.0, low - spread), min(np.finfo(float).max, high + spread)
+            edges = np.unique(np.linspace(low, high, bins + 1))
+            _, _, bars = ax.hist(values, bins=edges, color="#3677ac")
+            if ax.get_xlim()[0] < 0:
+                ax.set_xlim(left=0)
             bin_ids = np.minimum(np.searchsorted(edges, values, side="right") - 1, len(bars) - 1)
             groups = [[] for _ in bars]
             for index, row in zip(bin_ids, valid, strict=True):

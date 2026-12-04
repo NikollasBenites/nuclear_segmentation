@@ -130,7 +130,8 @@ def export_snapshot(state, pair):
                       source_sha256=state.original_dataset.source_sha256, retained_geometry_sha256=dict(zip(SIDES, pair.result["geometry_sha256"], strict=True)),
                       validity="Current at capture",
                       matching_parameters=asdict(pair.settings), sessions={},
-                      graph=kind, graph_options=default_options(kind) | pair.display.get("qc_options", {}).get(kind, {}))
+                      graph=kind, graph_options={key: pair.display.get("qc_options", {}).get(kind, {}).get(key, value)
+                                     for key, value in default_options(kind).items()})
     tables = {}
     for side, owner_id in zip(SIDES, pair.sessions, strict=True):
         session = state.sessions[owner_id]

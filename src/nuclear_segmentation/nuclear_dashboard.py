@@ -2,7 +2,7 @@
 from functools import partial
 
 from qtpy.QtCore import QSignalBlocker, Qt
-from qtpy.QtWidgets import QHBoxLayout, QProgressBar, QScrollArea, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QHBoxLayout, QLayout, QProgressBar, QScrollArea, QVBoxLayout, QWidget
 
 from .association_dashboard import DashboardActions, OutcomeTable, association_color, details_section, heading, interpretation_selector
 from .nuclear_fluorescence_ratio import current_result
@@ -21,6 +21,7 @@ class NuclearDashboard(QScrollArea):
         self.setFrameShape(QScrollArea.Shape.NoFrame)
         body = QWidget()
         layout = QVBoxLayout(body)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.setWidget(body)
         layout.addWidget(heading("Nuclear–Nuclear"))
         self.context = note()
@@ -39,6 +40,7 @@ class NuclearDashboard(QScrollArea):
         self.results = QWidget()
         results = QVBoxLayout(self.results)
         results.setContentsMargins(0, 0, 0, 0)
+        results.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         layout.addWidget(self.results)
         self.cards = MetricGrid()
         self.outcomes = OutcomeTable()
@@ -209,5 +211,10 @@ class NuclearDashboard(QScrollArea):
             details = (f"Verified reference population · {total:,}\nEffective volume · {volume:.5g} mm³"
                        f"\nCounting rule · {record['counting_rule']}\nROI SHA-256 · {record['scientific_roi_sha256']}"
                        f"\nEffective sampling planes · {sum(record['effective_sampling_planes']):,}")
+            settings = record.get("filter_settings", {})
+            if "z_guard_um" in settings:
+                details += f"\nGuard zone · {settings['z_guard_um']:g} µm ({settings['z_guard_mode']})"
+            if "first_tissue_z" in settings:
+                details += f"\nTissue Z planes · {settings['first_tissue_z']}–{settings['last_tissue_z']}"
         self.quantification.set_metrics((("Associated reference fraction", fraction), ("Associated nuclear density", density)))
         self.details.setText(details)

@@ -230,6 +230,8 @@ class NuclearPanel(QWidget):
     def inspect_ratio_rows(self, pair, rows):
         registry = self.state.nuclear_pairs
         if registry.active is pair and registry.current(pair):
+            if self.dashboard.selection is not None:
+                self.dashboard.reset_filter()
             self._ratio_inspection_key = self.ratio_inspection_key(pair)
             self.explorer.dashboard_population = None
             self.explorer.dashboard_exact = {side: {row[f"{side}_label_id"] for row in rows} for side in SIDES}

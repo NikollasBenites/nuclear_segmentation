@@ -122,7 +122,10 @@ class RatioMeasurements(QWidget):
                 if pair and config is None and pair_changed:
                     owner = self.panel.state.sessions[pair.sessions[SIDES.index(side)]]
                     selected = owner.source_channel_index
-                choices(self.controls[key], channel_items, selected)
+                entries = channel_items
+                if config is not None and selected not in dict((idx, name) for name, idx in channel_items):
+                    entries = ((f"Unavailable channel {selected}", selected), *entries)
+                choices(self.controls[key], entries, selected)
             if pair_changed or config:
                 for key in ("method", "intensity", "basis", "numerator_mask", "denominator_mask"):
                     control = self.controls[key]
@@ -131,7 +134,10 @@ class RatioMeasurements(QWidget):
                             value = getattr(config, key) if config else ("target" if key == "denominator_mask" else "reference")
                             control.setCurrentIndex(control.findData(value))
                         else:
-                            control.setCurrentText(getattr(config, key)) if config else control.setCurrentIndex(0)
+                            if config:
+                                control.setCurrentText(getattr(config, key))
+                            else:
+                                control.setCurrentIndex(0)
             self.config.set_expanded(config is None)
             self.preview()
         view = pair.display.get("dashboard_view", "Automatic") if pair else "Automatic"
