@@ -144,7 +144,7 @@ def _write_summary_pages(pdf, sections):
     pdf.savefig(figure)
 
 
-def _export_folder_error(parent, name):
+def _export_folder_error(parent, name, *, check_length=True):
     """Validate a single portable directory name before any files are written."""
     import re
     if not name or not name.strip():
@@ -159,7 +159,7 @@ def _export_folder_error(parent, name):
     destination = Path(parent) / name
     if len(name.encode("utf-8")) > 180:
         return "The folder name is too long. Please shorten it."
-    if len(str(destination)) >= 180:
+    if check_length and len(str(destination)) >= 180:
         return "The full path is too long. Shorten the name or choose a parent folder closer to the drive root."
     if destination.exists() or destination.is_symlink():
         return "This folder already exists. Choose a different name to keep previous results safe."

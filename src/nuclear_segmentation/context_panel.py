@@ -20,7 +20,7 @@ CONTEXT_TITLES = {
     "preprocessing": "Preprocessing Parameters",
     "segmentation": "Segmentation Parameters",
     "quantification": "Quantification Results",
-    "export": "Export Options",
+    "export": "Project Export",
 }
 
 
@@ -90,6 +90,8 @@ class ContextPanel(QWidget):
                 pages = QStackedWidget(page)
                 group_layout = QVBoxLayout(page)
                 group_layout.setContentsMargins(0, 0, 0, 0)
+                if key == "export":
+                    group_layout.addWidget(self.export_page.workspace.summary)
                 group_layout.addWidget(pages)
                 for subpage, _ in workflow.subpages:
                     pages.addWidget(self._scroll(page.pages[subpage], horizontal=True))

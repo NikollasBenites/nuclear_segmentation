@@ -397,7 +397,8 @@ class DesktopWindow(QMainWindow):
         export_panel = self.context_panel.export_page
         export_panel.workspace.bind(self)
         export_panel.return_to_workspace.clicked.connect(
-            lambda: self.open_project_export(("image", "prepared", "image"), 1))
+            lambda: self.recovery.return_to_export() if self.recovery.can_return_to_export() else
+            self.open_project_export(category=1))
         export_panel.export_object_table.clicked.connect(self.image_export.export_cytoplasmic_measurements)
         export_panel.activate_nuclear.clicked.connect(self.results.dashboard.activate_nuclear)
         self.context_panel.manage_sessions.clicked.connect(lambda: self.set_workflow("project"))
@@ -437,11 +438,12 @@ class DesktopWindow(QMainWindow):
                        state.normalization_changed, state.z_correction_changed,
                        state.matching_result_changed, state.matching_selection_changed, state.nuclear_association_changed,
                        state.association_review_changed, state.multi_association_changed, state.scientific_roi_changed,
-                       self.image_preparation.prepared_changed, self.context_panel.export_page.scientific_options_changed,
+                       self.image_preparation.prepared_changed, self.image_preparation.finished,
+                       self.context_panel.export_page.scientific_options_changed,
                        state.channels_changed, self.context_panel.mask_review_page.filters_edited,
                        state.inactive_session_validity_changed, state.import_status_changed,
                        self.matching_display.execution.changed, self.nuclear_panel.execution.changed, self.segmentation.status_changed,
-                       self.filtering.status_changed, self.image_export.status_changed,
+                       self.filtering.status_changed, self.image_export.status_changed, self.image_export.finished,
                        self.normalization.status_changed, self.z_correction.status_changed,
                        self.crop_workspace.status_changed):
             signal.connect(self._refresh_progress)
@@ -1062,12 +1064,21 @@ class DesktopWindow(QMainWindow):
                   quantification.get("counting_rule"))
         return (source, pair.capture()), source
 
+    def open_contextual_export(self):
+        s = self.project_state
+        key = ("session", s.active_session_id, "csv" if s.active_session.scientific_role == "nuclear" else "measurements")
+        if self.interface.presentation.association:
+            mode, owners, identity = self.recovery.selection()
+            key = ("integrated" if mode == 2 else "association", identity, "results") if identity else None
+        self.open_project_export(key)
+
     def open_project_export(self, key=None, category=0):
         self.set_workflow("export")
         self.navigation.set_subpage("scientific_results", emit=True)
         workspace = self.context_panel.export_page.workspace
         workspace.refresh()
         workspace.category.setCurrentIndex(category)
+        workspace.source_filter.setCurrentIndex(0)
         if key:
             workspace.selected.add(key)
             workspace.preset.setCurrentIndex(0)

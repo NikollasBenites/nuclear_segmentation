@@ -497,4 +497,6 @@ class ImageExportPanel(QWidget):
         for field in (self.compartment_options | self.asset_options).values():
             field.setChecked(False)
         self.clear_scientific_history()
+        if hasattr(self, "workspace"):
+            self.workspace.clear_project()
         self._update_selection_state()

@@ -184,7 +184,9 @@ def write_assets(destination, snapshot):
 
 
 def workspace_profile(workspace):
-    return dict(format="NuCytoSeg export profile", version=2, preset=workspace.preset.currentText(),
+    scope = workspace.inventory.record if workspace.inventory else {}
+    acquisition = {k: scope.get(k) for k in ("source_path", "source_sha256", "series_index", "time_index")}
+    return dict(format="NuCytoSeg export profile", version=2, preset=workspace.preset.currentText(), acquisition=acquisition,
                 selections=[list(k) for k in sorted(workspace.selected)], simple=workspace.simple.isChecked(),
                 skip_empty=workspace.skip_empty.isChecked(), orders=deepcopy(workspace.orders),
                 formats={k: list(v) for k, v in workspace.formats.items()},
@@ -249,10 +251,24 @@ def migrate_workspace_profile(window, data):
             or type(data.get("skip_empty")) is not bool or data.get("mask_version") not in {"raw", "edited", "retained"}
             or not isinstance(data.get("exchange_source"), str)):
         raise ValueError("Unsupported project export settings.")
+    recorded = data.get("acquisition")
+    if recorded is not None:
+        if not isinstance(recorded, dict):
+            raise ValueError("Invalid profile acquisition identity.")
+        source = window.project_state.original_dataset
+        if source is not None and recorded.get("source_path"):
+            same = (recorded.get("source_sha256") == source.source_sha256
+                    if recorded.get("source_sha256") and source.source_sha256 else
+                    recorded.get("source_path") == str(source.source_path))
+            if not same or (recorded.get("series_index"), recorded.get("time_index")) != (source.series_index, source.time_index):
+                raise ValueError("This source-bound profile belongs to another acquisition, series or timepoint. "
+                                 "Choose a built-in preset for this project or open the profile’s acquisition.")
     keys = data.get("selections")
     if not isinstance(keys, list) or not all(isinstance(k, list) and len(k) == 3 and
        all(isinstance(v, str) and v for v in k) and k[0] in {"session", "association", "image", "integrated"} for k in keys):
         raise ValueError("Invalid source or output identity in the project export profile.")
+    if not isinstance(data.get("orders"), dict) or not isinstance(data.get("formats"), dict):
+        raise ValueError("Expected source-specific channel orders and image formats.")
     for rep, order in data["orders"].items():
         if (not isinstance(rep, str) or not isinstance(order, list) or any(type(i) != int or i < 0 for i in order)
                 or len(set(order)) != len(order)):

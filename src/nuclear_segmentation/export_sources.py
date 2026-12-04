@@ -75,9 +75,10 @@ def _scientific(state, owner, outputs, filtering):
             raise ValueError("Apply the current filters and review the scientific ROI.")
     namespace = scientific_namespace(state, owner, None, outputs)
     _validate_scientific_tiffs(namespace)
+    namespace["mntb_roi"] = namespace["mntb_roi"].copy()
     def write(path):
         namespace["desktop_export"]["destination"] = path
-        _write_scientific_package(namespace)
+        _write_scientific_package(namespace, planned=True)
         return sorted(path.iterdir())
     return write
 
@@ -110,7 +111,8 @@ def _density_reason(owner, grid):
     q = nuclear.eligible_counting_record(owner, f.get("retained_ids", ()))
     if not owner.scientific_roi_reviewed:
         return "Review and accept this session’s scientific ROI."
-    if q is None or tuple(q.get("voxel_spacing_zyx_um", ())) != grid.spacing_zyx_um:
+    if (q is None or tuple(q.get("voxel_spacing_zyx_um", ())) != grid.spacing_zyx_um
+            or not owner.roi_grid_compatible or owner.scientific_roi is None or owner.scientific_roi.shape != grid.shape_zyx):
         return "Recalculate validated counting and positive effective sampling volume."
     return ""
 
@@ -179,10 +181,14 @@ class Inventory:
         filename = name + suffix
         meta = dict(representation=source, session_id=session_id or None, format=fmt)
         bind, reason, revision = None, "", ()
+        recovery = "normalize" if session_id else "z" if source == "corrected" else "prepare"
         try:
             inputs = self.inputs(source)
+            recovery = "outputs"
             arrays, names, reports, indexes = inputs
             meta.update(channels=list(indexes), channel_names=names, processing=reports,
+                        intensity_conversion=("per_channel_zero_to_volume_max" if fmt != "zarr" and dtype == "uint16"
+                                              else "float32 cast" if fmt != "zarr" and dtype == "float32" else "native"),
                         axes="ZCYX" if fmt == "imagej" else "CZYX",
                         shape=([len(arrays[0]), len(arrays), *arrays[0].shape[1:]] if fmt == "imagej"
                                else [len(arrays), *arrays[0].shape]),
@@ -196,7 +202,7 @@ class Inventory:
         except (ValueError, KeyError) as error:
             reason = str(error)
         self.add(("image", source, "image"), label, IMAGES, label, desc, FLUO, filename, reason, meta, revision,
-                 bind, "normalize" if session_id else "z" if source == "corrected" else "prepare",
+                 bind, recovery,
                  files=(filename + ".json",) if fmt != "zarr" and dtype != "native" else (), bundle=fmt == "zarr")
 
     def session(self, owner):
@@ -229,6 +235,9 @@ class Inventory:
                         segmentation_input=provenance)
             if kind not in ("raw", "edited"):
                 data["filter_settings"] = f.get("settings")
+                data["retained_ids"] = retained
+                if ids is not None and not invert:
+                    data["population_ids"] = list(ids)
             def bind():
                 if kind not in ("raw", "edited"):
                     validate_retained_labels(effective, f["filtered_masks"], check.input.retained_ids, grid.shape_zyx)
@@ -324,13 +333,22 @@ class Inventory:
         array = {"raw": raw, "edited": effective, "retained": retained}[s.mask_version]
         reason = measured if s.mask_version == "retained" else geometry
         source = s.source
-        data = dict(meta, representation=source, mask_version=s.mask_version)
+        data = dict(meta, representation=source, mask_version=s.mask_version,
+                    intensity_conversion="per_channel_zero_to_volume_max", fluorescence_dtype="uint16",
+                    mask_dtype="uint16", mask_axes="ZYX", mask_shape=list(self.grid.shape_zyx))
+        recovery_owner = owner.session_id
+        recovery = "segment" if geometry else "measure"
+        if not reason:
+            recovery = "prepare" if source == "prepared" else "z" if source == "corrected" else "outputs"
+            if source.startswith("normalized/"):
+                recovery, recovery_owner = "normalize", source.partition("/")[2]
         bind = None
         try:
             inputs = self.inputs(source)
             data.update(channels=list(inputs[3]), channel_names=inputs[1], processing=inputs[2])
             revision += tuple(a.__array_interface__["data"][0] for a in inputs[0])
             if not reason:
+                recovery = "outputs"
                 if s.mask_version == "retained" and max(owner.filtering_result["retained_ids"], default=0) > 65535:
                     raise ValueError("The selected mask exceeds uint16. Select an exact-ID mask TIFF.")
                 record = dict(self.record, source=self.grid.source_path, series=self.grid.series_index, time=self.grid.time_index,
@@ -343,7 +361,7 @@ class Inventory:
         self.add(("session", owner.session_id, "syglass"), owner.display_name, EXCHANGE, "syGlass TIFF exchange",
                  "Export calibrated fluorescence and integer segmentation masks for external 3D visualization and proofreading.",
                  EXTERNAL / "syGlass", name + "_syglass", reason, data, revision, bind,
-                 "measure" if measured else "prepare", files=("syglass_fluorescence.ome.tif",
+                 recovery, recovery_owner=recovery_owner, files=("syglass_fluorescence.ome.tif",
                  "syglass_fluorescence.ome.tif.json", "syglass_reference_mask.tif", "syglass_exchange.json"), bundle=True)
 
     def association(self, pair, modality):
@@ -381,14 +399,19 @@ class Inventory:
         add("results", RESULTS, modality.replace("_", "–") + " evidence",
             "Automatic and reviewed associations, object tables and population denominators. Nuclear pairs include QC and configured ratios.",
             folder, name + "_results", results_reason, bind, bundle=True,
+            recovery="count" if current and results_reason and not is_nuclear else "pair",
+            recovery_owner=pair.sessions[0] if current and results_reason and not is_nuclear else None,
             files=(export_members.nuclear_files(state, pair) if current and is_nuclear else export_members.MATCHED_FILES if not is_nuclear else ()))
         if not is_nuclear and all(owners):
             target = state.multi.source(pair.sessions[1])
             occupancy_reason = _density_reason(owners[0], self.grid)
-            if not target or not state.multi.source(pair.sessions[0]):
+            missing = not target or not state.multi.source(pair.sessions[0])
+            if missing:
                 occupancy_reason = "Current measured nuclear and cytoplasmic populations are required."
             add("occupancy", RESULTS, "Cytoplasmic volume fraction", "Retained cytoplasm inside the reference counting region.",
-                folder, name + "_occupancy", occupancy_reason, partial(_compartments, state, owners[0], target), files=("compartment_metrics.json",), bundle=True)
+                folder, name + "_occupancy", occupancy_reason, partial(_compartments, state, owners[0], target),
+                recovery="measure" if missing else "count", recovery_owner=pair.sessions[1] if not target else pair.sessions[0],
+                files=("compartment_metrics.json",), bundle=True)
         for reviewed in (False, True):
             decision = "reviewed" if reviewed else "automatic"
             snapshot = None
@@ -451,6 +474,14 @@ class Inventory:
                   *(id(state.sessions[k].quantification_result) for k in owners if k in state.sessions)), bind, "pair", bundle=True,
                  files=export_members.integrated_files(selection, statuses, selection.display.get("graph", multi_plots.RATES)))
         if reason:
+            if selection.reference in state.sessions and all(k in state.sessions for k in selection.targets) and state.multi.source(selection.reference):
+                original = self.options[("integrated", selection.association_id, "results")]
+                from dataclasses import replace
+                key = ("integrated", selection.association_id, "partial_results")
+                self.options[key] = replace(original, key=key, title="Partial multi-marker evidence",
+                    description="Published reference with incomplete component evidence. Tables identify unavailable and outdated components.",
+                    name=name + "_partial_results", reason="", recovery="",
+                    files=(), metadata=dict(original.metadata, validity="Partial component evidence"))
             return
         inputs = multi_quantification.capture(state, selection)
         by_view = {view: {label: [] for label in inputs.source.retained_ids} for view in ("automatic", "reviewed")}

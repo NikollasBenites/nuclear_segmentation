@@ -56,6 +56,7 @@ class ImagePreparationWorker(QObject):
 
 
 class ImagePreparationController(QObject):
+    finished = Signal()
     status_changed = Signal(str)
     prepared_changed = Signal(object)
 
@@ -237,6 +238,7 @@ class ImagePreparationController(QObject):
         self._worker = None
         self._job_fingerprint = None
         self.panel.preview_button.setEnabled(self.project_state.dataset_ready)
+        self.finished.emit()
 
     def clear_previews(self, *, status: bool = True) -> None:
         for layer in tuple(self.preview_layers.values()):

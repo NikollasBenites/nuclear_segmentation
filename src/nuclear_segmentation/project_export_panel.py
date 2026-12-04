@@ -4,7 +4,7 @@ from pathlib import Path
 from qtpy.QtCore import QSignalBlocker, Qt, QUrl
 from qtpy.QtGui import QDesktopServices
 from qtpy.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
-                            QLineEdit, QListWidget, QListWidgetItem, QPushButton, QTreeWidget,
+                            QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSizePolicy, QTreeWidget,
                             QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .collapsible_section import CollapsibleSection
@@ -37,7 +37,7 @@ class ProjectExportPanel(QWidget):
         self.inventory = self.preview = self.project = self.last_folder = None
         outer = QVBoxLayout(self)
         self.summary = note("Load a calibrated acquisition.")
-        outer.addWidget(self.summary)
+        self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         outer.addLayout(form)
@@ -45,6 +45,16 @@ class ProjectExportPanel(QWidget):
         self.preset = combo((s, s) for s in PRESETS)
         form.addRow("Category", self.category)
         form.addRow("Selection preset", self.preset)
+        presets = QHBoxLayout()
+        for label, save in (("Load profile…", False), ("Save profile…", True)):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, save=save: self.profile_dialog(save))
+            presets.addWidget(button)
+        form.addRow(presets)
+        self.source_filter = combo([("All project sources", None)])
+        form.addRow("Source", self.source_filter)
+        self.source_filter.currentIndexChanged.connect(self.show_options)
+
         self.list = QTreeWidget()
         self.list.setHeaderHidden(True)
         self.list.setWordWrap(True)
@@ -137,9 +147,27 @@ class ProjectExportPanel(QWidget):
         for control in (self.format, self.dtype):
             control.currentIndexChanged.connect(self.set_format)
 
+    def profile_dialog(self, save):
+        from .export_profiles import dialog
+        dialog(self.window_ref, save)
+
     def set_format(self, *args):
         self.formats[self.representation.currentData()] = (self.format.currentData(), self.dtype.currentData())
         self.refresh()
+
+    def clear_project(self):
+        if self.inventory is not None:
+            self.inventory.options.clear()
+        self.preview = self.inventory = self.project = self.last_folder = None
+        self.selected.clear()
+        self.orders.clear()
+        self.formats.clear()
+        self.list.clear()
+        self.tree.clear()
+        self.open_folder.hide()
+        self.open_manifest.hide()
+        self.message.clear()
+        self.summary.setText("Load a calibrated acquisition.")
 
     def bind(self, window):
         self.window_ref = window
@@ -167,7 +195,13 @@ class ProjectExportPanel(QWidget):
             self.selected.clear()
             self.orders.clear()
             self.formats.clear()
-            self.preview = self.last_folder = None
+            self.inventory = self.preview = self.last_folder = None
+            with QSignalBlocker(self.representation):
+                self.representation.setCurrentIndex(0)
+            with QSignalBlocker(self.mask_version):
+                self.mask_version.setCurrentIndex(0)
+            self.skip_empty.setChecked(False)
+            self.simple.setChecked(False)
             self.project = project
             self.open_folder.hide()
             self.open_manifest.hide()
@@ -184,6 +218,8 @@ class ProjectExportPanel(QWidget):
         self.dtype.setEnabled(fmt != "zarr")
         settings = ImageSettings(source=source, format="ome", pixel_type="native",
                                  mask_version=self.mask_version.currentData())
+        if self.inventory is not None:
+            self.inventory.options.clear()
         self.inventory = Inventory(state, w.image_preparation, settings, filtering=w.filtering, orders=self.orders, formats=self.formats, selected=self.selected)
         with QSignalBlocker(self.representation):
             self.representation.clear()
@@ -226,10 +262,19 @@ class ProjectExportPanel(QWidget):
         keep = self.list.currentItem()
         key = keep.data(0, USER) if keep else None
         roots = {}
+        previous_source = self.source_filter.currentData()
+        choices = {o.key[:2]: o.owner for o in self.inventory.options.values() if o.category == category}
+        with QSignalBlocker(self.source_filter):
+            self.source_filter.clear()
+            self.source_filter.addItem("All project sources", None)
+            for source, label in choices.items():
+                self.source_filter.addItem(label + " · " + source[1][:8], source)
+            if previous_source in choices:
+                self.source_filter.setCurrentIndex(self.source_filter.findData(previous_source))
         with QSignalBlocker(self.list):
             self.list.clear()
             for o in self.inventory.options.values():
-                if o.category != category:
+                if o.category != category or self.source_filter.currentData() not in (None, o.key[:2]):
                     continue
                 owner = o.key[:2]
                 if owner not in roots:
@@ -262,8 +307,17 @@ class ProjectExportPanel(QWidget):
     def describe(self, *args):
         item = self.list.currentItem()
         o = self.inventory.options.get(item.data(0, USER)) if self.inventory and item else None
-        self.detail.setText(f"{o.owner} · {o.title}\n{o.description}\n{o.reason or 'Ready'} · {o.name}" if o
-                            else "Select an output to inspect its source and requirements.")
+        if o:
+            meta = o.metadata
+            source = o.owner
+            if o.key[0] == "session":
+                source += " · " + ("geometry current" if meta["segmentation_current"] else "geometry pending")
+                source += " · " + ("measured" if meta["measurements_current"] else "measurements pending")
+                if meta["scientific_role"] == "nuclear":
+                    source += " · " + ("ROI reviewed" if meta["roi_reviewed"] else "ROI unreviewed")
+            self.detail.setText(f"{source}\n{o.description}\n{o.reason or 'Ready'} · {o.name}")
+        else:
+            self.detail.setText("Select an output to inspect its source and requirements.")
 
     def toggle(self, item, column):
         key = item.data(0, USER)
@@ -288,6 +342,7 @@ class ProjectExportPanel(QWidget):
         categories = {PRESETS[1]: CATEGORIES[:1], PRESETS[2]: CATEGORIES[3:], PRESETS[3]: CATEGORIES[1:2],
                       PRESETS[4]: CATEGORIES[2:3], PRESETS[5]: CATEGORIES}[preset]
         self.selected = {k for k, o in self.inventory.options.items() if not o.reason and o.category in categories
+                         and k[-1] != "partial_results"
                          and not (k[-1] == "edited" and "identical" in o.description)
                          and (k[-1] != "tiff" or preset == PRESETS[5])}
         self.refresh()
@@ -304,7 +359,7 @@ class ProjectExportPanel(QWidget):
         self.preview = plan(inv.options, self.selected, inv.project, inv.record, simple=self.simple.isChecked(),
                             preset=self.preset.currentText(), skip_empty=self.skip_empty.isChecked())
         pending = sum(bool(i.option.reason) for i in self.preview.items)
-        sources = list(dict.fromkeys(i.option.owner for i in self.preview.items))
+        sources = {i.option.key[:2]: i.option.owner for i in self.preview.items}
         self.tree.clear()
         nodes = {}
         def node(path):
@@ -315,12 +370,25 @@ class ProjectExportPanel(QWidget):
             return nodes[path]
         paths = {Path("export_manifest.json")}
         dynamic = False
+        volume_bytes = 0
         for item in self.preview.items:
             o = item.option
             if o.reason or item.omitted:
                 QTreeWidgetItem(self.tree, [f"{o.owner} · {o.title} · {o.reason or item.omitted}"])
                 continue
             entry = node(item.path)
+            meta = o.metadata
+            facts = [o.owner, o.title, item.path.as_posix()]
+            if meta.get("dtype") and meta.get("shape"):
+                from math import prod
+                import numpy as np
+                facts.append(f"{meta.get('axes', '')} {meta['shape']} · {meta['dtype']}")
+                volume_bytes += prod(meta["shape"]) * np.dtype(meta["dtype"]).itemsize
+            if meta.get("channel_names"):
+                facts.append("Channel order · " + ", ".join(meta["channel_names"]))
+            if meta.get("object_count") is not None:
+                facts.append(f"{meta['object_count']} objects")
+            entry.setToolTip(0, "\n".join(facts))
             if o.bundle and not o.files:
                 QTreeWidgetItem(entry, ["Writer-generated package · file count determined at export"])
                 dynamic = True
@@ -334,18 +402,17 @@ class ProjectExportPanel(QWidget):
                 path = item.path.parent / "association_class_masks.json"
                 node(path)
                 paths.add(path)
-            if o.metadata.get("object_count") is not None:
-                entry.setToolTip(0, f"{item.path} · {o.metadata['object_count']} objects · {o.metadata.get('dtype')}")
         node(Path("export_manifest.json"))
         self.tree.expandToDepth(0)
         destination = Path(self.parent_path.text()) / self.package.text()
         count = f"at least {len(paths)}" if dynamic else str(len(paths))
         self.summary.setText(f"{len(self.selected)} selected · {pending} pending · {count} planned files\n"
-                             + (", ".join(sources) + "\n" if sources else "") + str(destination))
+                             + (", ".join(sources.values()) + "\n" if sources else "") + str(destination))
+        self.summary.setToolTip(f"{destination}\nKnown uncompressed selected volume bytes: {volume_bytes:,}")
         busy = self.window_ref.image_export.busy if self.window_ref else False
         self.export.setEnabled(bool(self.selected) and not pending and not busy)
         self.ready.setVisible(bool(pending))
-        self.ready.setEnabled(pending < len(self.selected) and not busy)
+        self.ready.setEnabled(any(not i.option.reason and not i.omitted for i in self.preview.items) and not busy)
         self.remove.setVisible(bool(pending))
         if self.window_ref and hasattr(self.window_ref, "recovery"):
             recovery = self.window_ref.recovery
@@ -362,7 +429,7 @@ class ProjectExportPanel(QWidget):
         for item in self.preview.items:
             o = item.option
             if o.reason and o.recovery:
-                owner = o.key[1] if o.key[0] == "session" else o.metadata.get("session_id")
+                owner = o.recovery_owner or (o.key[1] if o.key[0] == "session" else o.metadata.get("session_id"))
                 action = o.recovery
                 if owner and owner in self.window_ref.project_state.sessions and action in ("measure", "count", "roi"):
                     session = self.window_ref.project_state.sessions[owner]
@@ -377,11 +444,6 @@ class ProjectExportPanel(QWidget):
         w = self.window_ref
         if not w._project_idle() or w._project_job or w.multi_panel.queue or not self.preview:
             return False
-        before = self.preview.signature()
-        self.refresh()
-        if self.preview.signature() != before:
-            self.message.setText("Scientific evidence changed. Inspect the updated preview and export again.")
-            return False
         try:
             if not self.parent_path.text().strip() or not self.package.text().strip():
                 raise ValueError("Choose the parent folder and enter a package name.")
@@ -391,23 +453,23 @@ class ProjectExportPanel(QWidget):
                 raise ValueError(error)
             job = capture(self.preview, Path(self.parent_path.text()) / self.package.text(), ready_only=ready_only)
         except (ValueError, KeyError, TypeError, OSError) as error:
+            self.refresh()
             self.message.setText(str(error))
             return False
         from .image_export_workspace import ImageExportWorker
         worker = ImageExportWorker(lambda: job.write(worker.progress.emit))
         worker.progress.connect(self.message.setText)
-        w.image_export._start(worker, {"project_export": True})
+        rows = [row for _, items, _, _ in job.jobs for row in items]
+        w.image_export._start(worker, {"project_export": True, "sources": len({tuple(r["source"]) for r in rows}),
+                                     "outputs": len(rows), "skipped": len(job.skipped)})
         self.setEnabled(False)
         self.message.setText("Writing selected outputs…")
         return True
 
-    def completed(self, path):
-        import json
+    def completed(self, path, details):
         self.last_folder = Path(path)
-        data = json.loads((self.last_folder / "export_manifest.json").read_text(encoding="utf-8"))
-        completed = [o for group in data["completed"] for o in group["outputs"]]
-        count = len({tuple(o["source"]) for o in completed})
-        message = f"{count} sources · {len(completed)} outputs completed · {len(data['skipped'])} skipped\n{path}"
+        message = (f"{details['sources']} sources · {details['outputs']} outputs completed · "
+                   f"{details['skipped']} skipped\n{path}")
         self.message.setText(message)
         self.open_manifest.show()
         self.open_folder.show()

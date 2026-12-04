@@ -526,7 +526,7 @@ class WorkflowRecovery:
         w, s = self.window, self.state
         _, original_owner, analysis, selection = self.export_origin
         mode, owners, association = selection
-        if all(k in s.sessions for k in owners):
+        if owners and all(k in s.sessions for k in owners):
             if mode == 2 and (owners[0], tuple(sorted(owners[1:]))) in s.multi.records:
                 s.multi.select(owners[0], owners[1:])
             elif mode == 1:

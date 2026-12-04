@@ -41,11 +41,11 @@ def _validate_scientific_tiffs(namespace):
             raise ValueError("Marker names would produce conflicting TIFF filenames.")
 
 
-def _write_scientific_package(namespace):
+def _write_scientific_package(namespace, *, planned=False):
     masks = namespace["masks"]
     export = namespace["desktop_export"]
     destination = export["destination"]
-    error = _export_folder_error(destination.parent, destination.name)
+    error = _export_folder_error(destination.parent, destination.name, check_length=not planned)
     if error:
         raise ValueError(error)
     _validate_scientific_tiffs(namespace)
@@ -93,6 +93,11 @@ def scientific_namespace(state, session, destination, outputs):
     segmentation = session.segmentation_result
     filtering = session.filtering_result
     quantification = session.quantification_result
+    if (session.scientific_role != "nuclear" or not session.segmentation_is_current or not session.filtering_is_current
+            or not session.scientific_roi_reviewed or not session.quantification_is_current or not quantification
+            or quantification.get("density_status") != "valid" or not quantification.get("roi_effective_volume_mm3", 0) > 0
+            or tuple(quantification.get("voxel_spacing_zyx_um", ())) != tuple(state.voxel_spacing_zyx_um)):
+        raise ValueError("Scientific counting requires current measured nuclei, a reviewed ROI and positive calibrated volume.")
     config = validate_config(measurement_config(state, segmentation["scientific_config"], session=session))
     masks = effective_masks(segmentation)
     roi = session.scientific_roi
@@ -272,6 +277,7 @@ class ImageExportWorker(QObject):
         else:
             self.succeeded.emit(saved)
         finally:
+            self.write = None
             self.finished.emit()
 
 
@@ -655,7 +661,7 @@ class ImageExportController(QObject):
     def _succeeded(self, path) -> None:
         details = self._pending or {}
         if details.get("project_export"):
-            self.panel.workspace.completed(path)
+            self.panel.workspace.completed(path, details)
             self.status_changed.emit("Project export completed.")
             return
         if details.get("scientific"):

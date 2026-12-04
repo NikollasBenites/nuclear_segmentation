@@ -72,6 +72,18 @@ def _write_image(path, *, arrays, record, fmt, dtype, reports, labels=None):
     return [path, path.with_name(path.name + ".json")]
 
 
+def _validate_intensities(arrays, dtype):
+    for volume in arrays:
+        if volume.dtype.kind not in "buif":
+            raise ValueError("Converted fluorescence requires real numeric intensities.")
+        if volume.dtype.kind == "f":
+            lo, hi = float(np.min(volume)), float(np.max(volume))
+            if not np.isfinite((lo, hi)).all():
+                raise ValueError("Selected fluorescence contains nonfinite intensities.")
+            if dtype == "float32" and max(abs(lo), abs(hi)) > np.finfo(np.float32).max:
+                raise ValueError("Intensity values exceed float32 range. Choose native TIFF.")
+
+
 def image_writer(inputs, record, fmt, dtype, labels=None):
     arrays, names, reports, _ = inputs
     if fmt == "zarr":
@@ -88,6 +100,7 @@ def image_writer(inputs, record, fmt, dtype, labels=None):
     else:
         if fmt not in ("ome", "imagej") or dtype not in ("uint16", "float32"):
             raise ValueError("Unsupported fluorescence format or pixel type.")
+        _validate_intensities(arrays, dtype)
         validate_tiff_layout(arrays, names, fmt, dtype)
     return partial(_write_image, arrays=arrays, record=dict(record, channels=names), fmt=fmt,
                    dtype=dtype, reports=reports, labels=labels)
@@ -96,6 +109,7 @@ def image_writer(inputs, record, fmt, dtype, labels=None):
 def exchange_writer(inputs, labels, record, source):
     arrays, names, reports, _ = inputs
     syglass_files.validate_exchange_labels(labels)
+    _validate_intensities(arrays, "uint16")
     validate_tiff_layout(arrays, names, "ome", "uint16")
     def write(path):
         path.mkdir()

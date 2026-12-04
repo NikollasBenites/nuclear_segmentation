@@ -81,7 +81,9 @@ class NuclearDashboard(QScrollArea):
 
     def navigate(self, destination, *_):
         window = self.panel.window
-        if destination in {"measurements", "ratio"}:
+        if destination == "export":
+            window.open_contextual_export()
+        elif destination in {"measurements", "ratio"}:
             window.results.dashboard_window.close()
             window.toggle_results_action.setChecked(True)
             window.results.setCurrentWidget(window.results.ratio_page if destination == "ratio"

@@ -264,3 +264,44 @@ def test_source_profile_migration_and_ngff(window_pair, qapp, tmp_path):
     np.testing.assert_array_equal(labels[0][:], owner.filtering_result["filtered_masks"])
     with pytest.raises(ValueError, match="combined OME-Zarr"):
         migrate_workspace_profile(window, dict(legacy, outputs=["ngff", "prepared"]))
+    other_timepoint = dict(profile["acquisition"], time_index=profile["acquisition"]["time_index"] + 1)
+    with pytest.raises(ValueError, match="another acquisition, series or timepoint"):
+        apply_workspace_profile(window, dict(profile, acquisition=other_timepoint))
+
+
+def test_export_uses_committed_geometry_and_keeps_completed_outputs(inputs, tmp_path, monkeypatch):
+    from nuclear_segmentation.geometry_edit import GeometryEdit
+    from test_matching_pair import filter_labels
+    state, owner, _, _ = inputs
+    publish(state, owner)
+    raw = owner.segmentation_result["masks"].copy()
+    edit = GeometryEdit(state)
+    edit.remove(500)
+    edit.commit()
+    filter_labels(state, (7,))
+    preview_edit = GeometryEdit(state)
+    preview_edit.remove(7)
+    inv = Inventory(state)
+    keys = [("session", owner.session_id, k) for k in ("raw", "edited", "excluded")]
+    preview = select(inv, keys)
+    folder = capture(preview, tmp_path / "geometry").write()
+    expected = {"raw": raw, "edited": np.where(raw == 7, raw, 0), "excluded": np.zeros_like(raw)}
+    for item in preview.items:
+        np.testing.assert_array_equal(tifffile.imread(folder / item.path), expected[item.option.key[-1]])
+
+    from nuclear_segmentation import export_sources
+    write_mask = export_sources._write_exact_tiff
+    def full_disk(path, *args):
+        if path.name.endswith("_raw.tif"):
+            raise OSError("Disk full")
+        return write_mask(path, *args)
+
+    monkeypatch.setattr(export_sources, "_write_exact_tiff", full_disk)
+    job = capture(preview, tmp_path / "partial")
+    with pytest.raises(RuntimeError, match="Disk full"):
+        job.write()
+    manifest = read_manifest(job.destination)
+    assert manifest["status"] == "failed"
+    assert [group["outputs"][0]["output"] for group in manifest["completed"]] == ["edited", "excluded"]
+    assert [group["outputs"][0]["output"] for group in manifest["failed"]] == ["raw"]
+    assert all((job.destination / f["path"]).is_file() for group in manifest["completed"] for f in group["files"])

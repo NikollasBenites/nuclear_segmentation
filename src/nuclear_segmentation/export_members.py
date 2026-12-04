@@ -12,7 +12,9 @@ def scientific_files(kind, state, session):
                       "excluded_mask_properties.csv", "z_guard_excluded_mask_properties.csv", "perinuclear_marker_metrics.csv",
                       "channel_background_estimates.csv", "filter_settings.csv", "analysis_summary.csv",
                       "mntb_density_summary.csv", "mntb_roi_by_z.csv", "mntb_density_summary.txt", "analysis_summary.txt"))
-        if any(state.z_correction_reports.get(i, {}).get("gain") is not None for i in state.z_correction_applied):
+        if any(state.z_correction_reports.get(i, {}).get("gain") is not None and
+               state.z_correction_reports[i].get("options") == state.z_correction_options.get(i)
+               for i in state.z_correction_applied):
             files.append("z_correction_profiles.csv")
     elif kind == "png":
         files.extend(("qc_volume_distribution.png", "qc_volume_sphericity.png", "qc_exclusion_reasons.png"))

@@ -1,7 +1,5 @@
 """Exercise the project package from the shell, including a real canvas under X11."""
-import csv
 import json
-import os
 
 import numpy as np
 from qtpy.QtCore import QSettings
@@ -33,8 +31,14 @@ def test_full_project_package(qapp, tmp_path):
         ref = state.active_session
         marker = state.create_session("Nuclear marker", channel_index=1)
         cyto = state.create_session("Cytoplasm", scientific_role="cytoplasmic", channel_index=1)
-        window.segmentation.runner = lambda scientific, progress: _fake_result(scientific)
-        for owner in (ref, marker, cyto):
+        other_cyto = state.create_session("Second cytoplasm", scientific_role="cytoplasmic", channel_index=0)
+        def segment(scientific, progress):
+            result = _fake_result(scientific)
+            if state.active_session is other_cyto:
+                result["masks"] = np.roll(result["masks"], 1, axis=2) * 47
+            return result
+        window.segmentation.runner = segment
+        for owner in (ref, marker, cyto, other_cyto):
             state.select_session(owner.session_id)
             run_and_measure(window, qapp)
             panel = window.context_panel.mask_review_page
@@ -63,13 +67,24 @@ def test_full_project_package(qapp, tmp_path):
             window.association_modality.setCurrentIndex(mode)
             window.open_project_export()
             assert workspace.isVisible() and window.association_modality.currentIndex() == mode
-        workspace.open_preparation()
+        workspace.selected = {("image", "original", "image"), ("image", "prepared", "image")}
+        workspace.refresh()
+        assert not workspace.export.isEnabled() and workspace.ready.isEnabled()
+        workspace.parent_path.setText(str(tmp_path))
+        workspace.package.setText("Available")
+        assert workspace.execute(True)
+        _wait(qapp, lambda: not window.image_export.busy)
+        partial = json.loads((tmp_path / "Available" / "export_manifest.json").read_text())
+        assert partial["status"] == "completed_with_skips" and len(partial["skipped"]) == 1
+        window.recovery_notice.go.click()
+        assert window.navigation.current_subpage == "multichannel_images"
         prep = window.context_panel.export_page.image_preparation_panel
         prep.channel_list.selectAll()
         prep._routes = {0: "original", 1: "normalized"}
         prep.preview_button.click()
         _wait(qapp, lambda: not window.image_preparation.busy)
-        window.open_project_export()
+        window.return_to_association.click()
+        assert window.navigation.current_subpage == "scientific_results" and len(workspace.selected) == 2
         alias = state.active_session_id
         active_layer = window.embedding.viewer.layers.selection.active
         workspace.representation.setCurrentIndex(workspace.representation.findData("prepared"))
@@ -78,7 +93,7 @@ def test_full_project_package(qapp, tmp_path):
         workspace.selected = {
             *(("session", ref.session_id, k) for k in ("csv", "pdf", "png", "raw", "edited", "retained", "excluded", "roi")),
             ("session", marker.session_id, "raw"), ("session", cyto.session_id, "measurements"),
-            ("session", cyto.session_id, "syglass"), ("image", "original", "image"), ("image", "prepared", "image"),
+            ("session", cyto.session_id, "syglass"), ("session", other_cyto.session_id, "raw"), ("image", "original", "image"), ("image", "prepared", "image"),
             ("association", nn.association_id, "results"), ("association", cyt_pair.association_id, "results"),
             ("association", cyt_pair.association_id, "occupancy"), ("integrated", integrated.association_id, "results"),
             ("association", nn.association_id, "automatic/reference/Matched"),
@@ -124,8 +139,10 @@ def test_full_project_package(qapp, tmp_path):
         density = next(folder.rglob("mntb_density_summary.csv"))
         assert density.read_bytes() == (legacy / density.name).read_bytes()
         assert next(folder.rglob("all_mask_properties.csv")).read_bytes() == (legacy / "all_mask_properties.csv").read_bytes()
-        raw = next(folder.rglob("*_raw.tif"))
-        np.testing.assert_array_equal(tifffile.imread(raw), ref.segmentation_result["masks"])
+        for item in workspace.preview.items:
+            if item.option.key[-1] == "raw":
+                session = state.sessions[item.option.key[1]]
+                np.testing.assert_array_equal(tifffile.imread(folder / item.path), session.segmentation_result["masks"])
         workspace.simple.setChecked(True)
         workspace.selected = {("session", cyto.session_id, "raw")}
         workspace.package.setText("Simple_Export")

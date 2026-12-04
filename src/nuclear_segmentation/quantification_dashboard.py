@@ -256,7 +256,7 @@ class QuantificationDashboard(QWidget):
         self.pair_actions = DashboardActions((
             ("Quality Control", "quality", lambda: window.set_workflow("quality_control")),
             ("Manual Review", "review", lambda: window.set_workflow("association_review")),
-            ("Export", "export", lambda: window.set_workflow("export")),
+            ("Export", "export", window.open_contextual_export),
         ))
         self.values = MetricGrid()
         self.exclusion_cards = MetricGrid()

@@ -43,6 +43,7 @@ class Option:
     files: tuple = ()  # Known members relative to a package, or sidecars beside a file.
     bundle: bool = False
     classification: tuple = ()
+    recovery_owner: str | None = None
 
 
 @dataclass
@@ -69,7 +70,7 @@ class Plan:
 
     def signature(self):
         return (self.project, self.grid, self.simple, self.preset, self.skip_empty,
-                [(i.record(), i.omitted, i.option.reason, i.option.revision) for i in self.items])
+                [(i.record(), i.omitted, i.option.reason, i.option.files, i.option.revision) for i in self.items])
 
 
 def plan(catalog, keys, project, grid, *, simple=False, preset=PRESETS[0], skip_empty=False):
@@ -114,13 +115,21 @@ def capture(plan, destination, *, ready_only=False):
         if o.reason or item.omitted:
             skipped.append(dict(item.record(), reason=o.reason or item.omitted))
             continue
+        if item.path.is_absolute() or ".." in item.path.parts:
+            raise ValueError("Invalid package member path.")
+        for filename in o.files:
+            if Path(filename).name != filename or len(filename.encode("utf-8")) > 255:
+                raise ValueError(f"Invalid portable filename for {o.owner}: {filename}")
         if o.classification:
             groups[item.path.parent].append(item)
         else:
-            jobs.append((item.path, [item.record()], o.bind()))
+            members = None if o.bundle and not o.files else (
+                [item.path / f for f in o.files] if o.bundle else [item.path, *(item.path.parent / f for f in o.files)])
+            jobs.append((item.path, [item.record()], o.bind(), members))
     for folder, items in groups.items():
         classes = tuple(i.option.classification for i in items)
-        jobs.append((folder, [i.record() for i in items], items[0].option.bind(classes)))
+        jobs.append((folder, [i.record() for i in items], items[0].option.bind(classes),
+                     [folder / "association_class_masks.json", *(i.path for i in items)]))
     if not jobs and (not skipped or any(i.option.reason for i in plan.items)):
         raise ValueError("Select at least one ready output.")
     return ExportJob(destination, plan.project, plan.grid, plan.simple, plan.preset,
@@ -151,7 +160,8 @@ class ExportJob:
         try:
             record["software"]["NuCytoSeg"] = version("nuclear-segmentation-app")
         except PackageNotFoundError:
-            record["software"]["NuCytoSeg"] = "unavailable"
+            from . import __version__
+            record["software"]["NuCytoSeg"] = __version__
 
         def save():
             temp = root / ".manifest.tmp"
@@ -159,12 +169,14 @@ class ExportJob:
             temp.replace(manifest)
 
         save()
-        for path, rows, writer in self.jobs:
+        for path, rows, writer, expected in self.jobs:
             try:
                 target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 progress(f"Writing {rows[0]['source_name']} · {rows[0]['title']}")
                 files = writer(target)
+                if expected is not None and {f.relative_to(root) for f in files} != set(expected):
+                    raise ValueError("The writer’s file inventory differs from the confirmed preview.")
                 entries = []
                 for f in files:
                     entries.append(dict(path=f.relative_to(root).as_posix(), file_type=f.suffix.lower()[1:] or "store member", bytes=f.stat().st_size,
