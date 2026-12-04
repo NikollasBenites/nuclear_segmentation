@@ -91,7 +91,7 @@ class MatchingTable(QAbstractTableModel):
 
 class MatchingPanel(QWidget):
     inspection_table_requested = Signal(str)
-    _default_opacity = 60
+    _default_opacity = 45
 
     def __init__(self):
         super().__init__()

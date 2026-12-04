@@ -1859,6 +1859,14 @@ class DesktopWindow(QMainWindow):
         finally:
             self._syncing_channels = False
 
+    def _apply_default_channel_opacity(self, event=None) -> None:
+        target = .35 if self.embedding.viewer.dims.ndisplay == 3 else 1.0
+        for layer in self._channel_layer_callbacks:
+            previous = layer.metadata.get("default_channel_opacity", 1.0)
+            if layer.opacity == previous:
+                layer.opacity = target
+                layer.metadata["default_channel_opacity"] = target
+
     def _connect_channel_layers(self, layers) -> None:
         self._disconnect_channel_layers()
         for layer in layers:
@@ -1872,6 +1880,9 @@ class DesktopWindow(QMainWindow):
             layer.events.name.connect(name_callback)
             layer.events.visible.connect(visible_callback)
             self._channel_layer_callbacks[layer] = (name_callback, visible_callback)
+        if self._channel_layer_callbacks:
+            self.embedding.viewer.dims.events.ndisplay.connect(self._apply_default_channel_opacity)
+            self._apply_default_channel_opacity()
 
     def _layer_channel_changed(self, layer, index: int, field: str) -> None:
         if self._syncing_channels or layer not in self.embedding.viewer.layers:
@@ -1892,6 +1903,8 @@ class DesktopWindow(QMainWindow):
             self._syncing_channels = False
 
     def _disconnect_channel_layers(self) -> None:
+        if self._channel_layer_callbacks:
+            self.embedding.viewer.dims.events.ndisplay.disconnect(self._apply_default_channel_opacity)
         for layer, callbacks in self._channel_layer_callbacks.items():
             name_callback, visible_callback = callbacks
             layer.events.name.disconnect(name_callback)

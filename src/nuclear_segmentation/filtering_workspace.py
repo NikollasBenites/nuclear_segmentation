@@ -392,7 +392,7 @@ class FilteringController(QObject):
             spacing = tuple(self.state.voxel_spacing_zyx_um)
             oy, ox = self.state.working_offset_yx
             layer = self.viewer.add_labels(
-                data, name="Live filtered masks", scale=spacing, units=("µm",) * 3, translate=(0, oy * spacing[1], ox * spacing[2]),
+                data, name="Live filtered masks", opacity=.45, scale=spacing, units=("µm",) * 3, translate=(0, oy * spacing[1], ox * spacing[2]),
                 metadata={**owner, "nucytoseg_filtered_segmentation": True},
             )
             self.filtered_layer = layer

@@ -47,6 +47,7 @@ class NuclearExplorer(QWidget):
         self.viewer = window.embedding.viewer
         self.state = window.project_state
         self.dashboard_population = None
+        self.dashboard_exact = None
         self.layers = {}
         self.shown = {}
         self.layer_key = self.pair = None
@@ -81,7 +82,7 @@ class NuclearExplorer(QWidget):
             visible = self.visibility[side] = QCheckBox(f"Show {side} masks")
             visible.setChecked(True)
             opacity = self.opacity[side] = number()
-            opacity.setValue(.65)
+            opacity.setValue(.45)
             hue = self.colors[side] = combo(["cyan", "magenta", "yellow", "lime", "white", "orange"])
             hue.setCurrentText(color)
             layout.addRow(visible)
@@ -207,7 +208,7 @@ class NuclearExplorer(QWidget):
             if not any((filtered, self.classes.currentIndex(), self.review.currentIndex())):
                 self.by_side[opposite] = set(pair.result[opposite])
         if current and self.dashboard_population is not None:
-            side, ids = self.dashboard_population
+            side, ids, *views = self.dashboard_population
             if side == "both":
                 self.links = edges
                 self.by_side = {s: set(pair.result[s]) for s in SIDES}
@@ -215,6 +216,16 @@ class NuclearExplorer(QWidget):
                 opposite = "target" if side == "reference" else "reference"
                 self.links = [e for e in edges if e[side + "_id"] in ids]
                 self.by_side = {side: ids, opposite: {e[opposite + "_id"] for e in self.links}}
+                if views == ["Reviewed"] and self.dashboard_exact is None:
+                    field = "reviewed_target_id"
+                    self.by_side[opposite] = {
+                        row[field] if side == "reference" else row["label_id"]
+                        for row in objects["reference"] if row[field] is not None
+                        and (row["label_id"] if side == "reference" else row[field]) in ids
+                    }
+            rows = [r for r in objects[self.side] if r["label_id"] in self.by_side[self.side]]
+        if current and self.dashboard_exact is not None:
+            self.by_side = self.dashboard_exact
             rows = [r for r in objects[self.side] if r["label_id"] in self.by_side[self.side]]
         selection = pair.display.get(self.side + "_id") if pair else None
         choices(self.objects, ((f"#{r['label_id']} · {r['classification']}", r["label_id"]) for r in rows), selection)
@@ -223,13 +234,13 @@ class NuclearExplorer(QWidget):
     def _select(self):
         label = self.objects.currentData()
         side, opposite = self.side, SIDES[1-self.direction.currentIndex()]
-        if self.pair and label is not None and self.dashboard_population is None:
+        if self.pair and label is not None and self.dashboard_population is None and self.dashboard_exact is None:
             self.pair.display[side + "_id"] = label
         self.edges = [e for e in self.links if e[side + "_id"] == label]
         choices(self.candidates, ((f"#{e[opposite+'_id']} · IoU {e['iou']:.3f}", e[opposite+"_id"]) for e in self.edges),
                 self.candidates.currentData())
         allowed = dict(self.by_side)
-        if self.isolate.isChecked() and self.dashboard_population is None:
+        if self.isolate.isChecked() and self.dashboard_population is None and self.dashboard_exact is None:
             allowed = {side: {label} if label is not None else set(), opposite: {e[opposite+"_id"] for e in self.edges}}
         for role, layer in self.layers.items():
             color = self.colors[role].currentText()

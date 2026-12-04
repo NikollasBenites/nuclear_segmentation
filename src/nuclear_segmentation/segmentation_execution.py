@@ -307,7 +307,7 @@ class SegmentationController(QObject):
                 spacing = tuple(state.voxel_spacing_zyx_um)
                 offset_y, offset_x = state.working_offset_yx
                 self._result_layer = self.viewer.add_labels(
-                    result["masks"], name=self._result_layer_name(current), scale=spacing, units=("µm",) * 3,
+                    result["masks"], name=self._result_layer_name(current), scale=spacing, opacity=.45, units=("µm",) * 3,
                     translate=(0.0, offset_y * spacing[1], offset_x * spacing[2]),
                     metadata={**state.mask_layer_metadata(), "nucytoseg_raw_segmentation": True,
                               "session_display_name": state.active_session.display_name},
@@ -368,7 +368,7 @@ class SegmentationController(QObject):
             title = "Filtered — Before Editing (Historical)"
             metadata = {"nucytoseg_before_editing": True, "source_geometry_revision": record["source_revision"]}
         layer = self.viewer.add_labels(
-            data, name=f"{state.active_session.display_name} · {title}", visible=False,
+            data, name=f"{state.active_session.display_name} · {title}", visible=False, opacity=.45,
             scale=self.result_layer.scale, translate=self.result_layer.translate, units=self.result_layer.units,
             metadata={**state.mask_layer_metadata(), **metadata},
         )

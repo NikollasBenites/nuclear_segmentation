@@ -11,7 +11,7 @@ from .matching_execution import NuclearExecution
 from .nuclear_explorer import NuclearExplorer, choices, combo, number
 from .nuclear_matching import NuclearSettings
 from .nuclear_pairs import REVIEW_ACTIONS, SIDES, latest_reviews
-from .nuclear_quantification import quantify, review_status
+from .nuclear_quantification import review_status
 from .visual_components import action, note
 
 
@@ -89,13 +89,10 @@ class NuclearPanel(QWidget):
         self.explorer.selection_changed.connect(self.present_review)
         self.explorer.candidates.currentIndexChanged.connect(self.present_review)
         form = self.section("quant", "Association quantification")
-        self.summary = note()
-        form.addRow(self.summary)
         self.show_results = action("Show association dashboard", "bars")
         self.show_results.clicked.connect(self.open_dashboard)
         form.addRow(self.show_results)
         self.dashboard = NuclearDashboard(self)
-        self.summary_key = None
         self.qc = NuclearQC(window)
         form = self.section("qc", "Nuclear quality control")
         form.addRow(self.qc)
@@ -202,14 +199,7 @@ class NuclearPanel(QWidget):
                  if k in self.state.sessions else "Select session" for k in registry.selected]
         context = "Nuclear–Nuclear · " + " → ".join(names) + " · " + status
         if self.stage == "quantification":
-            reference = self.state.sessions.get(registry.selected[0])
-            key = (pair.association_id, id(pair.result), len(pair.reviews),
-                   id(reference.quantification_result), reference.quantification_is_current,
-                   reference.scientific_roi_reviewed) if current else None
-            if key != self.summary_key or not current:
-                self.summarize(pair if current else None)
-                self.summary_key = key
-            self.dashboard.bind(pair if current else None, context, self.summary.text())
+            self.dashboard.bind(pair, names, status, current)
         if self.stage == "quality_control":
             self.qc.bind(pair if current else None, context)
         self.export.setEnabled(current and not self.window.image_export.busy)
@@ -218,70 +208,6 @@ class NuclearPanel(QWidget):
             self.export_note.clear()
         if not current:
             self.export_note.setText(status)
-
-    def summarize(self, pair):
-        if not pair:
-            self.summary.setText("Run current nuclear matching for the selected pair.")
-            return
-        totals = quantify(self.state, pair)
-        lines = []
-        for side in SIDES:
-            pop = totals[side]
-            n = pop["total"]
-            counts = pop["automatic_counts"]
-            lines.append(f"{side.title()} · {n} retained nuclei")
-            lines.append(" · ".join(f"{c} {v}" for c, v in counts.items()))
-            for name, top in (("Automatic", counts["Matched"]), ("Explicitly reviewed", pop["reviewed_matched"])):
-                percent = f"{100*top/n:.1f}%" if n else "unavailable"
-                lines.append(f"{name} associated · {top}/{n} {side} nuclei ({percent})")
-            volume = pop["volume_um3"]
-            if volume["count"]:
-                lines.append(f"Median {side} volume · {volume['median']:.4g} µm³")
-            for column, distribution in pop["intensity_distributions"].items():
-                if distribution["count"]:
-                    lines.append(f"{column} · median {distribution['median']:.4g} ({distribution['count']} objects)")
-        lines.append("Reference review · " + ", ".join(f"{k} {v}" for k,v in totals["review_counts_reference"].items()))
-        for metric, distribution in totals["all_intersecting_candidates"].items():
-            if distribution["count"]:
-                lines.append(f"All intersections · median {metric} {distribution['median']:.4g}")
-        from .nuclear_matching_plots import NuclearMatchingPlotData
-        from .nuclear_quantification import object_rows, _distribution
-        data = NuclearMatchingPlotData(object_rows(pair), pair.result["candidates"], pair.evidence["settings"])
-        for side in SIDES:
-            properties = self.state.sessions[pair.sessions[SIDES.index(side)]].filtering_result.get("properties")
-            for name, members in data.groups(side, "Automatic").items():
-                if not members:
-                    continue
-                distribution = _distribution([r["volume_um3"] for r in members])
-                lines.append(f"{side.title()} · {name} · n={len(members)} · median volume "
-                             f"{distribution['median']:.4g} µm³")
-                if properties is not None:
-                    selected = properties.reindex([r["label_id"] for r in members])
-                    for column in totals[side]["intensity_distributions"]:
-                        import numpy as np
-                        values = selected[column].dropna()
-                        values = values[np.isfinite(values)]
-                        if len(values):
-                            lines.append(f"{side.title()} · {name} · {column} median {values.median():.4g} (n={len(values)})")
-        for view in ("Automatic", "Reviewed"):
-            edges = data.edges("Accepted", view)
-            for field in ("iou", "dice", "reference_fraction", "target_fraction", "distance_um", "volume_similarity"):
-                values = [(min(e["volume_ratio"], 1/e["volume_ratio"]) if field == "volume_similarity" else e[field])
-                          for e in edges]
-                stats = _distribution(values)
-                if values:
-                    lines.append(f"{view} accepted · {field} median {stats['median']:.4g} "
-                                 f"(Q1–Q3 {stats['q1']:.4g}–{stats['q3']:.4g}, n={len(values)})")
-        density = totals["reference_density"]
-        if density:
-            ref = totals["reference"]
-            lines.append(f"Counting eligible · {ref['total']} reference nuclei · "
-                         f"{ref['automatic_counts']['Matched']} automatically associated · "
-                         f"{ref['reviewed_matched']} explicitly associated · {density['effective_volume_mm3']:.5g} mm³")
-            lines.append(f"Reviewed associated density · {density['reviewed_per_mm3']:.4g} /mm³")
-        lines.append(f"Automatic associated density · {density['automatic_per_mm3']:.4g} /mm³" if density else
-                     "Density unavailable · a verified eligible reference count and sampling volume are required.")
-        self.summary.setText("\n".join(lines))
 
     def review_object(self):
         ex = self.explorer

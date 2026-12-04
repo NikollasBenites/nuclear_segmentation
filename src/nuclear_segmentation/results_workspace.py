@@ -289,6 +289,8 @@ class ResultsWorkspace(QTabWidget):
         self.dashboard_return.hide()
         self.dashboard.detach.clicked.connect(self.toggle_dashboard)
         self.dashboard.expand.clicked.connect(self.orthogonal._toggle_height)
+        graph_controls.insertWidget(1, self.dashboard.reasons)
+        self.dashboard.reasons.hide()
         page("dashboard", TITLE, self.dashboard_page, "quantification pair_selection")
         page("nuclear_dashboard", "Nuclear association dashboard", window.nuclear_panel.dashboard, "quantification")
         page("multi_dashboard", "Multi-marker dashboard", window.multi_panel.dashboard, "quantification")
@@ -340,6 +342,10 @@ class ResultsWorkspace(QTabWidget):
 
     def refresh(self, *args):
         state = self.window.project_state
+        presentation = self.window.interface.presentation
+        state = self.window.project_state
+        self.dashboard.refresh_reasons(self.stage == "quality_control" and presentation.association
+                                       and not (state.nuclear_pairs.modality or state.multi.modality))
         self.refresh_nuclear_table()
         frame = (state.filtering_result or {}).get("properties") if state.filtering_is_current else None
         self.measurement_model.set_frame(frame)
