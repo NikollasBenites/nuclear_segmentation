@@ -12,6 +12,8 @@ In **Association Analysis**, choose **Nuclear–Nuclear Association** to compare
 
 Open **Export → Project Export Workspace** from any session or association. In **Segmentation & Association Masks**, select the owning pair, decision view, side and classes. Multiple sessions, associations, scientific reports, images and exchanges can share one preview and package. [Project export guide](docs/project-export.md)
 
+Use **Manage Segmentation Sessions** from Project, the application header or the Tools menu to open, rename or remove a session. Deletion previews the affected scientific records and associations. The original nuclear session is required for native checkpoint compatibility. [Segmentation session guide](docs/segmentation-sessions.md)
+
 Each file contains whole retained objects on the calibrated working grid. Background is zero. Empty classes produce all-zero stacks. Files use uint16 when every exported ID fits and preserve wider integer IDs otherwise. The accompanying `association_class_masks.json` identifies the sessions, matching settings, crop origin, class membership and IDs shared between files.
 
 - For nuclear–nuclear pairs, automatic reference and target classes follow the corresponding object tables. Reviewed references retain each explicit review state. Targets are grouped as Matched or No reviewed link.
