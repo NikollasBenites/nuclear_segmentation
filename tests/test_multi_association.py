@@ -196,6 +196,15 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     second = panel.graphs[1]
     second.graph.setCurrentText(multi_plots.VOLUME)
     second.bins.setValue(13)
+    second.file_format.setCurrentText("SVG")
+    second.dpi.setValue(180)
+    assert panel.graphs[0].file_format.currentText() == "PNG" and panel.graphs[0].dpi.value() == 300
+    from qtpy.QtWidgets import QFileDialog
+    with monkeypatch.context() as patch:
+        figure_path = tmp_path / "comparison.svg"
+        patch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(figure_path), "SVG"))
+        second.save.click()
+        assert "<svg" in figure_path.read_text()
     assert second.canvas.figure.axes and panel.graph.currentText() == multi_plots.COMBINATIONS
     window.set_workflow("export")
     out = tmp_path / "integrated export"
@@ -220,6 +229,7 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     reopened = state.multi.active
     assert reopened.custom_name == "Marker survey"
     assert reopened.display["comparison_graph"]["bins"] == 13
+    assert reopened.display["comparison_graph"]["figure_export"] == {"format": "SVG", "dpi": 180}
     assert reopened.association_id == selection.association_id
     again = integrate(state, reopened)
     assert again.patterns("automatic") == {("Associated",) * 3: [1]}
