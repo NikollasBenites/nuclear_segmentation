@@ -258,6 +258,10 @@ def test_source_profile_migration_and_ngff(window_pair, qapp, tmp_path):
     job = capture(p.preview, tmp_path / "ngff")
     folder = job.write()
     store = next(folder.rglob("*.ome.zarr"))
+    members = [f for group in read_manifest(folder)["completed"] for f in group["files"]
+               if ".ome.zarr/" in f["path"]]
+    assert {f["file_type"] for f in members} == {"Zarr metadata", "Zarr chunk"}
+    assert all((f["file_type"] == "Zarr metadata") == Path(f["path"]).name.startswith(".") for f in members)
     images, _ = open_levels(store)
     labels, _ = open_levels(store, "labels/nuclear")
     np.testing.assert_array_equal(images[0][:], state.working_dataset.data_czyx)

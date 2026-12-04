@@ -179,7 +179,11 @@ class ExportJob:
                     raise ValueError("The writer’s file inventory differs from the confirmed preview.")
                 entries = []
                 for f in files:
-                    entries.append(dict(path=f.relative_to(root).as_posix(), file_type=f.suffix.lower()[1:] or "store member", bytes=f.stat().st_size,
+                    relative = f.relative_to(root)
+                    file_type = f.suffix.lower()[1:] or "file"
+                    if any(part.endswith(".zarr") for part in relative.parts[:-1]):
+                        file_type = "Zarr metadata" if f.name.startswith(".") else "Zarr chunk"
+                    entries.append(dict(path=relative.as_posix(), file_type=file_type, bytes=f.stat().st_size,
                                         sha256=file_sha256(f)))
                 record["completed"].append(dict(outputs=rows, files=entries))
                 save()
