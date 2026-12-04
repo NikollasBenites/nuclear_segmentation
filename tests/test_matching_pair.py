@@ -357,8 +357,14 @@ def test_inactive_session_invalidation_and_project_lifecycle(window_pair):
     assert window.matching_display.layers == layers
     assert state.matching_pair.is_current(token)
 
-    # Renaming an inactive source keeps stable mask identity but changes measurement columns.
+    # Display names preserve published measurements and pair identity.
     state.update_channel(0, name="New source label")
+    assert cyto.segmentation_is_current and cyto.filtering_is_current
+    assert window.matching_display.layers == layers and state.matching_pair.is_current(token)
+
+    # A measurement invalidation withdraws evidence even for an inactive session.
+    for session in (nuclear, cyto):
+        state._invalidate_session(session, "Measurement input changed", masks=False)
     assert cyto.segmentation_is_current and not cyto.filtering_is_current
     assert state.active_session is unrelated
     assert not window.matching_display.layers
@@ -400,7 +406,7 @@ def test_inactive_session_invalidation_and_project_lifecycle(window_pair):
     panel = choose_in_panel(window, nuclear, cyto)
     assert panel.show_inputs.isEnabled() and not window.matching_display.layers
     panel.show_inputs.click()
-    assert all(layer.visible and layer.opacity == .60 for layer in window.matching_display.layers.values())
+    assert all(layer.visible and layer.opacity == .45 for layer in window.matching_display.layers.values())
     panel.visibility["cytoplasmic"].setChecked(False)
     panel.opacity["nuclear"].setValue(25)
     window.set_workflow("proofreading")
@@ -412,7 +418,7 @@ def test_inactive_session_invalidation_and_project_lifecycle(window_pair):
     panel = choose_in_panel(window, nuclear, cyto)
     assert panel.show_inputs.isEnabled() and not window.matching_display.layers
     panel.show_inputs.click()
-    assert all(layer.visible and layer.opacity == .60 for layer in window.matching_display.layers.values())
+    assert all(layer.visible and layer.opacity == .45 for layer in window.matching_display.layers.values())
 
 
 def test_measured_pair_can_be_reselected_after_checkpoint(project, tmp_path):

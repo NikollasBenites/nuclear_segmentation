@@ -270,12 +270,20 @@ def test_default_channel_change_preserves_explicit_sources(project):
     assert nuclear.configured_channel_index == 0
     assert revisions(cyto) == previous and cyto.filtering_is_current
     state.update_channel(0, name="DNA")
-    assert cyto.segmentation_is_current and not cyto.filtering_is_current
-    assert window.filtering.calculate()
-    _wait(app, lambda: not window.filtering.busy)
-    assert not state.filtering_is_current
-    assert "Review incompatible filters" in window.filtering.working_status
+    assert cyto.segmentation_is_current and cyto.filtering_is_current
+    assert revisions(cyto) == previous
+    assert "mean_intensity_DAPI" in cyto.filtering_result["properties"]
+    controls = window.context_panel.mask_review_page
+    controls.intensity_master.setChecked(True)
+    _, enabled, *_ = controls.intensity_controls[0]
+    enabled.setChecked(True)
+    _wait(app, lambda: not controls._filter_timer.isActive())
+    before_filter = cyto.filtering_result["settings"]["intensity_filters"]["DAPI"]
+    before_ids = cyto.filtering_result["retained_ids"]
     measure(window, app)
+    after_filter = cyto.filtering_result["settings"]["intensity_filters"]["DNA"]
+    assert after_filter == dict(before_filter, column="mean_intensity_DNA")
+    assert cyto.filtering_result["retained_ids"] == before_ids
     assert "mean_intensity_DNA" in cyto.filtering_result["properties"]
     assert "mean_intensity_DAPI" not in cyto.filtering_result["properties"]
     assert cyto.segmentation_result["scientific_config"]["CHANNELS"][0]["name"] == "DAPI"

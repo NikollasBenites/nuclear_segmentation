@@ -640,3 +640,13 @@ The [nuclear QC and dashboard guide](docs/nuclear-refinement.md) describes graph
 The [multi-marker workflow](docs/multi-marker-association.md) covers common-reference selection, component review, integrated graph populations, native v4 checkpoints and scientific export.
 
 See the [implementation and validation report](docs/association-refinement-validation.md) for the tested revisions, results, limitations and manual acceptance procedure.
+
+### Association dashboards and fluorescence ratios
+
+The Nuclear–Nuclear and Nuclear–Cytoplasmic Results dashboards show retained populations,
+clickable Automatic and Reviewed classifications, quantitative outcomes, and collapsible
+sampling provenance. In a Nuclear–Nuclear project, open **Fluorescence Ratio** to
+configure per-assignment channel ratios, browse observations, and export data and
+quality-control figures for both outcome views. See the
+[association and fluorescence ratio guide](docs/nuclear-association.md) for measurement
+sources, statistics, export fields, and scientific interpretation.

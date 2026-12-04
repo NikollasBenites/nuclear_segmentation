@@ -135,13 +135,12 @@ def test_selected_pair_guard_counts_and_explicit_nuclear_recovery(project, monke
         prompts.append((title, text))
         return decision
     monkeypatch.setattr(QMessageBox, "question", choose)
-    selector = dashboard.selectors["cytoplasmic"]
+    w.set_workflow("pair_selection")
+    selector = w.context_panel.matching_page.selectors["cytoplasmic"]
     selector.setCurrentIndex(selector.findData(alternate.session_id))
-    dashboard.select_pair("cytoplasmic")
     assert pair.current_result is result and selector.currentData() == cyto.session_id
     decision = QMessageBox.StandardButton.Yes
     selector.setCurrentIndex(selector.findData(alternate.session_id))
-    dashboard.select_pair("cytoplasmic")
     assert len(prompts) == 2 and all("Manual decision history" in text for _, text in prompts)
     assert state.matching_pair.session_id("cytoplasmic") == alternate.session_id
     assert w.context_panel.matching_page.selectors["cytoplasmic"].currentData() == alternate.session_id

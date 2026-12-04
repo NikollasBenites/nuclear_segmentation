@@ -97,26 +97,27 @@ def test_pair_cards_share_exact_populations_with_matching(window_pair, qapp):
     window._show_dashboard()
     dashboard = window.results.dashboard
     display = window.matching_display
-    classification = dashboard.pair_grids["classification"]
-    match = card(classification, "MATCH")
+    match = dashboard.outcomes.buttons["Nuclei", "Matched"]
     match.click()
     assert window.navigation.current_workflow == "quantification" and display.layers
     ids = {row.nuclear_id for row in result.nuclei if row.auto_class == "MATCH"}
     assert display.dashboard_scope.nuclei == ids
     assert {row[0] for row in panel.candidate_explorer.objects.model().rows} == ids
     assert control.criteria.classes == {"MATCH"}
-    assert card(dashboard.pair_grids["quantification"], "Matched nuclei").isChecked()
+    assert match.isChecked()
     control.dim.setValue(17)
-    assert card(classification, "MATCH") is match and match.isChecked()
+    assert dashboard.outcomes.buttons["Nuclei", "Matched"] is match and match.isChecked()
     match.click()
     assert control.criteria == before and control.mode.currentData() == "dim" and control.dim.value() == 17
 
-    reasons = dashboard.pair_grids["reasons"]
-    card(reasons, "Below minimum overlap").click()
+    window.set_workflow("quality_control")
+    dashboard.reasons.set_expanded(True)
+    dashboard.reason_table.buttons["No-match nuclei", "Below minimum overlap"].click()
     assert display.dashboard_scope.nuclei == {row.nuclear_id for row in result.nuclei
                                              if row.classification_reason == "BELOW_MINIMUM_OVERLAP"}
-    card(reasons, "Zero overlap").click()
+    dashboard.reason_table.buttons["No-match nuclei", "Zero overlap"].click()
     assert not display.dashboard_scope.nuclei and not panel.candidate_explorer.objects.model().rows
+    window.set_workflow("quantification")
     card(dashboard.pair_grids["overview"], "Nuclei classified").click()
     assert display.dashboard_scope.nuclei == set(result.statistics.nuclear_voxels)
     card(dashboard.pair_grids["overview"], "Retained cytoplasmic objects").click()
@@ -124,10 +125,11 @@ def test_pair_cards_share_exact_populations_with_matching(window_pair, qapp):
     assert {row[0] for row in panel.explorer.objects.model().rows} == set(result.associations)
     control.cytoplasmic.setCurrentIndex(0)
     assert display.dashboard_scope is None and not control.cytoplasmic.currentData()
-    card(dashboard.pair_grids["overview"], "Eligible nuclei").click()
+    dashboard.sampling.set_expanded(True)
+    card(dashboard.sampling_values, "Eligible nuclei").click()
     assert display.dashboard_scope.nuclei == set(state.quantification_result["retained_mask_ids"])
     dashboard.interpretation.setCurrentText("Reviewed")
-    card(classification, "Matched").click()
+    dashboard.outcomes.buttons["Nuclei", "Matched"].click()
     assert display.dashboard_scope.nuclei == {2, 7}
     card(dashboard.pair_grids["multiple"], "Multiple associations").click()
     assert display.dashboard_scope.nuclei == {2, 7} and display.dashboard_scope.cytoplasmic == {99}

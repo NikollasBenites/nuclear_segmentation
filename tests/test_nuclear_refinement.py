@@ -90,10 +90,10 @@ def test_header_cards_and_graph_switching(project):
     assert state.nuclear_pairs.current(pair)
     window.set_workflow("matching")
     window.set_workflow("quantification")
-    assert window.results.currentWidget() is panel.dashboard
+    assert window.results.currentWidget() is window.results.nuclear_dashboard_page
     panel.dashboard.cards.cards[1].click()
     assert panel.explorer.shown["reference"] == {7}
-    assert "Display-only" in panel.dashboard.status.text()
+    assert "Display filter" in panel.dashboard.status.text()
     panel.dashboard.reset.click()
     assert panel.explorer.shown == {"reference": {7}, "target": {7}}
     window.set_workflow("quality_control")

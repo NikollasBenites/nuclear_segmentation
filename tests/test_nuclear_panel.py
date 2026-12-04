@@ -9,9 +9,12 @@ from qtpy.QtTest import QTest
 
 from nuclear_segmentation.desktop_window import DesktopWindow
 from nuclear_segmentation.geometry_edit import GeometryEdit
+from nuclear_segmentation.nuclear_fluorescence_ratio import RatioConfiguration, current_result
+from nuclear_segmentation.nuclear_ratio_plots import DISTRIBUTION
 from test_mask_review_gui import qapp
-from test_matching_pair import choose_in_panel, publish
+from test_matching_pair import choose_in_panel, publish, window_pair
 from test_native_project import project, save, open_saved, _wait
+from test_nuclear_pairs import calculate
 from test_desktop_normalization import _dataset
 from test_cellpose_execution import _fake_result
 from test_session_validity import run_and_measure
@@ -129,10 +132,19 @@ def test_native_checkpoint_and_export_worker(project,tmp_path,monkeypatch):
     panel = select(window,ref,target)
     run(window,app)
     state.nuclear_pairs.decide(1,"Confirm",comment="Checkpoint")
-    before = state.nuclear_pairs.active.association_id
+    saved_pair = state.nuclear_pairs.active
+    window.set_workflow("quantification")
+    window.results.ratio_measurements.apply.click()
+    assert saved_pair.ratio_configuration == RatioConfiguration(1, 0)
+    window.results.ratio_measurements.view.setCurrentText("Reviewed")
+    saved_pair.display["qc_options"] = {DISTRIBUTION: {"bins": 12, "view": "Reviewed"}}
+    before = saved_pair.association_id
     state.nuclear_pairs.select(target.session_id, ref.session_id)
     run(window,app)
     state.nuclear_pairs.select(ref.session_id, target.session_id)
+    state.update_channel(1, name="Renamed target channel")
+    assert state.nuclear_pairs.current(saved_pair)
+    assert current_result(state, saved_pair).rows("Reviewed", state.channels)[0]["numerator_channel_name"] == "Renamed target channel"
     save(window,app)
     assert json.loads((folder/"project.json").read_text())["version"] == 3
     assert window.close_project(confirm=False)
@@ -147,9 +159,27 @@ def test_native_checkpoint_and_export_worker(project,tmp_path,monkeypatch):
     assert pair.reviews[-1]["comment"] == "Checkpoint"
     window.set_workflow("matching")
     window.set_workflow("quantification")
-    assert "1/1 reference" in panel.summary.text()
+    assert panel.dashboard.outcomes.buttons["Reference", "Matched"].text() == "1 · 100.0%"
+    assert ("Target", "Not reviewed") not in panel.dashboard.outcomes.buttons
+    assert pair.ratio_configuration == RatioConfiguration(1, 0)
+    assert current_result(state, pair).summaries["Reviewed"]["valid"] == 1
+    window.results.setCurrentWidget(window.results.ratio_page)
+    app.processEvents()
+    measurements = window.results.ratio_measurements
+    measurements.inspect(measurements.table.model().index(0, 0))
+    assert panel.explorer.shown == {"reference": {1}, "target": {1}}
+    assert pair.reviews[-1]["comment"] == "Checkpoint"
+    measurements.reset.click()
     window.set_workflow("quality_control")
     assert len(panel.qc_canvas.figure.axes) == 2
+    panel.qc.kind.setCurrentText(DISTRIBUTION)
+    assert panel.qc.controls["bins"].value() == 12
+    assert panel.qc.controls["view"].currentText() == "Reviewed"
+    artist = next(iter(panel.qc.ratio_picks))
+    panel.qc.pick_ratio(SimpleNamespace(artist=artist, mouseevent=SimpleNamespace(button=1)))
+    assert panel.explorer.shown == {"reference": {1}, "target": {1}}
+    panel.qc.reset.click()
+    assert panel.explorer.dashboard_exact is None
     window.set_workflow("export")
     destination = tmp_path/"export"
     monkeypatch.setattr("nuclear_segmentation.image_export_workspace._choose_export_destination",
@@ -162,6 +192,14 @@ def test_native_checkpoint_and_export_worker(project,tmp_path,monkeypatch):
         assert (row["reference_session_id"], row["target_session_id"]) == (ref.session_id, target.session_id)
         assert row["association_id"] == before and row["association_type"] == "nuclear_nuclear"
     assert json.loads((destination/"nuclear_nuclear_provenance.json").read_text())["association_id"] == before
+    summary = json.loads((destination/"nuclear_nuclear_fluorescence_ratio_summary.json").read_text())
+    with (destination/"nuclear_nuclear_fluorescence_ratios.csv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert {row["outcome_view"] for row in rows} == {"Automatic", "Reviewed"}
+    for row in rows:
+        assert float(row["ratio"]) == summary["summaries"][row["outcome_view"]]["median"]
+    assert len(list(destination.glob("*automatic*.png"))) == 5
+    assert len(list(destination.glob("*reviewed*.svg"))) == 5
 
 
 def test_interrupted_schema_promotion_preserves_previous_archive(project, tmp_path, monkeypatch):
@@ -191,3 +229,42 @@ def test_interrupted_schema_promotion_preserves_previous_archive(project, tmp_pa
     assert not warnings
     assert window.project_state.nuclear_pairs.selected == (None, None)
     assert not window.project_state.nuclear_pairs.modality
+
+
+def test_dashboard_denominators_pair_switch_empty_and_stale(window_pair):
+    from dataclasses import replace
+
+    window, _ = window_pair
+    state = window.project_state
+    ref = state.create_session("Reference", channel_index=0)
+    target = state.create_session("Target", channel_index=1)
+    empty = state.create_session("Empty target", channel_index=1)
+    for owner, ids in ((ref, (7, 500)), (target, (7,)), (empty, ())):
+        publish(state, owner, retained=ids, window=window)
+    panel = select(window, ref, target)
+    registry = state.nuclear_pairs
+    pair = calculate(registry)
+    window.set_workflow("quantification")
+    dashboard = panel.dashboard
+    buttons = dashboard.outcomes.buttons
+    assert buttons["Reference", "Matched"].text() == "1 · 50.0%"
+    assert buttons["Target", "Matched"].text() == "1 · 100.0%"
+    assert buttons["Target", "Unmatched"].text() == "0 · 0.0%"
+    buttons["Reference", "Matched"].click()
+    assert panel.explorer.shown == {"reference": {7}, "target": {7}}
+    dashboard.reset.click()
+    assert panel.explorer.shown == {"reference": {7, 500}, "target": {7}}
+    registry.decide(7, "Confirm")
+    registry.configure(replace(pair.settings, min_iou=.75))
+    assert dashboard.results.isHidden()
+    calculate(registry)
+    dashboard.view.setCurrentText("Reviewed")
+    buttons = dashboard.outcomes.buttons
+    assert buttons["Reference", "Requires review"].text() == "1 · 50.0%"
+    assert ("Target", "Requires review") not in buttons
+    registry.select(ref.session_id, empty.session_id)
+    calculate(registry)
+    buttons = dashboard.outcomes.buttons
+    assert dashboard.view.currentText() == "Automatic"
+    assert buttons["Reference", "Unmatched"].text() == "2 · 100.0%"
+    assert buttons["Target", "Unmatched"].text() == "0 · —"

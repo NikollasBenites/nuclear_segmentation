@@ -59,3 +59,102 @@ Projects with nuclear association state use native manifest version 3 and a vers
 * `nuclear_quantification.py` provides population summaries and export snapshots. `nuclear_checkpoint.py` handles versioned records and restore validation.
 
 For a future multi-marker analysis, join pair records by common reference session ID, reference label ID and compatible source revisions. Use the association ID, algorithm version and decision provenance to identify each input. Independently verify counting eligibility for the combined population. Phase 1 exports pairwise evidence only.
+
+## Association dashboards
+
+Choose the ordered association pair in **Pair Selection**. The Results dashboard shows
+the selected sessions and acquisition channels, the state of the association result,
+the two retained populations, and the outcome proportions. Each outcome count is an
+inspection control that displays the corresponding masks and their counterparts.
+**Reset** restores the full display. These controls affect only the viewer.
+
+Automatic shows the published classifications. Reviewed shows explicit current
+decisions for reference nuclei, including rejection, unresolved, stale and unreviewed
+states. The target column reports matched targets and targets with no reviewed link.
+Each column uses its own retained population as denominator. A count of zero is a
+measured result. An em dash denotes an inapplicable cell or an undefined percentage.
+Review progress counts explicit current decisions, including unresolved decisions.
+
+The Nuclear–Cytoplasmic dashboard uses classified nuclei for its outcome percentages.
+Multiple associations report shared cytoplasmic objects and the nuclei involved as
+a diagnostic observation. They do not establish segmentation error. Inspect No-match
+Reasons in **Quality Control** and open **Compartment Measurements** from Results.
+Sampling Details lists the eligible counting population, effective sampling volume
+and counting provenance. Matched fraction and density use the existing verified
+counting population.
+
+## Fluorescence ratio measurements
+
+Open **Fluorescence Ratio** from the Nuclear–Nuclear dashboard and choose numerator
+and denominator acquisition channels independently of the ordered pair. The default
+uses the published mean intensities from the original acquisition and the same
+reference nuclear mask. Select **Apply ratio** to use the definition.
+
+- **Same-mask** divides the channel means calculated within one retained reference
+  or target nucleus. Both channel means use identical voxels.
+- **Paired-mask** divides the channel means from independent reference and target
+  masks in an accepted assignment. Either side can supply the numerator. Mask
+  geometry can affect the quotient, especially when intensities vary within nuclei.
+
+The measurement tables use the calibrated acquisition grid and the published nuclear
+object labels. The calculation does not use viewer contrast or RGB values, alter the
+masks, or run segmentation. If both selected measurements were published from
+Z-corrected fluorescence, select **Z-corrected** deliberately. The correction gain
+identity is recorded for each channel. The ratio is unavailable when a required
+published column or route identity cannot be verified, or when the two measurements
+use different acquisition bases. Cellpose normalization settings describe inference,
+which is separate from the desktop measurement preparation route.
+
+**Background-corrected mean** uses the existing mean minus the global background
+percentile value estimated for that channel during measurement publication.
+The estimate uses voxels outside the committed masks, with the existing whole-volume
+fallback when there are no outside voxels. Paired masks can have different estimated
+background offsets. Both estimates must have the same documented percentile.
+
+Automatic ratios include accepted automatic assignments only. Reviewed ratios include
+current explicit manual acceptances. Each accepted reference assignment contributes
+one observation. With one-to-one matching disabled, references can share a target,
+which introduces dependence between observations. The table and export report target
+multiplicity and the summary gives unique reference and target counts, as well as the
+repeated target IDs.
+
+Ratios are calculated individually before summarizing. A valid observation requires
+two finite measurements, a positive denominator, a non-negative numerator and a
+finite quotient. A zero numerator is valid when the denominator is positive. Invalid
+rows retain association identifiers and available finite measurements, with a missing
+ratio and an explicit reason. Means and quartiles use the valid individual ratios.
+Quartiles use linear interpolation at zero-based rank `(n - 1) × p`. Standard deviation
+uses the sample definition when at least two valid ratios are available.
+
+The primary dashboard reports median, the first-to-third-quartile interval and
+valid count. Measurements shows the observation table and full descriptive summary.
+Rows can be selected to inspect their masks. Quality Control includes a configurable
+histogram, ECDF, component scatter plot, and ratio versus IoU or centroid distance.
+Select a plotted observation or histogram bin to inspect the associated masks.
+Plots indicate the number omitted. Fluorescence ratios are dimensionless relative
+imaging measurements. They do not establish absolute protein abundance or molecular
+phosphorylation stoichiometry.
+
+Native projects store the definition by ordered session pair and channel indices.
+Channel display-name changes update ratio labels and preserve the published measurement.
+Published column names record the labels at the time of measurement. A later measurement
+publication uses the new names and transfers active thresholds by channel index.
+Current geometry, filtering,
+published intensity routes, association evidence and review evidence determine whether
+a ratio is available. Association, density and ratio availability can differ.
+
+## Ratio export
+
+The existing Nuclear–Nuclear scientific package also includes these files when the
+ratio is configured.
+
+- `nuclear_nuclear_fluorescence_ratios.csv` records both Automatic and Reviewed
+  assignments, component intensities, geometry metrics when available, and invalidity
+  reasons. A blank numeric field means missing. Zero is retained as a numeric value.
+- `nuclear_nuclear_fluorescence_ratio_summary.json` records the definition, channel and
+  mask identities, measurement and geometry provenance, validity at capture and
+  descriptive statistics for each outcome view.
+- Each QC plot is exported as PNG and SVG for both outcome views.
+
+Association-class TIFF exports continue to use the original class memberships and
+instance labels.
