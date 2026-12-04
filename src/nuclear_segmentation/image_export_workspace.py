@@ -74,12 +74,12 @@ def _write_scientific_package(namespace):
     return destination
 
 
-def _write_object_measurements(destination, frame, provenance):
+def _write_object_measurements(destination, frame, provenance, *, role="cytoplasmic"):
     destination.mkdir()
     try:
         with (destination / "measurement_provenance.json").open("x", encoding="utf-8") as stream:
             json.dump(provenance, stream, indent=2, default=str)
-        frame.to_csv(destination / "cytoplasmic_measurements.csv", index_label="object_id")
+        frame.to_csv(destination / f"{role}_measurements.csv", index_label="object_id")
     except Exception:
         rmtree(destination)
         raise
@@ -254,6 +254,7 @@ def scientific_namespace(state, session, destination, outputs):
 
 
 class ImageExportWorker(QObject):
+    progress = Signal(str)
     succeeded = Signal(object)
     failed = Signal(str)
     finished = Signal()
@@ -653,6 +654,10 @@ class ImageExportController(QObject):
 
     def _succeeded(self, path) -> None:
         details = self._pending or {}
+        if details.get("project_export"):
+            self.panel.workspace.completed(path)
+            self.status_changed.emit("Project export completed.")
+            return
         if details.get("scientific"):
             names = SCIENTIFIC_OUTPUTS | export_profiles.ASSETS | {key: field.text() for key, field in self.panel.compartment_options.items()}
             names.update(class_masks="Association class mask TIFFs", multi_marker="Multi-marker association", nuclear_nuclear="Nuclear–nuclear association", matched="Matched quantification", cytoplasmic_measurements="Cytoplasmic measurements")
@@ -683,6 +688,10 @@ class ImageExportController(QObject):
         self._status(f"TIFF export completed: {path}")
 
     def _failed(self, message: str) -> None:
+        if self._pending.get("project_export"):
+            self.panel.workspace.message.setText(message)
+            self.status_changed.emit(message)
+            return
         if self._pending.get("scientific"):
             self._scientific_status(f"Scientific export failed: {message}")
         else:
@@ -693,6 +702,8 @@ class ImageExportController(QObject):
         self._thread = None
         self._worker = None
         self._pending = None
+        if hasattr(self.panel, "workspace"):
+            self.panel.workspace.setEnabled(True)
         self.panel.set_busy(False)
         self.panel.set_scientific_busy(False)
         self.preprocessing_page.setEnabled(True)

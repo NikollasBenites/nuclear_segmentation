@@ -19,18 +19,22 @@ def current_inputs(state):
     result = pair.current_result if pair.attempted else None
     if result is None:
         raise ValueError("Run current automatic matching for the measured pair.")
-    q = state.quantification_result
+    return _counting_inputs(state.active_session, result)
+
+
+def _counting_inputs(owner, result):
+    q = owner.quantification_result
     if (
-        not state.quantification_is_current
-        or not state.scientific_roi_reviewed
+        not owner.quantification_is_current
+        or not owner.scientific_roi_reviewed
         or not q
         or q.get("density_status") != "valid"
-        or q.get("session_id") != state.active_session_id
-        or q.get("geometry_revision") != state.active_session.geometry_revision
+        or q.get("session_id") != owner.session_id
+        or q.get("geometry_revision") != owner.geometry_revision
         or set(q.get("retained_mask_ids", ())) != result.statistics.nuclear_voxels.keys()
         or q.get("retained_nuclei_in_roi") != len(result.nuclei)
-        or q["filter_settings"] != state.filtering_result["settings"]
-        or q.get("source_identity") != state.filtering_result["measurement_provenance"]
+        or q["filter_settings"] != owner.filtering_result["settings"]
+        or q.get("source_identity") != owner.filtering_result["measurement_provenance"]
     ):
         raise ValueError(
             "Review the nuclear ROI and obtain current quantification for these retained nuclei."
@@ -74,15 +78,23 @@ def summary(state):
     )
 
 
-def export_snapshot(state):
-    result, q = current_inputs(state)
+def export_snapshot(state, record=None):
+    if record is None:
+        result, q = current_inputs(state)
+        owners = state.matching_pair.selected_pair_ids
+    else:
+        if not state.multi.cyt_current(record):
+            raise ValueError("Run current automatic matching for the selected association.")
+        owners = record.sessions
+        result, q = _counting_inputs(state.sessions[owners[0]], record.result)
+    sources = dict(zip(("nuclear", "cytoplasmic"), owners, strict=True))
     pair = state.matching_pair
     review = pair.review
-    outcomes = list(reviewed_outcomes(result, review))
+    outcomes = list(reviewed_outcomes(result, review, owners))
     counts = Counter(target for _, status, target in outcomes if status == "Matched")
     records = []
     for row, status, target in outcomes:
-        event = review.records.get(review.key(row.nuclear_id))
+        event = review.records.get((*owners, row.nuclear_id))
         auto = row.accepted_cytoplasmic_id
         overlap = result.statistics.intersections.get((row.nuclear_id, target), 0)
         records.append(
@@ -109,12 +121,12 @@ def export_snapshot(state):
         ("nuclear", result.statistics.nuclear_voxels),
         ("cytoplasmic", result.statistics.cytoplasmic_voxels),
     ):
-        session = state.sessions[pair.session_id(role)]
+        session = state.sessions[sources[role]]
         props = session.filtering_result["properties"]
         if not props.index.is_unique or not set(ids).issubset(props.index):
             raise ValueError(f"Retained {role} IDs are missing from the measurement table.")
         tables[role] = props.loc[[int(label) in ids for label in props.index]].copy()
-    key = review.key(None)[:2]
+    key = owners
     # Undo events refer to indices in the complete project history. Retain those
     # indices when exporting just this pair so that each undo stays traceable.
     history = [
@@ -129,11 +141,11 @@ def export_snapshot(state):
         acquisition_path=str(state.original_dataset.source_path),
         settings=asdict(result.settings),
         executed_measurement_revisions=result.measurement_revisions,
-        current_measurement_revisions=pair.capture().measurement_revisions,
-        source_sessions={role: pair.session_id(role) for role in ("nuclear", "cytoplasmic")},
+        current_measurement_revisions=tuple(state.sessions[k].measurement_revision for k in owners),
+        source_sessions=sources,
         voxel_volume_um3=result.statistics.voxel_volume_um3,
         source_filter_settings={
-            role: deepcopy(state.sessions[pair.session_id(role)].filtering_result["settings"])
+            role: deepcopy(state.sessions[sources[role]].filtering_result["settings"])
             for role in ("nuclear", "cytoplasmic")
         },
         eligible_counting_model="Retained nuclear IDs published by nuclear Quantification.",

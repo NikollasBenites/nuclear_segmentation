@@ -784,4 +784,6 @@ class MultiPanel(QWidget):
             self.progress.setText(message)
 
     def export_result(self):
-        self.window.image_export.export_multi_association(self)
+        selection = self.state.multi.active
+        if selection:
+            self.window.open_project_export(("integrated", selection.association_id, "results"))

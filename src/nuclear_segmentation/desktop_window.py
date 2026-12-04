@@ -395,6 +395,9 @@ class DesktopWindow(QMainWindow):
         self.results = ResultsWorkspace(self)
         self.context_panel.quantification_page.show_dashboard.clicked.connect(self._show_dashboard)
         export_panel = self.context_panel.export_page
+        export_panel.workspace.bind(self)
+        export_panel.return_to_workspace.clicked.connect(
+            lambda: self.open_project_export(("image", "prepared", "image"), 1))
         export_panel.export_object_table.clicked.connect(self.image_export.export_cytoplasmic_measurements)
         export_panel.activate_nuclear.clicked.connect(self.results.dashboard.activate_nuclear)
         self.context_panel.manage_sessions.clicked.connect(lambda: self.set_workflow("project"))
@@ -1059,17 +1062,19 @@ class DesktopWindow(QMainWindow):
                   quantification.get("counting_rule"))
         return (source, pair.capture()), source
 
+    def open_project_export(self, key=None, category=0):
+        self.set_workflow("export")
+        self.navigation.set_subpage("scientific_results", emit=True)
+        workspace = self.context_panel.export_page.workspace
+        workspace.refresh()
+        workspace.category.setCurrentIndex(category)
+        if key:
+            workspace.selected.add(key)
+            workspace.preset.setCurrentIndex(0)
+            workspace.show_options()
+
     def _export_marker_intensities(self):
-        panel = self.context_panel.export_page
-        fields = panel.scientific_options | panel.compartment_options | panel.asset_options | {"matched": panel.matched}
-        previous = {name: control.isChecked() for name, control in fields.items()}
-        try:
-            for name, control in fields.items():
-                control.setChecked(name == "intensity")
-            self.image_export.choose_scientific_directory()
-        finally:
-            for name, control in fields.items():
-                control.setChecked(previous[name])
+        self.open_project_export(("session", self.project_state.active_session_id, "intensity"))
 
     def _inspect_occupancy(self):
         from .compartment_metrics import capture, occupancy_overlay
@@ -2085,7 +2090,7 @@ class DesktopWindow(QMainWindow):
         nuclear = presentation.association and registry.modality
         multi = presentation.association and self.project_state.multi.modality
         specialised = nuclear or multi
-        nuclear_page = specialised and not (key == "export" and self.navigation.current_subpage == "multichannel_images")
+        nuclear_page = specialised and key != "export"
         self.association_modality.setVisible(presentation.association)
         with QSignalBlocker(self.association_modality):
             self.association_modality.setCurrentIndex(2 if self.project_state.multi.modality else int(registry.modality))
@@ -2166,6 +2171,8 @@ class DesktopWindow(QMainWindow):
         values = statuses(self)
         self.navigation.set_statuses(values)
         self.context_panel.export_page.apply_presentation(presentation, self.project_state)
+        if self.navigation.current_workflow == "export" and not self.image_export.busy:
+            self.context_panel.export_page.workspace.refresh()
         items = self.recovery.requirements()
         scope = self.recovery.scope()
         self.recovery_notice.bind(scope, items)

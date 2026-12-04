@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 
 from qtpy.QtCore import Qt
+import numpy as np
 import tifffile
 
 from .core import EXACT_TIFF_FORMAT, require_ome_zarr_packages
@@ -120,11 +121,19 @@ def _write_exact_tiff(path, pixels, axes, record):
     spacing = record["spacing_zyx_um"]
     origin = record["translation_zyx_um"]
     names = record["channels"] if axes == "CZYX" else [path.stem]
-    ome = pixels.dtype.name in {"bool", "int8", "uint8", "int16", "uint16", "int32", "uint32",
+    if isinstance(pixels, (tuple, list)):
+        shape = (len(pixels), *pixels[0].shape)
+        dtype = pixels[0].dtype
+        data = (plane for channel in pixels for plane in channel)
+        options = dict(shape=shape, dtype=dtype)
+    else:
+        shape, dtype, data = pixels.shape, pixels.dtype, pixels
+        options = {}
+    ome = dtype.name in {"bool", "int8", "uint8", "int16", "uint16", "int32", "uint32",
                                 "float32", "float64", "complex64", "complex128"}
     metadata = {"axes": axes}
     if ome:
-        depth = pixels.shape[-3]
+        depth = shape[-3]
         planes = {}
         for axis, step, start in zip("ZYX", spacing, origin, strict=True):
             metadata["PhysicalSize" + axis] = step
@@ -136,10 +145,10 @@ def _write_exact_tiff(path, pixels, axes, record):
     else:
         metadata["nucytoseg"] = dict(format=EXACT_TIFF_FORMAT, spacing_zyx_um=spacing,
                                      translation_zyx_um=origin, channels=names)
-    tifffile.imwrite(path, pixels, ome=ome, photometric="minisblack", metadata=metadata,
-                     bigtiff=pixels.nbytes > 2**32 - 2**25,
+    tifffile.imwrite(path, data, **options, ome=ome, photometric="minisblack", metadata=metadata,
+                     bigtiff=int(np.prod(shape)) * dtype.itemsize > 2**32 - 2**25,
                      resolution=(1 / spacing[2], 1 / spacing[1]), resolutionunit="MICROMETER")
-    return dict(file=path.name, axes=axes, shape=list(pixels.shape), dtype=str(pixels.dtype),
+    return dict(file=path.name, axes=axes, shape=list(shape), dtype=str(dtype),
                 format="OME-TIFF" if ome else EXACT_TIFF_FORMAT)
 
 

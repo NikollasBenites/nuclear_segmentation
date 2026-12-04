@@ -44,7 +44,7 @@ V1_SESSION_FIELDS = (
     "filtering_result", "filtering_is_current", "scientific_roi", "scientific_roi_provenance",
     "scientific_roi_reviewed", "quantification_result", "quantification_is_current", "legacy_import",
 )
-SESSION_FIELDS = tuple(field.name for field in fields(SegmentationSession) if field.name != "_session_id")
+SESSION_FIELDS = tuple(field.name for field in fields(SegmentationSession) if field.name not in {"_session_id", "normalized_volume"})
 SOURCE_FIELDS = (
     "source_format", "series_index", "series_identifier", "series_name", "reported_axes",
     "reported_shape", "standardized_shape", "dtype", "voxel_spacing_zyx_um",

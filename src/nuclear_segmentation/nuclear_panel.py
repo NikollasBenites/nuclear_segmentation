@@ -103,7 +103,7 @@ class NuclearPanel(QWidget):
         self.export_note = note()
         form.addRow(self.export)
         self.export_class_masks = action("Export masks by association class…", "export", "primary")
-        self.export_class_masks.clicked.connect(lambda: window.image_export.export_class_masks(nuclear=True))
+        self.export_class_masks.clicked.connect(lambda: window.open_project_export(category=2))
         form.addRow(self.export_class_masks)
         form.addRow(self.export_note)
         self.root.addStretch()
@@ -272,5 +272,7 @@ class NuclearPanel(QWidget):
 
     def export_current(self):
         controller = self.window.image_export
-        controller.export_nuclear_pair()
+        pair = self.state.nuclear_pairs.active
+        if pair:
+            self.window.open_project_export(("association", pair.association_id, "results"))
         self.export.setEnabled(not controller.busy)

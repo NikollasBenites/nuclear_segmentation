@@ -44,8 +44,8 @@ WORKFLOWS = (
     WorkflowDefinition("quantification", "Quantification", "bars"),
     WorkflowDefinition("quality_control", "Quality Control", "quality"),
     WorkflowDefinition("export", "Export", "export", (
-        ("scientific_results", "Scientific Results"),
-        ("multichannel_images", "Multichannel Images"),
+        ("scientific_results", "Project Export Workspace"),
+        ("multichannel_images", "Image Preparation"),
     )),
 )
 

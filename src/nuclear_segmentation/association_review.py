@@ -105,9 +105,10 @@ class AssociationReview:
         raise ValueError("No decision to undo for this pair.")
 
 
-def reviewed_outcomes(result, review):
+def reviewed_outcomes(result, review, owners=None):
     for row in result.nuclei:
-        status = review.status(result, row.nuclear_id)
-        event = review.records.get(review.key(row.nuclear_id))
+        key = (*owners, row.nuclear_id) if owners else review.key(row.nuclear_id)
+        status = review.component_status(result, row.nuclear_id, key)
+        event = review.records.get(key)
         target = event["cytoplasmic_id"] if status == "Matched" else None
         yield row, status, target

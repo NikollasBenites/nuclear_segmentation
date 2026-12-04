@@ -382,8 +382,8 @@ class WorkflowRecovery:
             return (Requirement("calibration", "Provide valid Z, Y and X spacing."),)
         if stage == "export" and w.navigation.current_subpage == "multichannel_images":
             return () if w.image_preparation.is_current() else (Requirement("prepare", "Prepare current image channels for TIFF export."),)
-        if stage == "export" and not (w.interface.presentation.association and (s.multi.modality or s.nuclear_pairs.modality)):
-            return tuple(self.export_requirements())
+        if stage == "export":
+            return w.context_panel.export_page.workspace.requirements()
         if w.interface.presentation.association:
             return tuple(self.association_requirements(stage))
         session = s.active_session

@@ -1,0 +1,389 @@
+"""Project-owned output inventory. Provider bindings run on the desktop thread."""
+from copy import deepcopy
+from dataclasses import asdict
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+
+from . import association_mask_export as class_masks
+from . import compartment_metrics, matched_quantification, multi_export, multi_plots, multi_quantification
+from . import nuclear_quantification as nuclear
+from .export_images_project import ImageSettings, exchange_writer, image_inputs, image_writer
+from .export_plan import CATEGORIES, Option, component
+from .export_profiles import _write_exact_tiff
+from .filtering import calculate_perinuclear_filter_keep
+from .geometry_edit import effective_masks, retained_geometry
+from .matching_pair import check_population, matching_grid, validate_retained_labels
+from .normalization import mask_digest
+
+RESULTS, IMAGES, MASKS, EXCHANGE = CATEGORIES
+SCI, FLUO, SEG, ASSOC, ROI, QC, REPORT, EXTERNAL = map(Path, (
+    "01_Scientific_Results", "02_Fluorescence_Images", "03_Segmentation_Masks", "04_Associations",
+    "05_Scientific_ROIs", "06_Quality_Control", "07_Reports", "08_External_Exchange"))
+
+
+def _bundle(writer, args, *, mkdir=False, kwargs=None):
+    def write(path):
+        if mkdir:
+            path.mkdir()
+        writer(path, *args, **(kwargs or {}))
+        return sorted(f for f in path.rglob("*") if f.is_file())
+    return write
+
+
+def _mask_writer(array, grid, ids=None, invert=False):
+    def write(path):
+        pixels = array
+        if ids is not None:
+            if invert:
+                wanted = np.asarray(ids, dtype=array.dtype)
+                pixels = np.empty_like(array)
+                for z, plane in enumerate(array):
+                    pixels[z] = np.where(np.isin(plane, wanted), 0, plane)
+            else:
+                pixels = retained_geometry(array, ids)
+        _write_exact_tiff(path, pixels, "ZYX", grid)
+        return [path]
+    return write
+
+
+def session_metadata(owner):
+    return dict(session_id=owner.session_id, scientific_role=owner.scientific_role,
+                source_channel_index=owner.source_channel_index, input_revision=owner.input_revision,
+                geometry_revision=owner.geometry_revision, measurement_revision=owner.measurement_revision,
+                segmentation_current=owner.segmentation_is_current, measurements_current=owner.filtering_is_current,
+                roi_reviewed=owner.scientific_roi_reviewed)
+
+
+def _measurements(owner):
+    from .image_export_workspace import _write_object_measurements
+    f = owner.filtering_result
+    data = dict(session_metadata(owner), session_name=owner.display_name,
+                measurement_input=deepcopy(f["measurement_provenance"]), retained_ids=list(f["retained_ids"]),
+                executed_filter_settings=deepcopy(f["settings"]), validity="Current at export capture")
+    return _bundle(_write_object_measurements, (f["properties"].copy(), data), kwargs={"role": owner.scientific_role})
+
+
+def _scientific(state, owner, outputs, filtering):
+    from .image_export_workspace import scientific_namespace, _write_scientific_package, _validate_scientific_tiffs
+    if filtering is not None and state.active_session is owner:
+        filtering.validate_roi_layer()
+        if (filtering.panel.filter_settings() != owner.filtering_result["settings"] or
+                not np.array_equal(owner.scientific_roi, np.asarray(filtering.roi_layer.data) > 0)):
+            raise ValueError("Apply the current filters and review the scientific ROI.")
+    namespace = scientific_namespace(state, owner, None, outputs)
+    _validate_scientific_tiffs(namespace)
+    def write(path):
+        namespace["desktop_export"]["destination"] = path
+        _write_scientific_package(namespace)
+        return sorted(path.iterdir())
+    return write
+
+
+def _compartments(state, owner, target=None):
+    f = owner.filtering_result
+    q = owner.quantification_result
+    record = dict(nuclear_session=owner.session_id, geometry_revision=owner.geometry_revision,
+                  measurement_revision=owner.measurement_revision, filter_settings=deepcopy(f["settings"]),
+                  roi_sha256=q["scientific_roi_sha256"], counting_rule=q["counting_rule"],
+                  planes=list(q["effective_sampling_planes"]), spacing_zyx_um=q["voxel_spacing_zyx_um"],
+                  offset_yx=state.working_offset_yx, acquisition=str(state.original_dataset.source_path),
+                  measurement_input=deepcopy(f["measurement_provenance"]))
+    geometry = table = None
+    if target is not None:
+        cyto = state.sessions[target.owner.session_id]
+        geometry = (target.labels, owner.scientific_roi.copy(), record["planes"], record["spacing_zyx_um"])
+        record.update(cytoplasmic_session=cyto.session_id, cytoplasmic_geometry=dict(asdict(target.owner),
+                      project_id=str(target.owner.project_id)), cytoplasmic_measurement_revision=cyto.measurement_revision,
+                      cytoplasmic_filters=deepcopy(cyto.filtering_result["settings"]))
+    else:
+        table = compartment_metrics.intensity_table(f)
+        record.update(background_measurements=f["background_table"].to_dict("records"),
+                      intensity_channels=deepcopy(f["intensity_definitions"]))
+    return _bundle(compartment_metrics.write, ((record, geometry, table),), mkdir=True)
+
+
+def _density_reason(owner, grid):
+    f = owner.filtering_result or {}
+    q = nuclear.eligible_counting_record(owner, f.get("retained_ids", ()))
+    if not owner.scientific_roi_reviewed:
+        return "Review and accept this session’s scientific ROI."
+    if q is None or tuple(q.get("voxel_spacing_zyx_um", ())) != grid.spacing_zyx_um:
+        return "Recalculate validated counting and positive effective sampling volume."
+    return ""
+
+
+class Inventory:
+    def __init__(self, state, preparation=None, settings=ImageSettings(), *, filtering=None, orders=None):
+        self.state, self.prep, self.settings = state, preparation, settings
+        self.filtering = filtering
+        self.orders = orders or {}
+        self.grid = matching_grid(state)
+        self.project = str(state.session_revision().project_id)
+        self.record = {}
+        self.options = {}
+        self.representations = ["original", "prepared", "corrected"]
+        if self.grid is None:
+            return
+        self.record = dict(asdict(self.grid), translation_zyx_um=self.grid.translation_zyx_um,
+                           sample_name=state.original_dataset.source_path.stem, calibration_source=state.calibration_source)
+        self.representations.extend("normalized/" + k for k, o in state.sessions.items()
+                                    if o.normalization_configuration or o.normalized_volume is not None)
+        for source in self.representations:
+            self.image(source)
+        for owner in state.sessions.values():
+            self.session(owner)
+        for pairs, modality in ((state.nuclear_pairs.records, "Nuclear_Nuclear"),
+                                (state.multi.cytoplasmic, "Nuclear_Cytoplasmic")):
+            for pair in pairs.values():
+                self.association(pair, modality)
+        for selection in state.multi.records.values():
+            self.integrated(selection)
+
+    def add(self, key, *args, **kwargs):
+        self.options[key] = Option(key, *args, **kwargs)
+
+    def inputs(self, source):
+        order = self.orders.get(source, self.settings.order)
+        return image_inputs(self.state, self.prep, source, order, self.grid)
+
+    def image(self, source):
+        settings = self.settings
+        fmt, dtype = settings.format, settings.pixel_type
+        title = {"original": "Original working", "prepared": "Prepared multichannel",
+                 "corrected": "Applied Z correction"}.get(source, "Session-normalized")
+        session_id = source.partition("/")[2]
+        label = title if not session_id else title + " · " + self.state.sessions[session_id].display_name
+        desc = {"original": "Acquired intensities on the current cropped grid.",
+                "prepared": "Published channels in the selected order with their individual processing routes.",
+                "corrected": "Published, applied channel-specific Z correction."}.get(source,
+                          "Published normalization preview from the selected session and channel.")
+        name = component(label, source)
+        suffix = ".ome.zarr" if fmt == "zarr" else ".tif" if fmt == "imagej" or dtype == "native" else ".ome.tif"
+        filename = name + suffix
+        meta = dict(representation=source, session_id=session_id or None, format=fmt)
+        bind, reason, revision = None, "", ()
+        try:
+            inputs = self.inputs(source)
+            arrays, names, reports, indexes = inputs
+            meta.update(channels=list(indexes), channel_names=names, processing=reports,
+                        axes="ZCYX" if fmt == "imagej" else "CZYX",
+                        shape=([len(arrays[0]), len(arrays), *arrays[0].shape[1:]] if fmt == "imagej"
+                               else [len(arrays), *arrays[0].shape]),
+                        dtype=str(np.result_type(*[a.dtype for a in arrays])) if dtype == "native" or fmt == "zarr" else dtype)
+            revision = tuple(a.__array_interface__["data"][0] for a in arrays)
+            bind = partial(image_writer, inputs, self.record, fmt, dtype)
+            if fmt == "zarr" or dtype == "native":
+                bind()
+            elif fmt == "imagej" and int(np.prod(meta["shape"])) * np.dtype(dtype).itemsize > 2**32 - 2**25:
+                raise ValueError("ImageJ TIFF exceeds its size limit. Choose OME-TIFF.")
+        except (ValueError, KeyError) as error:
+            reason = str(error)
+        self.add(("image", source, "image"), label, IMAGES, label, desc, FLUO, filename, reason, meta, revision,
+                 bind, "normalize" if session_id else "z" if source == "corrected" else "prepare",
+                 files=(filename + ".json",) if fmt != "zarr" and dtype != "native" else (), bundle=fmt == "zarr")
+
+    def session(self, owner):
+        state, grid = self.state, self.grid
+        sid = owner.session_id
+        name = component(owner.display_name, sid)
+        seg = owner.segmentation_result or {}
+        f = owner.filtering_result or {}
+        provenance = seg.get("input_provenance", {})
+        raw = seg.get("masks")
+        effective = effective_masks(seg) if raw is not None else None
+        geometry = ""
+        if raw is None or not owner.segmentation_is_current:
+            geometry = owner.outdated_segmentation_status if raw is not None else "Run segmentation for this session."
+        elif (not grid.agrees_with(provenance, provenance.get("segmentation_channel"))
+              or seg.get("session_id", sid) != sid or seg.get("geometry_revision", owner.geometry_revision) != owner.geometry_revision
+              or any(a.shape != grid.shape_zyx or a.dtype.kind not in "iu" or a.flags.writeable for a in (raw, effective))
+              or state.crop_provenance and provenance.get("crop_mask_sha256") != mask_digest(state.roi_mask_yx)):
+            geometry = "Committed geometry is incompatible with this acquisition or grid."
+        check = check_population(state, sid, owner.scientific_role, grid, None)
+        measured = geometry or ("" if check.input else check.message)
+        meta = session_metadata(owner)
+        revision = (id(raw), id(effective), id(owner.filtering_result), id(owner.quantification_result), id(owner.scientific_roi))
+        def add(kind, category, title, desc, folder, filename, reason, bind, *, extra=None, recovery="measure", **kw):
+            self.add(("session", sid, kind), owner.display_name, category, title, desc, folder, filename,
+                     reason, dict(meta, **(extra or {})), revision, bind, recovery, **kw)
+        def mask(kind, title, desc, array, reason, count=None, ids=None, invert=False):
+            data = dict(object_count=count, axes="ZYX", shape=list(grid.shape_zyx),
+                        dtype=str(array.dtype) if array is not None else None,
+                        segmentation_input=provenance)
+            if kind not in ("raw", "edited"):
+                data["filter_settings"] = f.get("settings")
+            def bind():
+                if kind not in ("raw", "edited"):
+                    validate_retained_labels(effective, f["filtered_masks"], check.input.retained_ids, grid.shape_zyx)
+                return _mask_writer(array, self.record, ids, invert)
+            add(kind, MASKS, title, desc, SEG / name, name + "_" + kind + ".tif", reason, bind, extra=data,
+                recovery="segment" if geometry else "measure")
+        count = seg.get("object_count")
+        current_count = seg.get("edited_object_count", count)
+        retained = f.get("retained_ids", ())
+        mask("raw", "Raw masks", "Original segmentation before committed edits.", raw, geometry, count)
+        mask("edited", "Edited masks", "Committed effective geometry." if seg.get("edited_masks") is not None else
+             "Effective geometry is identical to the original.", effective, geometry, current_count)
+        mask("retained", "Retained masks", "Whole objects retained by this session’s filters and review.",
+             f.get("filtered_masks"), measured, len(retained) if not measured else None)
+        mask("excluded", "Excluded masks", "Effective objects outside the retained population. Deleted geometry is absent.",
+             effective, measured, current_count - len(retained) if not measured and current_count is not None else None,
+             retained, True)
+        props = f.get("properties")
+        if props is not None and "excluded_by_z_guard" in props:
+            ids = tuple(map(int, props.index[props["excluded_by_z_guard"]]))
+            mask("guard", "Guard-zone exclusions", "Whole objects flagged by the published physical Z guard.",
+                 effective, measured, len(ids), ids)
+        filters = f.get("settings", {}).get("perinuclear_filters", {})
+        if props is not None and filters:
+            for marker, rule in filters.items():
+                ids = tuple(map(int, props.index[props[rule["column"]].fillna(0) >= rule["minimum_positive_fraction"]]))
+                mask("marker_" + component(marker, marker), marker + " associated nuclei",
+                     "Whole objects satisfying the executed marker threshold.", effective, measured, len(ids), ids)
+            ids = tuple(map(int, props.index[calculate_perinuclear_filter_keep(props, f["settings"])]))
+            mask("combined_marker", "Combined marker-associated nuclei", "Executed perinuclear combination rule.",
+                 effective, measured, len(ids), ids)
+        add("measurements", RESULTS, "Object measurements", "Complete object table and executed filter provenance.",
+            SCI / name, name + "_measurements", measured or ("" if props is not None else "Object table unavailable."),
+            partial(_measurements, owner), files=(owner.scientific_role + "_measurements.csv", "measurement_provenance.json"), bundle=True)
+        if owner.scientific_role == "nuclear":
+            roi = owner.scientific_roi
+            status = "Reviewed" if owner.scientific_roi_reviewed else "Provisional"
+            roi_ok = (roi is not None and owner.roi_grid_compatible and roi.shape == grid.shape_zyx
+                      and grid.agrees_with(owner.scientific_roi_provenance, (owner.scientific_roi_provenance or {}).get("segmentation_channel")))
+            add("roi", MASKS, status + " tissue ROI", "Binary scientific tissue geometry with its recorded review status.",
+                ROI / name, name + "_tissue_roi.tif", "" if roi_ok else "Compatible scientific ROI geometry is required.",
+                lambda: _mask_writer(roi.copy(), self.record), extra=dict(roi_status=status, axes="ZYX",
+                shape=list(grid.shape_zyx), dtype="bool", roi_provenance=owner.scientific_roi_provenance), recovery="roi")
+            density = measured or _density_reason(owner, grid)
+            for key, title, desc, folder in (
+                ("csv", "Validated density and scientific tables", "Counts, density, populations, filter settings and analysis summaries.", SCI),
+                ("pdf", "Scientific PDF report", "Validated sampling, counting interpretation and scientific figures.", REPORT),
+                ("png", "Quality control figures", "Published scientific distributions and exclusion counts with analysis configuration.", QC),
+                ("tiff", "Scientific TIFF package", "Legacy uint16 raw, retained, ROI and applicable marker mask package.", SEG)):
+                add(key, MASKS if key == "tiff" else RESULTS, title, desc, folder / name, name + "_" + key,
+                    density, partial(_scientific, state, owner, (key,), self.filtering), bundle=True,
+                    recovery="roi" if not owner.scientific_roi_reviewed else "count")
+            add("intensity", RESULTS, "Marker intensities", "Executed compartment measurements of eligible nuclei.",
+                SCI / name, name + "_intensity", density or ("" if f.get("intensity_definitions") else
+                "No executed marker intensity definitions."), partial(_compartments, state, owner), bundle=True)
+        self.exchange(owner, name, meta, revision, geometry, measured, raw, effective, f.get("filtered_masks"))
+
+    def exchange(self, owner, name, meta, revision, geometry, measured, raw, effective, retained):
+        s = self.settings
+        array = {"raw": raw, "edited": effective, "retained": retained}[s.mask_version]
+        reason = measured if s.mask_version == "retained" else geometry
+        source = s.source
+        data = dict(meta, representation=source, mask_version=s.mask_version)
+        bind = None
+        try:
+            inputs = self.inputs(source)
+            data.update(channels=list(inputs[3]), channel_names=inputs[1], processing=inputs[2])
+            revision += tuple(a.__array_interface__["data"][0] for a in inputs[0])
+            if not reason:
+                if s.mask_version == "retained" and max(owner.filtering_result["retained_ids"], default=0) > 65535:
+                    raise ValueError("The selected mask exceeds uint16. Select an exact-ID mask TIFF.")
+                record = dict(self.record, label_sources={owner.scientific_role: data})
+                bind = partial(exchange_writer, inputs, array, record, source)
+        except (ValueError, KeyError) as error:
+            reason = reason or str(error)
+        self.add(("session", owner.session_id, "syglass"), owner.display_name, EXCHANGE, "syGlass TIFF exchange",
+                 "Export calibrated fluorescence and integer segmentation masks for external 3D visualization and proofreading.",
+                 EXTERNAL / "syGlass", name + "_syglass", reason, data, revision, bind,
+                 "measure" if measured else "prepare", files=("syglass_fluorescence.ome.tif",
+                 "syglass_fluorescence.ome.tif.json", "syglass_reference_mask.tif", "syglass_exchange.json"), bundle=True)
+
+    def association(self, pair, modality):
+        state = self.state
+        is_nuclear = modality == "Nuclear_Nuclear"
+        owners = [state.sessions.get(k) for k in pair.sessions]
+        label = " → ".join(o.display_name if o else "Deleted session" for o in owners)
+        name = component(label, pair.association_id)
+        folder = ASSOC / modality / name
+        current = all(owners) and (state.nuclear_pairs.current(pair) if is_nuclear else state.multi.cyt_current(pair))
+        reason = "" if current else "Run current matching for this association."
+        meta = dict(association_id=pair.association_id, modality=modality, sessions=[session_metadata(o) for o in owners if o],
+                    matching_settings=asdict(pair.settings) if pair.settings else None, evidence_current=bool(current))
+        events = pair.reviews if is_nuclear else [e for e in state.matching_pair.review.events
+                                                  if (e["nuclear_session"], e["cytoplasmic_session"]) == pair.sessions]
+        meta["review_revision"] = len(events)
+        revision = (id(pair.result), len(events), *(id(o.quantification_result) for o in owners if o),
+                    repr(pair.display) if is_nuclear else None, repr(pair.ratio_configuration) if is_nuclear else None)
+        def add(kind, category, title, desc, directory, filename, blocked, bind, **kw):
+            self.add(("association", pair.association_id, kind), label, category, title, desc, directory, filename,
+                     blocked, kw.pop("meta", meta), revision, bind, kw.pop("recovery", "pair"), **kw)
+        results_reason = reason
+        if is_nuclear:
+            def bind():
+                return _bundle(nuclear.write_package, (nuclear.export_snapshot(state, pair),))
+        else:
+            if current:
+                try:
+                    matched_quantification._counting_inputs(owners[0], pair.result)
+                except ValueError as error:
+                    results_reason = str(error)
+            def bind():
+                return _bundle(matched_quantification.write_package,
+                               (matched_quantification.export_snapshot(state, pair),), mkdir=True)
+        add("results", RESULTS, modality.replace("_", "–") + " evidence",
+            "Automatic and reviewed associations, object tables and population denominators. Nuclear pairs include QC and configured ratios.",
+            folder, name + "_results", results_reason, bind, bundle=True)
+        if not is_nuclear and all(owners):
+            target = state.multi.source(pair.sessions[1])
+            occupancy_reason = _density_reason(owners[0], self.grid)
+            if not target or not state.multi.source(pair.sessions[0]):
+                occupancy_reason = "Current measured nuclear and cytoplasmic populations are required."
+            add("occupancy", RESULTS, "Cytoplasmic volume fraction", "Retained cytoplasm inside the reference counting region.",
+                folder, name + "_occupancy", occupancy_reason, partial(_compartments, state, owners[0], target), bundle=True)
+        if not current:
+            return
+        for reviewed in (False, True):
+            decision = "reviewed" if reviewed else "automatic"
+            snapshot = class_masks.capture(state, is_nuclear, reviewed, ("reference", "target"), pair=pair)
+            record, outputs = snapshot
+            def bind_classes(classes, snapshot=snapshot):
+                return _bundle(class_masks.write_masks, (snapshot,), kwargs={"classes": classes})
+            directory = folder / (name + "_" + decision + "_masks")
+            for side, array, groups in outputs:
+                for cls, ids in groups.items():
+                    filename = f"{side}_{decision}_{cls.lower().replace(' ', '_')}.tif"
+                    add("/".join((decision, side, cls)), MASKS, f"{decision.title()} · {side} · {cls}",
+                        ("Whole cytoplasmic participants can occur in several classes." if not is_nuclear and side == "target"
+                         else "Whole retained objects classified by the selected pair evidence."),
+                        directory, filename, "", bind_classes, classification=(side, cls),
+                        meta=dict(meta, object_count=len(ids), side=side, classification=cls, decisions=decision,
+                                  axes="ZYX", shape=list(array.shape), dtype="uint16" if max(ids, default=0) <= 65535 else str(array.dtype)))
+
+    def integrated(self, selection):
+        state = self.state
+        owners = (selection.reference, *selection.targets)
+        label = " → ".join(state.sessions[k].display_name if k in state.sessions else "Deleted session" for k in owners)
+        name = component(label, selection.association_id)
+        statuses, revisions = [], []
+        for target in selection.targets:
+            if target in state.sessions and selection.reference in state.sessions:
+                pair, status = state.multi.component(selection.reference, target)
+            else:
+                pair, status = None, "Unavailable"
+            statuses.append(dict(target=target, status=status, association_id=pair.association_id if pair else None))
+            revisions.append((id(pair.result) if pair else None, len(getattr(pair, "reviews", ()))))
+        def bind():
+            inputs = multi_quantification.capture(state, selection)
+            options = {k: deepcopy(v) for k, v in selection.display.items() if k in
+                       {"view", "target", "bins", "intensity", "other", "metric", "pattern", "relative", "separate"}}
+            options["view"] = options.get("view", "automatic").lower()
+            graph = selection.display.get("graph", multi_plots.RATES)
+            def write(path):
+                result = multi_quantification.project_evidence(inputs)
+                return _bundle(multi_export.write_package, (result, graph, options))(path)
+            return write
+        reason = "" if all(c["status"] == "Current" for c in statuses) else "Run current matching for each selected component."
+        self.add(("integrated", selection.association_id, "results"), label, RESULTS, "Multi-marker evidence",
+                 "Unique common-reference objects, component relationships, intensity tables, observed patterns and QC.",
+                 ASSOC / "Multi_Marker" / name, name + "_results", reason,
+                 dict(association_id=selection.association_id, reference=selection.reference, components=statuses,
+                      sessions=[session_metadata(state.sessions[k]) for k in owners if k in state.sessions]),
+                 (tuple(revisions), len(state.matching_pair.review.events), repr(selection.display),
+                  *(id(state.sessions[k].quantification_result) for k in owners if k in state.sessions)), bind, "pair", bundle=True)

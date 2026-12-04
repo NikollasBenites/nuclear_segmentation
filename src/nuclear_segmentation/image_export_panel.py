@@ -300,6 +300,17 @@ class ImageExportPanel(QWidget):
             "scientific_results": scientific_page,
             "multichannel_images": image_page,
         }
+        if project_state is not None:
+            from .project_export_panel import ProjectExportPanel
+            self.workspace = ProjectExportPanel()
+            # Retain legacy controls for API/profile clients. Desktop navigation owns the workspace.
+            scientific_page.setParent(self)
+            scientific_page.hide()
+            self.pages["scientific_results"] = self.workspace
+            section.hide()
+            self.results.hide()
+            self.return_to_workspace = QPushButton("Select prepared fluorescence for export…")
+            outer.insertWidget(1, self.return_to_workspace)
         if project_state is None:
             # Standalone export controls do not have workflow navigation.
             standalone = QVBoxLayout(self)

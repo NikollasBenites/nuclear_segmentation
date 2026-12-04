@@ -92,6 +92,7 @@ class SegmentationSession:
     segmentation_settings: dict[str, Any] | None = None
     normalization_settings: dict[str, Any] | None = None
     normalization_configuration: dict[str, Any] | None = None
+    normalized_volume: tuple | None = field(default=None, repr=False, compare=False)
     normalization_is_current: bool = False
     filter_controls: dict[str, Any] | None = None
     intensity_controls: dict | None = None
@@ -613,6 +614,8 @@ class ProjectState(QObject):
         if not active_only:
             for session in self.sessions.values():
                 session.normalization_is_current = False
+                session.normalized_volume = None
+        self.active_session.normalized_volume = None
         if self.normalization_preview is None and self.normalization_configuration is None:
             return
         self.normalization_preview = None
@@ -620,6 +623,7 @@ class ProjectState(QObject):
         self.normalization_changed.emit(self.normalization_configuration, False)
 
     def reset_normalization(self, *, emit: bool = True) -> None:
+        self.active_session.normalized_volume = None
         previous = self.normalization_configuration
         self.normalization_configuration = {
             "mode": "cellpose_default",
@@ -670,7 +674,7 @@ class ProjectState(QObject):
             self.z_correction_options[index] = dict(options)
             self.z_correction_reports[index] = preview
         self._z_preview_volumes.pop(index, None)
-        if pixels is not None and options.get("measurement"):
+        if pixels is not None:
             pixels.setflags(write=False)
             self._z_preview_volumes[index] = pixels
         self.z_correction_changed.emit(index)
@@ -692,6 +696,10 @@ class ProjectState(QObject):
             gains = np.asarray(self.z_correction_reports[index]["gain"], dtype="<f4")
             return sha256(gains.tobytes()).hexdigest()
         return None
+
+    def published_z_volumes(self):
+        """Applied channel arrays already in memory, without reconstructing checkpoint gains."""
+        return {i: a for i, a in self._measurement_volumes.items() if i in self.z_correction_applied}
 
     def corrected_measurement_volumes(self):
         """Reuse applied scientific pixels. Older checkpoints can carry just the plane gains."""

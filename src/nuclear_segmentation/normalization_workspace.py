@@ -730,6 +730,8 @@ class NormalizationController(QObject):
                 "normalization_input_source": report["input_source"],
             },
         )
+        preview.setflags(write=False)
+        self.project_state.active_session.normalized_volume = (deepcopy(report), preview)
         self._report = deepcopy(report)
         self._fingerprint = current
         if not restoring:
