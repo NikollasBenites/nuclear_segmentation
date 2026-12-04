@@ -747,7 +747,7 @@ def calculate_z_guard_properties(
     )
 
 
-def calibrated_label_tiff(path, labels, voxel_spacing, require_uint16=False):
+def calibrated_label_tiff(path, labels, voxel_spacing, require_uint16=False, *, origin=None):
     maximum_label = int(labels.max())
     if maximum_label <= np.iinfo(np.uint16).max:
         output_dtype = np.uint16
@@ -766,6 +766,8 @@ def calibrated_label_tiff(path, labels, voxel_spacing, require_uint16=False):
         metadata={
             "axes": "ZYX",
             "spacing": float(voxel_spacing[0]),
+            **({axis + "origin": -float(start / step) for axis, start, step in zip("zyx", origin, voxel_spacing)}
+               if origin is not None else {}),
             "unit": "um",
         },
         resolution=(

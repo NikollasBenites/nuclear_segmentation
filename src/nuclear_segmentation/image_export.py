@@ -22,7 +22,7 @@ def validate_tiff_layout(arrays, names, file_format, pixel_type):
 
 
 def export_images(path, arrays, names, spacing, provenance=None, protected_paths=(),
-                  *, file_format='ome', pixel_type='float32'):
+                  *, file_format='ome', pixel_type='float32', origin=None):
     if file_format not in ('ome', 'imagej'):
         raise ValueError('Expected export format: ome or imagej.')
     if pixel_type not in ('float32', 'uint16'):
@@ -86,10 +86,24 @@ def export_images(path, arrays, names, spacing, provenance=None, protected_paths
         options = dict(ome=False, imagej=True, bigtiff=False,
                        resolution=(1.0 / spacing[2], 1.0 / spacing[1]),
                        resolutionunit='NONE')
+    if origin is not None:
+        if len(origin) != 3 or not np.isfinite(origin).all():
+            raise ValueError("Expected finite ZYX origin.")
+        if file_format == "ome":
+            planes = {}
+            for axis, start, step in zip("ZYX", origin, spacing, strict=True):
+                coordinates = [float(start + (z * step if axis == "Z" else 0)) for z in range(shape[0])]
+                planes["Position" + axis] = coordinates * len(arrays)
+                planes["Position" + axis + "Unit"] = ["µm"] * (shape[0] * len(arrays))
+            meta["Plane"] = planes
+        else:
+            meta.update({axis + "origin": -float(start / step) for axis, start, step in zip("zyx", origin, spacing)})
     record = dict(format='ImageJ TIFF' if file_format == 'imagej' else 'OME-TIFF',
                   axes=axes, shape=list(output_shape),
                   dtype=pixel_type, intensity_conversion=conversion, channel_names=list(names), voxel_spacing_zyx_um=spacing.tolist(),
                   channels=provenance or [], display_settings_applied=False)
+    if origin is not None:
+        record["translation_zyx_um"] = list(origin)
     serialized = json.dumps(record, indent=2, allow_nan=False)
     # Write planes incrementally; avoid allocating a second multichannel volume.
     def planes():

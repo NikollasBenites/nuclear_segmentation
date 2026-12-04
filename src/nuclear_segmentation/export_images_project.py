@@ -65,16 +65,19 @@ def _write_image(path, *, arrays, record, fmt, dtype, reports, labels=None):
                                 dict(record, processing=reports))
         return sorted(f for f in path.rglob("*") if f.is_file())
     if dtype == "native":
-        # Consecutive channels share their original CZYX buffer. Stream other orders.
+        # Stream planes directly from the selected channel buffers.
         _write_exact_tiff(path, arrays, "CZYX", record)
         return [path]
-    export_images(path, arrays, names, spacing, reports, file_format=fmt, pixel_type=dtype)
+    export_images(path, arrays, names, spacing, reports, file_format=fmt, pixel_type=dtype, origin=record["translation_zyx_um"])
     return [path, path.with_name(path.name + ".json")]
 
 
 def image_writer(inputs, record, fmt, dtype, labels=None):
     arrays, names, reports, _ = inputs
     if fmt == "zarr":
+        combined = np.result_type(*[a.dtype for a in arrays])
+        if any(a.dtype.kind in "ui" and combined.kind == "f" and a.dtype.itemsize > 4 for a in arrays):
+            raise ValueError("These channels need separate stores to preserve exact integer intensities.")
         try:
             require_ome_zarr_packages()
         except (ImportError, RuntimeError) as error:

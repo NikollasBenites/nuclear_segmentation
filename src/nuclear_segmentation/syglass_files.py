@@ -25,9 +25,9 @@ def write_exchange(folder, original, labels, grid, *, fluorescence_source="origi
     spacing = grid["spacing_zyx_um"]
     if len(original) != len(grid["channels"]) or any(a.shape != labels.shape for a in original):
         raise ValueError("The selected fluorescence and reference mask must share the working ZYX grid.")
-    calibrated_label_tiff(folder / MASK, labels, spacing, require_uint16=True)
+    calibrated_label_tiff(folder / MASK, labels, spacing, require_uint16=True, origin=grid.get("translation_zyx_um"))
     export_images(folder / "syglass_fluorescence", original, grid["channels"], spacing,
-                  provenance=provenance, pixel_type="uint16", file_format="ome")
+                  origin=grid.get("translation_zyx_um"), provenance=provenance, pixel_type="uint16", file_format="ome")
     record = dict(format="NuCytoSeg syGlass TIFF exchange", version=1, grid=grid, shape_zyx=list(labels.shape),
                   fluorescence_source=fluorescence_source, processing=provenance or [],
                   mask=MASK, mask_sha256=file_sha256(folder / MASK),

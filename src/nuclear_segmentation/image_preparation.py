@@ -157,6 +157,7 @@ def preparation_fingerprint(project_state, routes: dict[int, str], options: dict
         "project_id": project_state.session_revision().project_id,
         "source_path": None if source is None else str(source.source_path),
         "series_index": None if source is None else int(source.series_index),
+        "time_index": None if source is None else int(source.time_index),
         "working_shape_czyx": None if working is None else list(working.standardized_shape),
         "working_offset_yx": list(project_state.working_offset_yx),
         "voxel_spacing_zyx_um": (

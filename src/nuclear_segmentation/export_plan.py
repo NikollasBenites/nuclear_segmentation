@@ -1,6 +1,7 @@
 """Source-bound preview and execution of a new project export package."""
 from collections import defaultdict
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
@@ -18,7 +19,11 @@ PRESETS = ("Custom Export", "Scientific Analysis", "3D Proofreading", "Image Pro
 
 def component(name, identity):
     clean = "".join(c if c.isprintable() else "_" for c in name)
-    return f"{safe_filename(clean, 32)}_{sha256(identity.encode()).hexdigest()[:10]}"
+    clean = safe_filename(clean, 32)
+    if clean.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+            *(p + d for p in ("COM", "LPT") for d in "123456789¹²³")}:
+        clean = "_" + clean
+    return f"{clean}_{sha256(identity.encode()).hexdigest()[:10]}"
 
 
 @dataclass
@@ -60,6 +65,7 @@ class Plan:
     simple: bool
     preset: str
     skip_empty: bool
+    refresh: object = field(default=None, repr=False, compare=False)
 
     def signature(self):
         return (self.project, self.grid, self.simple, self.preset, self.skip_empty,
@@ -79,19 +85,26 @@ def plan(catalog, keys, project, grid, *, simple=False, preset=PRESETS[0], skip_
             if o.classification:
                 relative = Path(o.folder.name) / o.name
         omitted = "Empty classification" if skip_empty and o.classification and o.metadata["object_count"] == 0 else ""
-        items.append(Item(o, relative, omitted))
+        items.append(Item(replace(o, metadata=deepcopy(o.metadata)), relative, omitted))
     paths = [i.path.as_posix().casefold() for i in items if not i.option.reason]
     if len(paths) != len(set(paths)):
         raise ValueError("Two outputs would use the same path. Review the selection.")
-    return Plan(project, grid, items, simple, preset, skip_empty)
+    return Plan(project, grid, items, simple, preset, skip_empty, getattr(catalog, "refresh", None))
 
 
 def capture(plan, destination, *, ready_only=False):
     """Bind selected providers on the UI thread. The worker receives only published snapshots."""
+    if plan.refresh:
+        fresh = plan.refresh(plan)
+        if fresh.signature() != plan.signature():
+            raise ValueError("Scientific inputs or output options changed. Review a fresh preview.")
+        plan = fresh
     destination = Path(destination)
     error = _export_folder_error(destination.parent, destination.name)
     if error or not destination.parent.is_dir():
         raise ValueError(error or "Choose an existing parent directory.")
+    if any(p.name.casefold() == destination.name.casefold() for p in destination.parent.iterdir()):
+        raise ValueError("The export package name already exists in the destination.")
     jobs, skipped = [], []
     groups = defaultdict(list)
     for item in plan.items:
@@ -154,7 +167,7 @@ class ExportJob:
                 files = writer(target)
                 entries = []
                 for f in files:
-                    entries.append(dict(path=f.relative_to(root).as_posix(), bytes=f.stat().st_size,
+                    entries.append(dict(path=f.relative_to(root).as_posix(), file_type=f.suffix.lower()[1:] or "store member", bytes=f.stat().st_size,
                                         sha256=file_sha256(f)))
                 record["completed"].append(dict(outputs=rows, files=entries))
                 save()

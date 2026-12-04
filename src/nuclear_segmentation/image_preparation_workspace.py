@@ -172,6 +172,7 @@ class ImagePreparationController(QObject):
         self.outdated = False
         result_lines = []
         for index, data in self.prepared_channels.items():
+            data.setflags(write=False)
             channel = self._channel(index)
             report = payload["reports"][index]
             report.update(
@@ -181,6 +182,7 @@ class ImagePreparationController(QObject):
                 source_format=source.source_format,
                 series_index=int(source.series_index),
                 series_identifier=str(source.series_identifier),
+                time_index=int(source.time_index),
                 original_shape_czyx=list(source.standardized_shape),
                 working_shape_czyx=list(self.project_state.working_dataset.standardized_shape),
                 working_offset_yx=list(self.project_state.working_offset_yx),

@@ -26,15 +26,22 @@ def current_pair(state, nuclear):
     return None
 
 
+def classifications(nuclear, reviewed, side):
+    if nuclear:
+        if not reviewed:
+            return ("Matched", "Ambiguous", "Conflict", "Unmatched")
+        if side == "reference":
+            return ("Matched", "Unmatched", "Rejected", "Unresolved", "Not reviewed", "Requires review")
+        return ("Matched", "No reviewed link")
+    classes = (*STATES, "Requires Review") if reviewed else ("MATCH", "AMBIGUOUS", "NO_MATCH")
+    return (*classes, "No participation") if side == "target" else classes
+
+
 def nuclear_groups(pair, reviewed):
     rows = object_rows(pair)
     groups = {}
     for side, population in rows.items():
-        classes = ("Matched", "Ambiguous", "Conflict", "Unmatched")
-        if reviewed:
-            classes = (("Matched", "Unmatched", "Rejected", "Unresolved", "Not reviewed", "Requires review")
-                       if side == "reference" else ("Matched", "No reviewed link"))
-        groups[side] = {name: set() for name in classes}
+        groups[side] = {name: set() for name in classifications(True, reviewed, side)}
         for row in population:
             name = row["classification"]
             if reviewed and side == "reference":
@@ -89,6 +96,8 @@ def capture(state, nuclear, reviewed, sides, *, pair=None):
                   decisions="reviewed" if reviewed else "automatic", settings=asdict(pair.settings),
                   acquisition=asdict(grid), spacing_zyx_um=grid.spacing_zyx_um,
                   translation_zyx_um=grid.translation_zyx_um, sessions={})
+    record["result_evidence"] = (dict(algorithm=pair.result["algorithm"], geometry_sha256=pair.result["geometry_sha256"],
+                                      dependencies=pair.evidence) if nuclear else state.matching_pair.review.identity(pair.result))
     record["review_revision"] = len(pair.reviews) if nuclear else sum(
         (e["nuclear_session"], e["cytoplasmic_session"]) == pair.sessions for e in state.matching_pair.review.events)
     outputs = []

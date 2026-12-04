@@ -219,6 +219,40 @@ def integrate(state, selection):
     return project_evidence(capture(state, selection))
 
 
+def component_observations(pair, role, review):
+    """Yield the authoritative integrated interpretation of each common-reference object."""
+    result = pair.result
+    reference, target = pair.sessions
+    if role == "nuclear":
+        reviews = latest_reviews(pair)
+        for label, auto in result["automatic"].items():
+            event = reviews.get(label)
+            status = review_status(event, pair)
+            yield label, result["reference"][label]["volume_um3"], dict(
+                automatic=AUTO.get(auto["classification"], auto["classification"]),
+                reviewed=MANUAL.get(status, status),
+                automatic_target=auto["target_id"],
+                reviewed_target=event["target_id"] if status == "Matched" else None,
+                automatic_class=auto["classification"],
+                review_status=status,
+                reasons=auto["reasons"],
+            )
+    else:
+        for auto in result.nuclei:
+            label = auto.nuclear_id
+            key = (reference, target, label)
+            status = review.component_status(result, label, key)
+            yield label, auto.nuclear_volume_um3, dict(
+                automatic=AUTO[auto.auto_class],
+                reviewed=MANUAL.get(status, status),
+                automatic_target=auto.accepted_cytoplasmic_id,
+                reviewed_target=review.records[key]["cytoplasmic_id"] if status == "Matched" else None,
+                automatic_class=auto.auto_class,
+                review_status=status,
+                reasons=[auto.classification_reason],
+            )
+
+
 def project_evidence(inputs):
     selection, owner, grid, source = inputs.selection, inputs.reference, inputs.grid, inputs.source
     reference, targets = selection.reference, selection.targets
@@ -290,40 +324,14 @@ def project_evidence(inputs):
         )
         intensity.extend(_intensities(session, target_source.retained_ids, "target"))
         result = pair.result
+        for label, volume, observation in component_observations(pair, role, inputs.review):
+            master[label]["volume_um3"] = volume
+            master[label][target] = observation
         if role == "nuclear":
             info["geometry_sha256"] = result["geometry_sha256"]
-            reviews = latest_reviews(pair)
-            for label, auto in result["automatic"].items():
-                event = reviews.get(label)
-                status = review_status(event, pair)
-                master[label]["volume_um3"] = result["reference"][label]["volume_um3"]
-                master[label][target] = dict(
-                    automatic=AUTO.get(auto["classification"], auto["classification"]),
-                    reviewed=MANUAL.get(status, status),
-                    automatic_target=auto["target_id"],
-                    reviewed_target=event["target_id"] if status == "Matched" else None,
-                    automatic_class=auto["classification"],
-                    review_status=status,
-                    reasons=auto["reasons"],
-                )
             edges = result["candidates"]
         else:
-            review = inputs.review
             info.update(algorithm=result.settings.method, dependencies=dependencies(result))
-            for auto in result.nuclei:
-                label = auto.nuclear_id
-                key = (reference, target, label)
-                status = review.component_status(result, label, key)
-                master[label]["volume_um3"] = auto.nuclear_volume_um3
-                master[label][target] = dict(
-                    automatic=AUTO[auto.auto_class],
-                    reviewed=MANUAL.get(status, status),
-                    automatic_target=auto.accepted_cytoplasmic_id,
-                    reviewed_target=review.records[key]["cytoplasmic_id"] if status == "Matched" else None,
-                    automatic_class=auto.auto_class,
-                    review_status=status,
-                    reasons=[auto.classification_reason],
-                )
             stats = result.statistics
             edges = (
                 dict(

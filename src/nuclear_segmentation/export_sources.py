@@ -10,7 +10,8 @@ from . import association_mask_export as class_masks
 from . import compartment_metrics, matched_quantification, multi_export, multi_plots, multi_quantification
 from . import nuclear_quantification as nuclear
 from .export_images_project import ImageSettings, exchange_writer, image_inputs, image_writer
-from .export_plan import CATEGORIES, Option, component
+from .export_plan import CATEGORIES, Option, component, plan
+from . import export_members
 from .export_profiles import _write_exact_tiff
 from .filtering import calculate_perinuclear_filter_keep
 from .geometry_edit import effective_masks, retained_geometry
@@ -114,20 +115,28 @@ def _density_reason(owner, grid):
     return ""
 
 
+class OutputCatalog(dict):
+    """Attach source revalidation to plans made from this inventory."""
+
+
 class Inventory:
-    def __init__(self, state, preparation=None, settings=ImageSettings(), *, filtering=None, orders=None):
+    def __init__(self, state, preparation=None, settings=ImageSettings(), *, filtering=None, orders=None, formats=None, selected=()):
         self.state, self.prep, self.settings = state, preparation, settings
         self.filtering = filtering
         self.orders = orders or {}
+        self.formats = formats or {}
+        self.selected = set(selected)
         self.grid = matching_grid(state)
         self.project = str(state.session_revision().project_id)
         self.record = {}
-        self.options = {}
+        self.options = OutputCatalog()
+        self.options.refresh = self.refresh_plan
         self.representations = ["original", "prepared", "corrected"]
         if self.grid is None:
             return
         self.record = dict(asdict(self.grid), translation_zyx_um=self.grid.translation_zyx_um,
-                           sample_name=state.original_dataset.source_path.stem, calibration_source=state.calibration_source)
+                           sample_name=state.original_dataset.source_path.stem, calibration_source=state.calibration_source,
+                           crop_mask_sha256=mask_digest(state.roi_mask_yx) if state.roi_mask_yx is not None else None)
         self.representations.extend("normalized/" + k for k, o in state.sessions.items()
                                     if o.normalization_configuration or o.normalized_volume is not None)
         for source in self.representations:
@@ -141,6 +150,12 @@ class Inventory:
         for selection in state.multi.records.values():
             self.integrated(selection)
 
+    def refresh_plan(self, confirmed):
+        latest = Inventory(self.state, self.prep, self.settings, filtering=self.filtering,
+                           orders=self.orders, formats=self.formats, selected=[i.option.key for i in confirmed.items])
+        return plan(latest.options, [i.option.key for i in confirmed.items], latest.project, latest.record,
+                    simple=confirmed.simple, preset=confirmed.preset, skip_empty=confirmed.skip_empty)
+
     def add(self, key, *args, **kwargs):
         self.options[key] = Option(key, *args, **kwargs)
 
@@ -150,7 +165,7 @@ class Inventory:
 
     def image(self, source):
         settings = self.settings
-        fmt, dtype = settings.format, settings.pixel_type
+        fmt, dtype = self.formats.get(source, (settings.format, settings.pixel_type))
         title = {"original": "Original working", "prepared": "Prepared multichannel",
                  "corrected": "Applied Z correction"}.get(source, "Session-normalized")
         session_id = source.partition("/")[2]
@@ -174,7 +189,7 @@ class Inventory:
                         dtype=str(np.result_type(*[a.dtype for a in arrays])) if dtype == "native" or fmt == "zarr" else dtype)
             revision = tuple(a.__array_interface__["data"][0] for a in arrays)
             bind = partial(image_writer, inputs, self.record, fmt, dtype)
-            if fmt == "zarr" or dtype == "native":
+            if fmt == "zarr" or dtype == "native" or ("image", source, "image") in self.selected:
                 bind()
             elif fmt == "imagej" and int(np.prod(meta["shape"])) * np.dtype(dtype).itemsize > 2**32 - 2**25:
                 raise ValueError("ImageJ TIFF exceeds its size limit. Choose OME-TIFF.")
@@ -258,17 +273,50 @@ class Inventory:
                 lambda: _mask_writer(roi.copy(), self.record), extra=dict(roi_status=status, axes="ZYX",
                 shape=list(grid.shape_zyx), dtype="bool", roi_provenance=owner.scientific_roi_provenance), recovery="roi")
             density = measured or _density_reason(owner, grid)
+            if not density:
+                draft = (self.filtering.panel.filter_settings() if self.filtering is not None and state.active_session is owner
+                         else owner.filter_controls)
+                if draft is not None and draft != f["settings"]:
+                    density = "Apply the current filter and counting settings before exporting."
+
+            counting = owner.quantification_result or {}
+            def counting_mask():
+                planes = np.asarray(counting["effective_sampling_planes"], dtype=bool)
+                if planes.shape != (len(roi),):
+                    raise ValueError("Counting planes are incompatible with the tissue ROI.")
+                return _mask_writer(roi & planes[:, None, None], self.record)
+            add("counting_roi", MASKS, "Effective counting region", "Reviewed tissue ROI on eligible counting planes.",
+                ROI / name, name + "_counting_region.tif", density, counting_mask,
+                extra=dict(axes="ZYX", shape=list(grid.shape_zyx), dtype="bool",
+                           counting_rule=counting.get("counting_rule"), planes=counting.get("effective_sampling_planes"),
+                           roi_sha256=counting.get("scientific_roi_sha256")), recovery="count")
             for key, title, desc, folder in (
                 ("csv", "Validated density and scientific tables", "Counts, density, populations, filter settings and analysis summaries.", SCI),
                 ("pdf", "Scientific PDF report", "Validated sampling, counting interpretation and scientific figures.", REPORT),
                 ("png", "Quality control figures", "Published scientific distributions and exclusion counts with analysis configuration.", QC),
                 ("tiff", "Scientific TIFF package", "Legacy uint16 raw, retained, ROI and applicable marker mask package.", SEG)):
+                reason = density
+                if not reason and key == "tiff" and ("session", sid, key) in self.selected:
+                    if any(int(a.min()) < 0 or int(a.max()) > 65535 for a in (raw, effective)):
+                        reason = "Legacy scientific TIFFs require uint16 IDs. Choose individual exact-ID masks."
                 add(key, MASKS if key == "tiff" else RESULTS, title, desc, folder / name, name + "_" + key,
-                    density, partial(_scientific, state, owner, (key,), self.filtering), bundle=True,
-                    recovery="roi" if not owner.scientific_roi_reviewed else "count")
+                    reason, partial(_scientific, state, owner, (key,), self.filtering), bundle=True,
+                    recovery="roi" if not owner.scientific_roi_reviewed else "count",
+                    files=export_members.scientific_files(key, state, owner) if not density else ())
             add("intensity", RESULTS, "Marker intensities", "Executed compartment measurements of eligible nuclei.",
                 SCI / name, name + "_intensity", density or ("" if f.get("intensity_definitions") else
-                "No executed marker intensity definitions."), partial(_compartments, state, owner), bundle=True)
+                "No executed marker intensity definitions."), partial(_compartments, state, owner), files=("compartment_metrics.json", "marker_intensities.csv"), bundle=True)
+        def ngff():
+            return image_writer(self.inputs("original"), dict(self.record, label_sources={owner.scientific_role: meta}),
+                                "zarr", "native", {owner.scientific_role: f["filtered_masks"]})
+        ngff_reason = measured
+        if not ngff_reason:
+            try:
+                ngff()
+            except ValueError as error:
+                ngff_reason = str(error)
+        add("ngff", MASKS, "Retained label pyramid", "OME-Zarr working fluorescence with this session’s exact retained labels.",
+            SEG / name, name + "_retained.ome.zarr", ngff_reason, ngff, bundle=True, extra=dict(format="OME-Zarr 0.4"))
         self.exchange(owner, name, meta, revision, geometry, measured, raw, effective, f.get("filtered_masks"))
 
     def exchange(self, owner, name, meta, revision, geometry, measured, raw, effective, retained):
@@ -285,8 +333,11 @@ class Inventory:
             if not reason:
                 if s.mask_version == "retained" and max(owner.filtering_result["retained_ids"], default=0) > 65535:
                     raise ValueError("The selected mask exceeds uint16. Select an exact-ID mask TIFF.")
-                record = dict(self.record, label_sources={owner.scientific_role: data})
+                record = dict(self.record, source=self.grid.source_path, series=self.grid.series_index, time=self.grid.time_index,
+                              label_sources={owner.scientific_role: data})
                 bind = partial(exchange_writer, inputs, array, record, source)
+                if ("session", owner.session_id, "syglass") in self.selected:
+                    bind()
         except (ValueError, KeyError) as error:
             reason = reason or str(error)
         self.add(("session", owner.session_id, "syglass"), owner.display_name, EXCHANGE, "syGlass TIFF exchange",
@@ -329,20 +380,24 @@ class Inventory:
                                (matched_quantification.export_snapshot(state, pair),), mkdir=True)
         add("results", RESULTS, modality.replace("_", "–") + " evidence",
             "Automatic and reviewed associations, object tables and population denominators. Nuclear pairs include QC and configured ratios.",
-            folder, name + "_results", results_reason, bind, bundle=True)
+            folder, name + "_results", results_reason, bind, bundle=True,
+            files=(export_members.nuclear_files(state, pair) if current and is_nuclear else export_members.MATCHED_FILES if not is_nuclear else ()))
         if not is_nuclear and all(owners):
             target = state.multi.source(pair.sessions[1])
             occupancy_reason = _density_reason(owners[0], self.grid)
             if not target or not state.multi.source(pair.sessions[0]):
                 occupancy_reason = "Current measured nuclear and cytoplasmic populations are required."
             add("occupancy", RESULTS, "Cytoplasmic volume fraction", "Retained cytoplasm inside the reference counting region.",
-                folder, name + "_occupancy", occupancy_reason, partial(_compartments, state, owners[0], target), bundle=True)
-        if not current:
-            return
+                folder, name + "_occupancy", occupancy_reason, partial(_compartments, state, owners[0], target), files=("compartment_metrics.json",), bundle=True)
         for reviewed in (False, True):
             decision = "reviewed" if reviewed else "automatic"
-            snapshot = class_masks.capture(state, is_nuclear, reviewed, ("reference", "target"), pair=pair)
-            record, outputs = snapshot
+            snapshot = None
+            if current:
+                snapshot = class_masks.capture(state, is_nuclear, reviewed, ("reference", "target"), pair=pair)
+                _, outputs = snapshot
+            else:
+                outputs = [(side, None, dict.fromkeys(class_masks.classifications(is_nuclear, reviewed, side), ()))
+                           for side in ("reference", "target")]
             def bind_classes(classes, snapshot=snapshot):
                 return _bundle(class_masks.write_masks, (snapshot,), kwargs={"classes": classes})
             directory = folder / (name + "_" + decision + "_masks")
@@ -352,9 +407,10 @@ class Inventory:
                     add("/".join((decision, side, cls)), MASKS, f"{decision.title()} · {side} · {cls}",
                         ("Whole cytoplasmic participants can occur in several classes." if not is_nuclear and side == "target"
                          else "Whole retained objects classified by the selected pair evidence."),
-                        directory, filename, "", bind_classes, classification=(side, cls),
-                        meta=dict(meta, object_count=len(ids), side=side, classification=cls, decisions=decision,
-                                  axes="ZYX", shape=list(array.shape), dtype="uint16" if max(ids, default=0) <= 65535 else str(array.dtype)))
+                        directory, filename, reason, bind_classes, classification=(side, cls),
+                        meta=dict(meta, object_count=len(ids) if current else None, side=side, classification=cls, decisions=decision,
+                                  axes="ZYX", shape=list(self.grid.shape_zyx), dtype=None if not current else
+                                  "uint16" if max(ids, default=0) <= 65535 else str(array.dtype)))
 
     def integrated(self, selection):
         state = self.state
@@ -367,7 +423,13 @@ class Inventory:
                 pair, status = state.multi.component(selection.reference, target)
             else:
                 pair, status = None, "Unavailable"
-            statuses.append(dict(target=target, status=status, association_id=pair.association_id if pair else None))
+            statuses.append(dict(target=target, status=status, association_id=pair.association_id if pair else None,
+                                 settings=asdict(pair.settings) if pair and pair.settings else None,
+                                 evidence=(pair.evidence if hasattr(pair, "evidence") else state.matching_pair.review.identity(pair.result))
+                                 if pair and status == "Current" else None,
+                                 review_revision=len(pair.reviews) if hasattr(pair, "reviews") else sum(
+                                     (e["nuclear_session"], e["cytoplasmic_session"]) == (selection.reference, target)
+                                     for e in state.matching_pair.review.events)))
             revisions.append((id(pair.result) if pair else None, len(getattr(pair, "reviews", ()))))
         def bind():
             inputs = multi_quantification.capture(state, selection)
@@ -386,4 +448,30 @@ class Inventory:
                  dict(association_id=selection.association_id, reference=selection.reference, components=statuses,
                       sessions=[session_metadata(state.sessions[k]) for k in owners if k in state.sessions]),
                  (tuple(revisions), len(state.matching_pair.review.events), repr(selection.display),
-                  *(id(state.sessions[k].quantification_result) for k in owners if k in state.sessions)), bind, "pair", bundle=True)
+                  *(id(state.sessions[k].quantification_result) for k in owners if k in state.sessions)), bind, "pair", bundle=True,
+                 files=export_members.integrated_files(selection, statuses, selection.display.get("graph", multi_plots.RATES)))
+        if reason:
+            return
+        inputs = multi_quantification.capture(state, selection)
+        by_view = {view: {label: [] for label in inputs.source.retained_ids} for view in ("automatic", "reviewed")}
+        for owner, _, pair, _ in inputs.components:
+            for label_id, _, row in multi_quantification.component_observations(pair, owner.scientific_role, inputs.review):
+                for view, values in by_view.items():
+                    values[label_id].append(row[view])
+        source = inputs.source
+        base = self.options[("integrated", selection.association_id, "results")]
+        for view, values in by_view.items():
+            patterns = {}
+            for label_id, pattern in values.items():
+                patterns.setdefault(tuple(pattern), []).append(label_id)
+            for pattern, ids in patterns.items():
+                title = " · ".join(f"{state.sessions[k].display_name} {v}" for k, v in zip(selection.targets, pattern, strict=True))
+                population = view + "/" + "/".join(pattern)
+                data = dict(base.metadata, decisions=view, target_order=list(selection.targets),
+                            pattern=list(pattern), label_ids=ids, object_count=len(ids),
+                            axes="ZYX", shape=list(source.labels.shape), dtype=str(source.labels.dtype))
+                self.add(("integrated", selection.association_id, population), label, MASKS, view.title() + " · " + title,
+                         "Unique reference nuclei with this ordered combination of component outcomes.",
+                         ASSOC / "Multi_Marker" / name / (view.title() + "_Masks"),
+                         name + "_" + component(view, population) + ".tif", "", data, base.revision,
+                         partial(_mask_writer, source.labels, self.record, ids))
