@@ -10,8 +10,9 @@ from . import association_mask_export as class_masks
 from . import compartment_metrics, matched_quantification, multi_export, multi_plots, multi_quantification
 from . import nuclear_quantification as nuclear
 from .export_images_project import ImageSettings, exchange_writer, image_inputs, image_writer
-from .display_names import association_label
-from .export_plan import CATEGORIES, Option, component, plan
+from .display_names import association_label, session_label
+from .export_naming import allocate
+from .export_plan import CATEGORIES, Option, legacy_marker_key, plan
 from . import export_members
 from .export_profiles import _write_exact_tiff
 from .filtering import calculate_perinuclear_filter_keep
@@ -142,6 +143,19 @@ class Inventory:
                            crop_mask_sha256=mask_digest(state.roi_mask_yx) if state.roi_mask_yx is not None else None)
         self.representations.extend("normalized/" + k for k, o in state.sessions.items()
                                     if o.normalization_configuration or o.normalized_volume is not None)
+        names = {("session", k): o.display_name for k, o in state.sessions.items()}
+        self.image_labels = {"original": "Original working", "prepared": "Prepared multichannel",
+                             "corrected": "Applied Z correction"}
+        for source in self.representations:
+            if source.startswith("normalized/"):
+                owner = state.sessions[source.partition("/")[2]]
+                self.image_labels[source] = "Session-normalized · " + session_label(state, owner)
+            names["image", source] = self.image_labels[source]
+        for kind, registry in (("association", state.nuclear_pairs.records), ("association", state.multi.cytoplasmic),
+                               ("integrated", state.multi.records)):
+            for record in registry.values():
+                names[kind, record.association_id] = association_label(state, record)
+        self.names = allocate(names)
         for source in self.representations:
             self.image(source)
         for owner in state.sessions.values():
@@ -169,15 +183,13 @@ class Inventory:
     def image(self, source):
         settings = self.settings
         fmt, dtype = self.formats.get(source, (settings.format, settings.pixel_type))
-        title = {"original": "Original working", "prepared": "Prepared multichannel",
-                 "corrected": "Applied Z correction"}.get(source, "Session-normalized")
         session_id = source.partition("/")[2]
-        label = title if not session_id else title + " · " + self.state.sessions[session_id].display_name
+        label = self.image_labels[source]
         desc = {"original": "Acquired intensities on the current cropped grid.",
                 "prepared": "Published channels in the selected order with their individual processing routes.",
                 "corrected": "Published, applied channel-specific Z correction."}.get(source,
                           "Published normalization preview from the selected session and channel.")
-        name = component(label, source)
+        name = self.names["image", source]
         suffix = ".ome.zarr" if fmt == "zarr" else ".tif" if fmt == "imagej" or dtype == "native" else ".ome.tif"
         filename = name + suffix
         meta = dict(representation=source, session_id=session_id or None, format=fmt)
@@ -209,7 +221,7 @@ class Inventory:
     def session(self, owner):
         state, grid = self.state, self.grid
         sid = owner.session_id
-        name = component(owner.display_name, sid)
+        name = self.names["session", sid]
         seg = owner.segmentation_result or {}
         f = owner.filtering_result or {}
         provenance = seg.get("input_provenance", {})
@@ -228,9 +240,9 @@ class Inventory:
         meta = session_metadata(owner)
         revision = (id(raw), id(effective), id(owner.filtering_result), id(owner.quantification_result), id(owner.scientific_roi))
         def add(kind, category, title, desc, folder, filename, reason, bind, *, extra=None, recovery="measure", **kw):
-            self.add(("session", sid, kind), owner.display_name, category, title, desc, folder, filename,
+            self.add(("session", sid, kind), session_label(state, owner), category, title, desc, folder, filename,
                      reason, dict(meta, **(extra or {})), revision, bind, recovery, **kw)
-        def mask(kind, title, desc, array, reason, count=None, ids=None, invert=False):
+        def mask(kind, title, desc, array, reason, count=None, ids=None, invert=False, filename_kind=None):
             data = dict(object_count=count, axes="ZYX", shape=list(grid.shape_zyx),
                         dtype=str(array.dtype) if array is not None else None,
                         segmentation_input=provenance)
@@ -243,7 +255,7 @@ class Inventory:
                 if kind not in ("raw", "edited"):
                     validate_retained_labels(effective, f["filtered_masks"], check.input.retained_ids, grid.shape_zyx)
                 return _mask_writer(array, self.record, ids, invert)
-            add(kind, MASKS, title, desc, SEG / name, name + "_" + kind + ".tif", reason, bind, extra=data,
+            add(kind, MASKS, title, desc, SEG / name, name + "_" + (filename_kind or kind) + ".tif", reason, bind, extra=data,
                 recovery="segment" if geometry else "measure")
         count = seg.get("object_count")
         current_count = seg.get("edited_object_count", count)
@@ -263,10 +275,12 @@ class Inventory:
                  effective, measured, len(ids), ids)
         filters = f.get("settings", {}).get("perinuclear_filters", {})
         if props is not None and filters:
+            markers = allocate({m: m for m in filters})
             for marker, rule in filters.items():
                 ids = tuple(map(int, props.index[props[rule["column"]].fillna(0) >= rule["minimum_positive_fraction"]]))
-                mask("marker_" + component(marker, marker), marker + " associated nuclei",
-                     "Whole objects satisfying the executed marker threshold.", effective, measured, len(ids), ids)
+                mask("marker_" + legacy_marker_key(marker, marker), marker + " associated nuclei",
+                     "Whole objects satisfying the executed marker threshold.", effective, measured, len(ids), ids,
+                     filename_kind="marker_" + markers[marker])
             ids = tuple(map(int, props.index[calculate_perinuclear_filter_keep(props, f["settings"])]))
             mask("combined_marker", "Combined marker-associated nuclei", "Executed perinuclear combination rule.",
                  effective, measured, len(ids), ids)
@@ -368,7 +382,7 @@ class Inventory:
                     bind()
         except (ValueError, KeyError) as error:
             reason = reason or str(error)
-        self.add(("session", owner.session_id, "syglass"), owner.display_name, EXCHANGE, "syGlass TIFF exchange",
+        self.add(("session", owner.session_id, "syglass"), session_label(self.state, owner), EXCHANGE, "syGlass TIFF exchange",
                  "Export calibrated fluorescence and integer segmentation masks for external 3D visualization and proofreading.",
                  EXTERNAL / "syGlass", name + "_syglass", reason, data, revision, bind,
                  recovery, recovery_owner=recovery_owner, files=("syglass_fluorescence.ome.tif",
@@ -379,7 +393,7 @@ class Inventory:
         is_nuclear = modality == "Nuclear_Nuclear"
         owners = [state.sessions.get(k) for k in pair.sessions]
         label = association_label(state, pair)
-        name = component(label, pair.association_id)
+        name = self.names["association", pair.association_id]
         folder = ASSOC / modality / name
         current = all(owners) and (state.nuclear_pairs.current(pair) if is_nuclear else state.multi.cyt_current(pair))
         reason = "" if current else "Run current matching for this association."
@@ -449,7 +463,7 @@ class Inventory:
         state = self.state
         owners = (selection.reference, *selection.targets)
         label = association_label(state, selection)
-        name = component(label, selection.association_id)
+        name = self.names["integrated", selection.association_id]
         statuses, revisions = [], []
         for target in selection.targets:
             if target in state.sessions and selection.reference in state.sessions:
@@ -505,6 +519,7 @@ class Inventory:
             patterns = {}
             for label_id, pattern in values.items():
                 patterns.setdefault(tuple(pattern), []).append(label_id)
+            names = allocate({p: view + "_" + "_and_".join(p) for p in patterns})
             for pattern, ids in patterns.items():
                 title = " · ".join(f"{state.sessions[k].display_name} {v}" for k, v in zip(selection.targets, pattern, strict=True))
                 population = view + "/" + "/".join(pattern)
@@ -514,5 +529,5 @@ class Inventory:
                 self.add(("integrated", selection.association_id, population), label, MASKS, view.title() + " · " + title,
                          "Unique reference nuclei with this ordered combination of component outcomes.",
                          ASSOC / "Multi_Marker" / name / (view.title() + "_Masks"),
-                         name + "_" + component(view, population) + ".tif", "", data, base.revision,
+                         name + "_" + names[pattern] + ".tif", "", data, base.revision,
                          partial(_mask_writer, source.labels, self.record, ids))

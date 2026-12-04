@@ -1,4 +1,5 @@
 """Persistent project export selection and preview in the NuCytoSeg context panel."""
+from collections import Counter
 from pathlib import Path
 
 from qtpy.QtCore import QSignalBlocker, Qt, QUrl
@@ -24,6 +25,9 @@ def combo(items):
         field.addItem(text, data)
     field.setMinimumContentsLength(12)
     field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+    field.currentTextChanged.connect(field.setToolTip)
+    field.setToolTip(field.currentText())
     return field
 
 
@@ -103,6 +107,9 @@ class ProjectExportPanel(QWidget):
         browse.clicked.connect(self.browse)
         dest.addRow(browse, self.parent_path)
         dest.addRow("Package name", self.package)
+        self.forms = (form, image_form, dest)
+        for field in (self.parent_path, self.package):
+            field.textChanged.connect(field.setToolTip)
         outer.addLayout(dest)
         self.tree_box = CollapsibleSection("project_export_preview", "Preview files and requirements")
         box = QVBoxLayout()
@@ -146,6 +153,12 @@ class ProjectExportPanel(QWidget):
         self.mask_version.currentIndexChanged.connect(self.refresh)
         for control in (self.format, self.dtype):
             control.currentIndexChanged.connect(self.set_format)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        wrap = QFormLayout.RowWrapPolicy
+        for form in getattr(self, "forms", ()):
+            form.setRowWrapPolicy(wrap.WrapAllRows if self.width() < 460 else wrap.WrapLongRows)
 
     def profile_dialog(self, save):
         from .export_profiles import dialog
@@ -264,11 +277,18 @@ class ProjectExportPanel(QWidget):
         roots = {}
         previous_source = self.source_filter.currentData()
         choices = {o.key[:2]: o.owner for o in self.inventory.options.values() if o.category == category}
+        duplicate = Counter(name.casefold() for name in choices.values())
+        seen = Counter()
+        labels = {}
+        for source, label in sorted(choices.items()):
+            seen[label.casefold()] += 1
+            labels[source] = f"{label} ({seen[label.casefold()]})" if duplicate[label.casefold()] > 1 else label
         with QSignalBlocker(self.source_filter):
             self.source_filter.clear()
             self.source_filter.addItem("All project sources", None)
             for source, label in choices.items():
-                self.source_filter.addItem(label + " · " + source[1][:8], source)
+                self.source_filter.addItem(labels[source], source)
+                self.source_filter.setItemData(self.source_filter.count() - 1, source[1], Qt.ItemDataRole.ToolTipRole)
                 if source == previous_source:
                     self.source_filter.setCurrentIndex(self.source_filter.count() - 1)
         with QSignalBlocker(self.list):
@@ -278,12 +298,9 @@ class ProjectExportPanel(QWidget):
                     continue
                 owner = o.key[:2]
                 if owner not in roots:
-                    role = o.metadata.get("scientific_role") or o.metadata.get("modality") or owner[0]
-                    suffix = ""
-                    if owner[0] == "session":
-                        index = o.metadata.get("source_channel_index")
-                        suffix = f" · Ch {index}" if index is not None else ""
-                    roots[owner] = QTreeWidgetItem(self.list, [f"{o.owner} · {role}{suffix} · {owner[1][:8]}"])
+                    role = (o.metadata.get("scientific_role") or o.metadata.get("modality") or
+                            {"integrated": "Multi-marker", "image": "Fluorescence"}.get(owner[0], owner[0]))
+                    roots[owner] = QTreeWidgetItem(self.list, [f"{labels[owner]} · {role.replace('_', '–').title()}"])
                     roots[owner].setToolTip(0, "Source ID · " + owner[1])
                     roots[owner].setExpanded(True)
                 count = o.metadata.get("object_count")
@@ -356,8 +373,16 @@ class ProjectExportPanel(QWidget):
         if self.inventory is None:
             return
         inv = self.inventory
-        self.preview = plan(inv.options, self.selected, inv.project, inv.record, simple=self.simple.isChecked(),
-                            preset=self.preset.currentText(), skip_empty=self.skip_empty.isChecked())
+        try:
+            self.preview = plan(inv.options, self.selected, inv.project, inv.record, simple=self.simple.isChecked(),
+                                preset=self.preset.currentText(), skip_empty=self.skip_empty.isChecked())
+        except ValueError as error:
+            self.preview = None
+            self.tree.clear()
+            self.summary.setText(str(error))
+            self.export.setEnabled(False)
+            self.ready.setEnabled(False)
+            return
         pending = sum(bool(i.option.reason) for i in self.preview.items)
         sources = {i.option.key[:2]: i.option.owner for i in self.preview.items}
         self.tree.clear()
@@ -403,12 +428,15 @@ class ProjectExportPanel(QWidget):
                 node(path)
                 paths.add(path)
         node(Path("export_manifest.json"))
+        self.tree.sortItems(0, Qt.SortOrder.AscendingOrder)
         self.tree.expandToDepth(0)
         destination = Path(self.parent_path.text()) / self.package.text()
         count = f"at least {len(paths)}" if dynamic else str(len(paths))
-        self.summary.setText(f"{len(self.selected)} selected · {pending} pending · {count} planned files\n"
-                             + (", ".join(sources.values()) + "\n" if sources else "") + str(destination))
-        self.summary.setToolTip(f"{destination}\nKnown uncompressed selected volume bytes: {volume_bytes:,}")
+        self.summary.setText(f"{len(self.selected)} outputs · {len(sources)} sources · {pending} pending"
+                             f" · {count} planned files\n{destination.name}")
+        breakdown = Counter(i.option.category for i in self.preview.items)
+        self.summary.setToolTip("\n".join([str(destination), *(f"{c}: {breakdown[c]} outputs"
+                                for c in CATEGORIES if breakdown[c]), f"Known volume bytes: {volume_bytes:,}"]))
         busy = self.window_ref.image_export.busy if self.window_ref else False
         self.export.setEnabled(bool(self.selected) and not pending and not busy)
         self.ready.setVisible(bool(pending))

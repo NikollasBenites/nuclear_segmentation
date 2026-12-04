@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
+from .export_naming import canonical, validate_paths
 from .core import file_sha256, safe_filename, software_versions
 from .stages.export import _export_folder_error
 
@@ -17,7 +18,8 @@ PRESETS = ("Custom Export", "Scientific Analysis", "3D Proofreading", "Image Pro
            "Segmentation Masks", "Complete Scientific Archive")
 
 
-def component(name, identity):
+def legacy_marker_key(name, identity):
+    """Historical profile key. Never used as a path."""
     clean = "".join(c if c.isprintable() else "_" for c in name)
     clean = safe_filename(clean, 32)
     if clean.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
@@ -87,9 +89,7 @@ def plan(catalog, keys, project, grid, *, simple=False, preset=PRESETS[0], skip_
                 relative = Path(o.folder.name) / o.name
         omitted = "Empty classification" if skip_empty and o.classification and o.metadata["object_count"] == 0 else ""
         items.append(Item(replace(o, metadata=deepcopy(o.metadata)), relative, omitted))
-    paths = [i.path.as_posix().casefold() for i in items if not i.option.reason]
-    if len(paths) != len(set(paths)):
-        raise ValueError("Two outputs would use the same path. Review the selection.")
+    validate_paths(items)
     return Plan(project, grid, items, simple, preset, skip_empty, getattr(catalog, "refresh", None))
 
 
@@ -104,7 +104,7 @@ def capture(plan, destination, *, ready_only=False):
     error = _export_folder_error(destination.parent, destination.name)
     if error or not destination.parent.is_dir():
         raise ValueError(error or "Choose an existing parent directory.")
-    if any(p.name.casefold() == destination.name.casefold() for p in destination.parent.iterdir()):
+    if any(canonical(p.name) == canonical(destination.name) for p in destination.parent.iterdir()):
         raise ValueError("The export package name already exists in the destination.")
     jobs, skipped = [], []
     groups = defaultdict(list)

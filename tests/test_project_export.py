@@ -37,6 +37,10 @@ def test_project_ownership_and_class_selection(populations, tmp_path, simple):
             ("association", first.association_id, "reviewed/target/Matched"),
             ("association", second.association_id, "automatic/reference/Unmatched"), ("image", "original", "image")]
     preview = select(inv, keys, simple=simple, skip_empty=True)
+    assert next(i.path for i in preview.items if i.option.key[0] == "image").name == "Original_working.tif"
+    raw_key = ("session", a, "raw")
+    assert select(inv, [raw_key], simple=simple).items[0].path == next(
+        i.path for i in preview.items if i.option.key == raw_key)
     folder = capture(preview, tmp_path / "sample").write()
     assert (state.active_session_id, reg.selected, reg.modality) == active
     manifest = read_manifest(folder)
