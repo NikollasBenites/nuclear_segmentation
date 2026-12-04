@@ -269,8 +269,8 @@ class ProjectExportPanel(QWidget):
             self.source_filter.addItem("All project sources", None)
             for source, label in choices.items():
                 self.source_filter.addItem(label + " · " + source[1][:8], source)
-            if previous_source in choices:
-                self.source_filter.setCurrentIndex(self.source_filter.findData(previous_source))
+                if source == previous_source:
+                    self.source_filter.setCurrentIndex(self.source_filter.count() - 1)
         with QSignalBlocker(self.list):
             self.list.clear()
             for o in self.inventory.options.values():

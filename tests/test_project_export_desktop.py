@@ -2,7 +2,8 @@
 import json
 
 import numpy as np
-from qtpy.QtCore import QSettings
+from qtpy.QtCore import QSettings, Qt
+from qtpy.QtTest import QTest
 import tifffile
 
 from nuclear_segmentation.desktop_window import DesktopWindow
@@ -67,7 +68,16 @@ def test_full_project_package(qapp, tmp_path):
             window.association_modality.setCurrentIndex(mode)
             window.open_project_export()
             assert workspace.isVisible() and window.association_modality.currentIndex() == mode
-        workspace.selected = {("image", "original", "image"), ("image", "prepared", "image")}
+        workspace.category.setCurrentIndex(1)
+        for source in ("original", "prepared"):
+            index = next(i for i in range(workspace.source_filter.count())
+                         if workspace.source_filter.itemData(i) == ("image", source))
+            workspace.source_filter.setCurrentIndex(index)
+            assert workspace.list.topLevelItemCount() == 1
+            workspace.list.setCurrentItem(workspace.list.topLevelItem(0).child(0))
+            QTest.keyClick(workspace.list, Qt.Key.Key_Space)
+            qapp.processEvents()
+        assert workspace.selected == {("image", "original", "image"), ("image", "prepared", "image")}
         workspace.refresh()
         assert not workspace.export.isEnabled() and workspace.ready.isEnabled()
         workspace.parent_path.setText(str(tmp_path))
