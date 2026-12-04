@@ -80,3 +80,35 @@ def test_checkpoint_preserves_named_reverse_pair_and_missing_dependency(populati
     restored = state.nuclear_pairs.records[b, a]
     assert restored.association_id == reverse.association_id
     assert restored.custom_name == "Reverse direction" and restored.reviews == reverse.reviews
+
+
+
+def test_export_rename_and_delete_revalidate_confirmed_plan(populations, tmp_path):
+    import pytest
+    from nuclear_segmentation import association_management as manager
+    from nuclear_segmentation.export_sources import Inventory
+    from nuclear_segmentation.export_plan import capture, plan
+
+    state, (a, b, _) = populations
+    state.nuclear_pairs.select(a, b)
+    pair = calculate(state.nuclear_pairs)
+    key = ("association", pair.association_id, "results")
+    def preview():
+        catalog = Inventory(state)
+        return plan(catalog.options, [key], catalog.project, catalog.record)
+    before = preview()
+    manager.rename(state, pair.association_id, "Forward pair")
+    with pytest.raises(ValueError, match="fresh preview"):
+        capture(before, tmp_path / "renamed")
+    custom = preview()
+    assert "Forward_pair" in custom.items[0].path.parts and not custom.items[0].option.reason
+    state.rename_session(a, "New reference")
+    with pytest.raises(ValueError, match="fresh preview"):
+        capture(custom, tmp_path / "participant")
+    current = preview()
+    assert current.items[0].path == custom.items[0].path
+    manager.delete(state, manager.impact(state, pair.association_id))
+    with pytest.raises(ValueError, match="fresh preview"):
+        capture(current, tmp_path / "deleted")
+    assert preview().items[0].option.reason
+    assert not list(tmp_path.iterdir())

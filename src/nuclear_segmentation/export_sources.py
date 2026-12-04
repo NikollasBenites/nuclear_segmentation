@@ -52,7 +52,7 @@ def _mask_writer(array, grid, ids=None, invert=False):
 
 
 def session_metadata(owner):
-    return dict(session_id=owner.session_id, scientific_role=owner.scientific_role,
+    return dict(session_id=owner.session_id, session_name=owner.display_name, scientific_role=owner.scientific_role,
                 source_channel_index=owner.source_channel_index, input_revision=owner.input_revision,
                 geometry_revision=owner.geometry_revision, measurement_revision=owner.measurement_revision,
                 segmentation_current=owner.segmentation_is_current, measurements_current=owner.filtering_is_current,

@@ -382,6 +382,7 @@ class ProjectExportPanel(QWidget):
             self.summary.setText(str(error))
             self.export.setEnabled(False)
             self.ready.setEnabled(False)
+            self.remove.hide()
             return
         pending = sum(bool(i.option.reason) for i in self.preview.items)
         sources = {i.option.key[:2]: i.option.owner for i in self.preview.items}

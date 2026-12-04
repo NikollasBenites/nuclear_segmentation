@@ -80,7 +80,7 @@ def plan(catalog, keys, project, grid, *, simple=False, preset=PRESETS[0], skip_
     for key in sorted(set(keys)):
         o = catalog.get(key)
         if o is None:
-            o = Option(key, key[1], "", key[2], "", Path(), "", "The selected source or output is unavailable.",
+            o = Option(key, "Unavailable " + key[0], "", "Previously selected output", "", Path(), "", "The selected source or output is unavailable.",
                        {}, (), None)
         relative = o.folder / o.name
         if simple:
