@@ -1,4 +1,5 @@
-"""Context rules for desktop presentation. Session roles come from project records."""
+"""Context rules for desktop presentation using project-owned session roles."""
+from .display_names import association_label, participants, session_label
 
 from dataclasses import dataclass
 
@@ -62,24 +63,14 @@ class Presentation:
         return True
 
     def owner_text(self, state):
-        channels = {channel.index: channel.name for channel in state.channels}
-        def describe(session):
-            source = channels.get(session.source_channel_index, "Source unavailable")
-            return f"{session.display_name} · {source}"
-        if self.association:
-            if state.multi.modality:
-                selection = state.multi.active
-                if selection:
-                    return " → ".join((describe(state.sessions[selection.reference]),
-                                       ", ".join(describe(state.sessions[t]) for t in selection.targets)))
-                return "Choose a nuclear reference and target sessions"
-            if state.nuclear_pairs.modality:
-                return " + ".join(describe(state.sessions[key]) if key else f"Select {side} session"
-                                  for key, side in zip(state.nuclear_pairs.selected, ("reference", "target"), strict=True))
-            pair = state.matching_pair
-            selected = []
-            for role in ("nuclear", "cytoplasmic"):
-                session = state.sessions.get(pair.session_id(role))
-                selected.append(describe(session) if session else f"Select {role} session")
-            return " + ".join(selected)
-        return describe(state.active_session)
+        if not self.association:
+            return session_label(state, state.active_session, channel=True)
+        if state.multi.modality:
+            record = state.multi.active
+            return association_label(state, record) if record else "Choose a nuclear reference and target sessions"
+        if state.nuclear_pairs.modality:
+            record, owners = state.nuclear_pairs.active, state.nuclear_pairs.selected
+        else:
+            owners = state.matching_pair.selected_pair_ids
+            record = state.multi.cytoplasmic.get(owners)
+        return association_label(state, record) if record else participants(state, owners[0], owners[1:])

@@ -1,6 +1,7 @@
 """Matching controls and read-only layers in the existing desktop viewer."""
 from __future__ import annotations
 
+from .display_names import session_label, session_details
 from weakref import ref
 
 import numpy as np
@@ -938,10 +939,10 @@ class MatchingDisplay(QObject):
                         continue
                     index = session.source_channel_index
                     source = channels.get(index, "Source channel unavailable")
-                    title = f"{session.display_name} · {source}"
+                    title = session_label(self.state, session, channel=True)
                     selector.addItem(title, session.session_id)
                     selector.setItemData(
-                        selector.count() - 1, f"{title}\n{self._session_summary(session)}",
+                        selector.count() - 1, f"{session_details(self.state, session)}\n{self._session_summary(session)}",
                         Qt.ItemDataRole.ToolTipRole,
                     )
             selector.setCurrentIndex(max(0, selector.findData(self._pair.session_id(role))))

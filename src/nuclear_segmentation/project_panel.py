@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from .display_names import session_label, session_details
 from qtpy.QtCore import QSignalBlocker, Qt, Signal
 from qtpy.QtWidgets import (
     QApplication,
@@ -173,7 +174,8 @@ class ProjectPanel(QWidget):
         with QSignalBlocker(self.session_combo):
             self.session_combo.clear()
             for session in state.sessions.values():
-                self.session_combo.addItem(session.display_name, session.session_id)
+                self.session_combo.addItem(session_label(self.project_state, session), session.session_id)
+                self.session_combo.setItemData(self.session_combo.count() - 1, session_details(self.project_state, session), Qt.ItemDataRole.ToolTipRole)
             self.session_combo.setCurrentIndex(self.session_combo.findData(state.active_session_id))
         session = state.active_session
         index = session.source_channel_index
@@ -237,11 +239,16 @@ class ProjectPanel(QWidget):
             self.session_creation_requested.emit(name.text(), role.currentData(), source.currentData())
 
     def _rename_session(self) -> None:
+        window = self.window()
+        def available():
+            return not hasattr(window, "_project_idle") or (window._project_idle() and not window._project_job and not window.multi_panel.queue)
+        if not available():
+            return
         session = self.project_state.active_session
         name, accepted = QInputDialog.getText(
             self, "Rename Segmentation Session", "Display name", text=session.display_name
         )
-        if accepted:
+        if accepted and available() and self.project_state.active_session is session:
             try:
                 self.project_state.rename_session(session.session_id, name)
             except ValueError as error:

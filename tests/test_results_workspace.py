@@ -38,7 +38,7 @@ def test_header_selection_and_progress_use_session_state(window):
     selector = window.session_selector
     index = selector.findData(other.session_id)
     selector.activated.emit(index)
-    assert state.active_session is other and selector.currentText() == "Membrane · cytoplasmic"
+    assert state.active_session is other and selector.currentText() == "Membrane" and selector.currentData() == other.session_id
     assert window.navigation._buttons["project"].accessibleDescription() == "Complete"
     window.set_workflow("segmentation")
     assert window.navigation._buttons["segmentation"].accessibleDescription() == "Pending"

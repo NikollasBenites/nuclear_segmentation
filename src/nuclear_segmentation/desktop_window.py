@@ -1,6 +1,7 @@
 """Independent NuCytoSeg QMainWindow composition."""
 from __future__ import annotations
 
+from .display_names import session_label, session_details
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -621,6 +622,11 @@ class DesktopWindow(QMainWindow):
         self.new_session_button.setToolTip("Create and activate a segmentation session")
         self.new_session_button.clicked.connect(self.context_panel.project_page.new_session_button.click)
         layout.addWidget(self.new_session_button)
+        self.rename_session_button = QPushButton(icon("paint"), "")
+        self.rename_session_button.setToolTip("Rename selected segmentation session")
+        self.rename_session_button.setAccessibleName(self.rename_session_button.toolTip())
+        self.rename_session_button.clicked.connect(self.context_panel.project_page.rename_session_button.click)
+        layout.addWidget(self.rename_session_button)
         layout.addWidget(self.interface.context_selector)
         layout.addWidget(self.interface.selector)
         self.theme_combo = QComboBox()
@@ -1380,12 +1386,14 @@ class DesktopWindow(QMainWindow):
         with QSignalBlocker(self.session_selector):
             self.session_selector.clear()
             for session in state.sessions.values():
-                self.session_selector.addItem(f"{session.display_name} · {session.scientific_role}", session.session_id)
+                self.session_selector.addItem(session_label(state, session), session.session_id)
+                self.session_selector.setItemData(self.session_selector.count() - 1, session_details(state, session), Qt.ItemDataRole.ToolTipRole)
             self.session_selector.setCurrentIndex(self.session_selector.findData(state.active_session_id))
             session_owner = Presentation(SESSION_ANALYSIS, state.active_session.scientific_role)
             self.session_selector.setToolTip(f"{session_owner.title} · {session_owner.owner_text(state)}")
             self.session_selector.setEnabled(state.dataset_ready and not self.geometry_panel.busy)
             self.new_session_button.setEnabled(self.session_selector.isEnabled())
+            self.rename_session_button.setEnabled(self.session_selector.isEnabled())
         name = state.active_session.display_name
         label = self.active_session_title
         text = f"Session · {name}"

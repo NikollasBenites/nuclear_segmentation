@@ -1,4 +1,5 @@
 """Nuclear association controls embedded in the standard desktop workflow pages."""
+from .display_names import session_label
 from dataclasses import asdict
 
 from qtpy.QtCore import QSignalBlocker
@@ -168,7 +169,7 @@ class NuclearPanel(QWidget):
         channels = {c.index: c.name for c in self.state.channels}
         for i, side in enumerate(SIDES):
             items = [("Select nuclear session…", None)]
-            items.extend((f"{s.display_name} · {channels.get(s.source_channel_index, 'Unknown channel')}", s.session_id)
+            items.extend((session_label(self.state, s, channel=True), s.session_id)
                          for s in self.state.sessions.values() if s.scientific_role == "nuclear" and
                          s.session_id != registry.selected[1-i])
             choices(self.selectors[side], items, registry.selected[i])
@@ -205,7 +206,7 @@ class NuclearPanel(QWidget):
         elif (self.explorer.dashboard_exact is None
               and (self.stage != "quantification" or self.dashboard.selection is None or not current)):
             self.explorer.release()
-        names = [f"{self.state.sessions[k].display_name} ({channels.get(self.state.sessions[k].source_channel_index, '—')})"
+        names = [session_label(self.state, self.state.sessions[k], channel=True)
                  if k in self.state.sessions else "Select session" for k in registry.selected]
         context = "Nuclear–Nuclear · " + " → ".join(names) + " · " + status
         if self.stage == "quantification":

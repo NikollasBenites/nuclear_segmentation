@@ -1,5 +1,6 @@
 """Common-reference association navigation, component jobs and read-only results."""
 
+from .display_names import session_label, association_label
 from collections import defaultdict
 from functools import partial
 
@@ -161,8 +162,7 @@ class MultiPanel(QWidget):
 
     def label(self, k):
         s = self.state.sessions[k]
-        channels = {c.index: c.name for c in self.state.channels}
-        return f"{s.display_name} · {s.scientific_role} · {channels.get(s.source_channel_index, '—')}"
+        return session_label(self.state, s, channel=True)
 
     def schedule(self, *_):
         if self.stage:
