@@ -948,7 +948,9 @@ class DesktopWindow(QMainWindow):
     def manage_sessions(self):
         from .session_manager_dialog import SessionManager
         if self._session_management_ready():
-            SessionManager(self).exec()
+            dialog = SessionManager(self)
+            dialog.exec()
+            dialog.deleteLater()
 
     def _session_management_ready(self):
         if not self.project_state.dataset_ready:
@@ -969,7 +971,7 @@ class DesktopWindow(QMainWindow):
         if not self._session_management_ready():
             return False
         workspace = self.context_panel.export_page.workspace
-        mode, owners, association = self.recovery.selection()
+        _, owners, association = self.recovery.selection()
         affected = confirmed.identity in owners or any(a.identity == association for a in confirmed.associations)
         delete(self.project_state, confirmed, replacement=replacement,
                selected=workspace.selected, exchange_source=workspace.representation.currentData())

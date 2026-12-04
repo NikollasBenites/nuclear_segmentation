@@ -62,6 +62,7 @@ class OutputCheckBox(QCheckBox):
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
         self.title = QLabel(self)
+        self.title.setObjectName("exportOutputTitle")
         self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setWordWrap(True)
         self.title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)

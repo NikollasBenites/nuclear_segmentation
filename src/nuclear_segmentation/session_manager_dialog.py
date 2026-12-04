@@ -79,8 +79,11 @@ class SessionManager(QDialog):
         layout = QVBoxLayout(self)
         self.tree = QTreeWidget()
         self.tree.setRootIsDecorated(False)
-        self.tree.setHeaderLabels(("Session", "Role", "Source channel", "Geometry", "Measurements",
-                                   "Retained", "Scientific ROI", "Associations"))
+        self.tree.setHeaderLabels(("Session", "Role", "Channel", "Geometry", "Measurements",
+                                   "Retained", "ROI", "Associations"))
+        self.tree.headerItem().setToolTip(2, "Acquisition channel used by the segmentation session")
+        self.tree.headerItem().setToolTip(6, "Scientific ROI review status")
+        self.tree.headerItem().setToolTip(7, "Stored associations that depend on the session")
         layout.addWidget(self.tree)
         self.info = note()
         layout.addWidget(self.info)

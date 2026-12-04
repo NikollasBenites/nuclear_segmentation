@@ -121,7 +121,8 @@ def test_full_project_package(qapp, tmp_path, monkeypatch):
                 check.initStyleOption(option)
                 indicator = check.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, check)
                 assert indicator.width() >= 16 and check.rect().contains(indicator)
-                click(check)
+                workspace.scroll.ensureWidgetVisible(check)
+                QTest.mouseClick(check, Qt.MouseButton.LeftButton, pos=indicator.center())
                 assert check.isChecked()
                 click(check)
                 assert not check.isChecked()
@@ -234,6 +235,11 @@ def test_full_project_package(qapp, tmp_path, monkeypatch):
             scale = window.devicePixelRatioF()
             if (theme == "Light" and scale > 1) or (theme == "Dark" and scale == 1):
                 screenshot(window, f"export-{theme.lower()}-{round(100 * scale)}.png")
+            if theme == "Light" and scale > 1:
+                first_category = workspace.category_buttons[CATEGORIES[0]]
+                top = first_category.mapTo(workspace.scroll.widget(), first_category.rect().topLeft()).y()
+                workspace.scroll.verticalScrollBar().setValue(top)
+                screenshot(window, "categories-light-150.png")
         if window.devicePixelRatioF() > 1:
             window.resize(1024, 680)
         workspace.scroll.ensureWidgetVisible(workspace.channel_list, 4, 20)

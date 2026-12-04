@@ -221,6 +221,7 @@ def stylesheet(c, points):
         QPushButton#exportCategory {{ padding: 0; }}
         QLabel#exportCategoryTitle, QLabel#exportSectionTitle {{ font-weight: 600; }}
         QLabel#exportCategoryDescription {{ color: {c.muted}; font-size: {max(9, points - 3)}pt; }}
+        QLabel#exportOutputTitle {{ font-size: {points}pt; font-weight: 600; }}
         QPushButton[priority="inspection"], QToolButton[priority="inspection"] {{
             border-color: {c.highlight}; color: {c.highlight};
         }}
