@@ -64,8 +64,11 @@ def apply(window, data):
 
 def dialog(window, save):
     if window._project_idle():
-        transfer(window, "scientific export profile", save, lambda: capture(window),
-                 lambda data: validate(window, data), lambda data: apply(window, data))
+        workspace = window.context_panel.export_page.workspace
+        workspace.refresh()
+        transfer(window, "project export profile", save, lambda: workspace_profile(workspace),
+                 lambda data: migrate_workspace_profile(window, data), lambda data: apply_workspace_profile(window, data),
+                 transform=lambda data: migrate_workspace_profile(window, data))
 
 
 def assets(controller, selected):
@@ -178,3 +181,104 @@ def write_assets(destination, snapshot):
         record["prepared_channel_order"] = names
     with (destination / "export_assets.json").open("x", encoding="utf-8") as stream:
         json.dump(record, stream, indent=2, allow_nan=False)
+
+
+def workspace_profile(workspace):
+    return dict(format="NuCytoSeg export profile", version=2, preset=workspace.preset.currentText(),
+                selections=[list(k) for k in sorted(workspace.selected)], simple=workspace.simple.isChecked(),
+                skip_empty=workspace.skip_empty.isChecked(), orders=deepcopy(workspace.orders),
+                formats={k: list(v) for k, v in workspace.formats.items()},
+                exchange_source=workspace.representation.currentData() or "original",
+                mask_version=workspace.mask_version.currentData())
+
+
+def migrate_workspace_profile(window, data):
+    """Translate v1's contextual ownership once, before showing its explicit v2 selection."""
+    from .export_plan import PRESETS
+    if not isinstance(data, dict) or data.get("format") != "NuCytoSeg export profile" or type(data.get("version")) != int:
+        raise ValueError("Expected a NuCytoSeg export profile.")
+    if data["version"] == 1:
+        state = window.project_state
+        owner = state.active_session
+        outputs = data["outputs"]
+        if not isinstance(outputs, list) or not all(isinstance(k, str) for k in outputs):
+            raise ValueError("Invalid legacy output list.")
+        if owner.scientific_role != "nuclear" and set(outputs) - {"prepared", "original"}:
+            raise ValueError("This legacy profile refers to the nuclear session in use when applied. Choose its owner first.")
+        source = owner.session_id
+        ids = state.matching_pair.selected_pair_ids
+        pair = state.multi.cytoplasmic.get(ids)
+        legacy_order = data["prepared_channels"]
+        orders = {}
+        formats = {"original": ["ome", "native"], "prepared": [data["image_format"], data["pixel_type"]]}
+        selected = []
+        for k in outputs:
+            if k in ("csv", "pdf", "png", "tiff", "intensity", "syglass", "ngff"):
+                key = ("session", source, k)
+            elif k in ("matched", "occupancy", "cytoplasmic_labels"):
+                if ids[0] != source or ids[1] not in state.sessions:
+                    raise ValueError(f"Choose the legacy profile’s measured reference and target for {k}.")
+                if k == "cytoplasmic_labels":
+                    key = ("session", ids[1], "retained")
+                elif pair:
+                    key = ("association", pair.association_id, "results" if k == "matched" else "occupancy")
+                else:
+                    raise ValueError(f"The legacy {k} option has no saved association identity.")
+            elif k == "nuclear_labels":
+                key = ("session", source, "retained")
+            elif k in ("original", "prepared"):
+                key = ("image", k, "image")
+            else:
+                raise ValueError(f"Unsupported legacy selection: {k}")
+            selected.append(list(key))
+        if "ngff" in outputs and ("prepared" in outputs or "cytoplasmic_labels" in outputs):
+            raise ValueError("This legacy profile requests a combined OME-Zarr store. Choose its image and label packages explicitly.")
+        if "prepared" in outputs:
+            if not legacy_order or len(set(legacy_order)) != len(legacy_order):
+                raise ValueError("Legacy prepared channel order is missing or ambiguous.")
+            order = []
+            for name in legacy_order:
+                matches = [c.index for c in state.channels if name in (c.name, c.original_name)]
+                if len(matches) != 1:
+                    raise ValueError(f"Cannot identify legacy prepared channel {name!r}. Select its channel index.")
+                order.extend(matches)
+            orders["prepared"] = order
+        data = dict(format=data["format"], version=2, preset=PRESETS[0], selections=selected, simple=False,
+                    skip_empty=False, orders=orders, formats=formats, exchange_source="original", mask_version="retained")
+    if (data["version"] != 2 or data.get("preset") not in PRESETS or type(data.get("simple")) is not bool
+            or type(data.get("skip_empty")) is not bool or data.get("mask_version") not in {"raw", "edited", "retained"}
+            or not isinstance(data.get("exchange_source"), str)):
+        raise ValueError("Unsupported project export settings.")
+    keys = data.get("selections")
+    if not isinstance(keys, list) or not all(isinstance(k, list) and len(k) == 3 and
+       all(isinstance(v, str) and v for v in k) and k[0] in {"session", "association", "image", "integrated"} for k in keys):
+        raise ValueError("Invalid source or output identity in the project export profile.")
+    for rep, order in data["orders"].items():
+        if (not isinstance(rep, str) or not isinstance(order, list) or any(type(i) != int or i < 0 for i in order)
+                or len(set(order)) != len(order)):
+            raise ValueError("Invalid channel order in the export profile.")
+    for rep, choice in data["formats"].items():
+        if (not isinstance(rep, str) or not isinstance(choice, list) or len(choice) != 2
+                or choice[0] not in ("ome", "imagej", "zarr") or choice[1] not in ("native", "float32", "uint16")):
+            raise ValueError("Invalid image format or intensity representation.")
+    return deepcopy(data)
+
+
+def apply_workspace_profile(window, profile):
+    from qtpy.QtCore import QSignalBlocker
+    data = migrate_workspace_profile(window, profile)
+    panel = window.context_panel.export_page.workspace
+    panel.refresh()
+    panel.selected = {tuple(k) for k in data["selections"]}
+    panel.orders = data["orders"]
+    panel.formats = data["formats"]
+    panel.simple.setChecked(data["simple"])
+    panel.skip_empty.setChecked(data["skip_empty"])
+    panel.preset.setCurrentText(data["preset"])
+    panel.mask_version.setCurrentIndex(panel.mask_version.findData(data["mask_version"]))
+    source = data["exchange_source"]
+    with QSignalBlocker(panel.representation):
+        if panel.representation.findData(source) < 0:
+            panel.representation.addItem("Unavailable · " + source, source)
+        panel.representation.setCurrentIndex(panel.representation.findData(source))
+    panel.refresh()

@@ -1,0 +1,138 @@
+"""Exercise the project package from the shell, including a real canvas under X11."""
+import csv
+import json
+import os
+
+import numpy as np
+from qtpy.QtCore import QSettings
+import tifffile
+
+from nuclear_segmentation.desktop_window import DesktopWindow
+from nuclear_segmentation.export_profiles import apply_workspace_profile, workspace_profile
+from nuclear_segmentation.image_export_workspace import _write_scientific_package, scientific_namespace
+from test_cellpose_execution import _fake_result
+from test_desktop_normalization import FakeQtViewer, _write_ome
+from test_integrated_matching import run_job
+from test_matching_pair import select_pair, qapp
+from test_native_project import _wait
+from test_nuclear_pairs import calculate
+from test_session_validity import run_and_measure
+
+
+def test_full_project_package(qapp, tmp_path):
+    source = tmp_path / "Example.ome.tif"
+    _write_ome(source)
+    native = qapp.platformName() not in ("minimal", "offscreen")
+    window = DesktopWindow(settings=QSettings(str(tmp_path / "shell.ini"), QSettings.Format.IniFormat),
+                           restore_workspace=False, **({} if native else {"qt_viewer_factory": FakeQtViewer}))
+    try:
+        window.show()
+        assert window.prepare_image_import(source, confirm_replacement=False)
+        _wait(qapp, lambda: window._import_thread is None)
+        state = window.project_state
+        ref = state.active_session
+        marker = state.create_session("Nuclear marker", channel_index=1)
+        cyto = state.create_session("Cytoplasm", scientific_role="cytoplasmic", channel_index=1)
+        window.segmentation.runner = lambda scientific, progress: _fake_result(scientific)
+        for owner in (ref, marker, cyto):
+            state.select_session(owner.session_id)
+            run_and_measure(window, qapp)
+            panel = window.context_panel.mask_review_page
+            panel.minimum_volume.setValue(0)
+            panel.minimum_sphericity.setValue(0)
+            panel.z_guard_mode.setCurrentText("none")
+            _wait(qapp, lambda: not panel._filter_timer.isActive())
+            window.filtering.apply_filters()
+            if owner.scientific_role == "nuclear":
+                window.filtering.accept_roi()
+            window.open_project_export()
+            workspace = window.context_panel.export_page.workspace
+            assert workspace.isVisible()
+            assert ("session", ref.session_id, "raw") in workspace.inventory.options
+        reg = state.nuclear_pairs
+        reg.select(ref.session_id, marker.session_id)
+        nn = calculate(reg)
+        reg.decide(1, "Confirm")
+        context = select_pair(state, ref, cyto)
+        result = run_job(context)
+        context.review.decide(result, 1, "Matched", 1)
+        cyt_pair = state.multi.cytoplasmic[context.selected_pair_ids]
+        integrated = state.multi.select(ref.session_id, [marker.session_id, cyto.session_id])
+        for mode in (0, 1, 2):
+            window.set_workflow("pair_selection")
+            window.association_modality.setCurrentIndex(mode)
+            window.open_project_export()
+            assert workspace.isVisible() and window.association_modality.currentIndex() == mode
+        workspace.open_preparation()
+        prep = window.context_panel.export_page.image_preparation_panel
+        prep.channel_list.selectAll()
+        prep._routes = {0: "original", 1: "normalized"}
+        prep.preview_button.click()
+        _wait(qapp, lambda: not window.image_preparation.busy)
+        window.open_project_export()
+        alias = state.active_session_id
+        active_layer = window.embedding.viewer.layers.selection.active
+        workspace.representation.setCurrentIndex(workspace.representation.findData("prepared"))
+        workspace.formats["prepared"] = ["ome", "float32"]
+        workspace.orders["prepared"] = [1, 0]
+        workspace.selected = {
+            *(("session", ref.session_id, k) for k in ("csv", "pdf", "png", "raw", "edited", "retained", "excluded", "roi")),
+            ("session", marker.session_id, "raw"), ("session", cyto.session_id, "measurements"),
+            ("session", cyto.session_id, "syglass"), ("image", "original", "image"), ("image", "prepared", "image"),
+            ("association", nn.association_id, "results"), ("association", cyt_pair.association_id, "results"),
+            ("association", cyt_pair.association_id, "occupancy"), ("integrated", integrated.association_id, "results"),
+            ("association", nn.association_id, "automatic/reference/Matched"),
+            ("association", cyt_pair.association_id, "reviewed/target/Matched"),
+        }
+        workspace.refresh()
+        keys = [k for k in workspace.inventory.options if k[:2] == ("integrated", integrated.association_id)
+                and k[2].startswith("automatic/")]
+        assert len(keys) == 1
+        workspace.selected.update(keys)
+        workspace.parent_path.setText(str(tmp_path))
+        workspace.package.setText("Example_Export")
+        profile = workspace_profile(workspace)
+        apply_workspace_profile(window, profile)
+        assert workspace_profile(workspace) == profile
+        for size, theme in (((1024, 680), "Light"), ((1440, 900), "Dark")):
+            window.resize(*size)
+            window.set_theme(theme)
+            qapp.processEvents()
+            assert workspace.isVisible() and workspace.export.isEnabled(), [(i.option.key, i.option.reason)
+                for i in workspace.preview.items if i.option.reason]
+        expected = set()
+        for item in workspace.preview.items:
+            o = item.option
+            if not o.bundle:
+                expected.add(item.path)
+            expected.update((item.path if o.bundle else item.path.parent) / name for name in o.files)
+            if o.classification:
+                expected.add(item.path.parent / "association_class_masks.json")
+        assert workspace.execute(False), workspace.message.text()
+        assert not workspace.execute(False)
+        _wait(qapp, lambda: not window.image_export.busy, timeout=45)
+        folder = tmp_path / "Example_Export"
+        manifest = json.loads((folder / "export_manifest.json").read_text())
+        assert manifest["status"] == "completed", workspace.message.text()
+        assert len(manifest["requested"]) == len(workspace.selected)
+        actual = {p.relative_to(folder) for p in folder.rglob("*") if p.is_file() and p.name != "export_manifest.json"}
+        assert actual == expected
+        assert state.active_session_id == alias and window.association_modality.currentIndex() == 2
+        assert window.embedding.viewer.layers.selection.active is active_layer
+        legacy = tmp_path / "legacy"
+        _write_scientific_package(scientific_namespace(state, ref, legacy, ("csv",)))
+        density = next(folder.rglob("mntb_density_summary.csv"))
+        assert density.read_bytes() == (legacy / density.name).read_bytes()
+        assert next(folder.rglob("all_mask_properties.csv")).read_bytes() == (legacy / "all_mask_properties.csv").read_bytes()
+        raw = next(folder.rglob("*_raw.tif"))
+        np.testing.assert_array_equal(tifffile.imread(raw), ref.segmentation_result["masks"])
+        workspace.simple.setChecked(True)
+        workspace.selected = {("session", cyto.session_id, "raw")}
+        workspace.package.setText("Simple_Export")
+        workspace.show_options()
+        assert workspace.execute(False)
+        _wait(qapp, lambda: not window.image_export.busy)
+        assert len(list((tmp_path / "Simple_Export").glob("*.tif"))) == 1
+    finally:
+        _wait(qapp, lambda: not window.image_export.busy)
+        window.close()

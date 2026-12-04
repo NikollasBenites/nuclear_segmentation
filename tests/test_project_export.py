@@ -140,3 +140,127 @@ def test_workspace_worker_and_inactive_owner(window_pair, qapp, tmp_path):
 
 
 from test_matching_pair import window_pair, qapp
+
+
+def test_stale_plan_and_deleted_source(populations, tmp_path):
+    state, (a, b, c) = populations
+    inv = Inventory(state)
+    key = ("session", a, "retained")
+    confirmed = select(inv, [key])
+    state.rename_session(a, "New name")
+    with pytest.raises(ValueError, match="changed"):
+        capture(confirmed, tmp_path / "stale")
+    confirmed = select(Inventory(state), [("session", "missing-session", "raw"), ("session", b, "raw")])
+    with pytest.raises(ValueError, match="unavailable"):
+        capture(confirmed, tmp_path / "missing")
+    data = read_manifest(capture(confirmed, tmp_path / "missing", ready_only=True).write())
+    assert data["skipped"][0]["source"] == ["session", "missing-session"]
+    assert data["completed"][0]["outputs"][0]["session_id"] == b
+
+
+def test_label_width_and_dependency_specific_readiness(inputs, tmp_path, monkeypatch):
+    state, owner, _, _ = inputs
+    publish(state, owner)
+    raw = owner.segmentation_result["masks"].astype("uint64")
+    raw[raw == 7] = 2**63 + 19
+    state.set_segmentation_result(dict(owner.segmentation_result, masks=raw))
+    from test_matching_pair import filter_labels
+    filter_labels(state, (2**63 + 19,))
+    inv = Inventory(state, settings=ImageSettings(mask_version="raw"), selected=[("session", owner.session_id, "syglass")])
+    wide = ("session", owner.session_id, "retained")
+    assert not inv.options[wide].reason
+    assert "exact-ID" in inv.options["session", owner.session_id, "syglass"].reason
+    folder = capture(select(inv, [wide]), tmp_path / "wide").write()
+    result = tifffile.imread(next(folder.rglob("*.tif")))
+    assert result.dtype == np.uint64 and int(result.max()) == 2**63 + 19
+    def missing():
+        raise ImportError("Unavailable")
+    monkeypatch.setattr("nuclear_segmentation.export_images_project.require_ome_zarr_packages", missing)
+    inv = Inventory(state, settings=ImageSettings(format="zarr"))
+    assert "zarr extra" in inv.options["image", "original", "image"].reason
+    assert not inv.options[wide].reason
+
+
+def test_scoped_normalization_and_z_correction(inputs, tmp_path):
+    from nuclear_segmentation.normalization_workspace import calculate_normalization, cellpose_configuration
+    state, a, b, _ = inputs
+    keys, expected = [], {}
+    for owner, upper in ((a, 92.), (b, 70.)):
+        state.select_session(owner.session_id)
+        options = dict(channel_index=1, mode="percentile", lower=1., upper=upper, norm3D=True)
+        report, pixels = calculate_normalization(state, options)
+        state.apply_normalization(cellpose_configuration(report))
+        owner.normalized_volume = report, pixels
+        key = ("image", "normalized/" + owner.session_id, "image")
+        keys.append(key)
+        expected[key] = pixels
+    state.set_z_correction_preview(0, {"measurement": True, "segmentation": False},
+                                   {"gain": [2.] * 3}, pixels=state.working_dataset.data_czyx[0].astype("float32") * 2)
+    state.apply_z_corrections([0])
+    corrected = ("image", "corrected", "image")
+    keys.append(corrected)
+    expected[corrected] = state.working_dataset.data_czyx[0].astype("float32") * 2
+    state.select_session("nuclear")
+    inv = Inventory(state)
+    preview = select(inv, keys)
+    folder = capture(preview, tmp_path / "images").write()
+    for entry in preview.items:
+        np.testing.assert_array_equal(tifffile.imread(folder / entry.path), expected[entry.option.key])
+    assert state.active_session_id == "nuclear"
+    a.normalization_is_current = False
+    assert Inventory(state).options[keys[0]].reason
+    assert not Inventory(state).options[keys[1]].reason
+
+
+def test_ready_only_and_preparation_recovery(window_pair, qapp, tmp_path):
+    from test_native_project import _wait
+    window, _ = window_pair
+    window.open_project_export(("image", "prepared", "image"), 1)
+    panel = window.context_panel.export_page.workspace
+    panel.selected.add(("image", "original", "image"))
+    panel.show_options()
+    notice = window.recovery_notice
+    assert notice.current().action == "prepare"
+    notice.go.click()
+    assert window.navigation.current_subpage == "multichannel_images"
+    window.return_to_association.click()
+    assert window.navigation.current_subpage == "scientific_results"
+    assert len(panel.selected) == 2 and not panel.export.isEnabled() and panel.ready.isEnabled()
+    panel.parent_path.setText(str(tmp_path))
+    panel.package.setText("ready")
+    assert panel.execute(True)
+    _wait(qapp, lambda: not window.image_export.busy)
+    data = read_manifest(tmp_path / "ready")
+    assert data["status"] == "completed_with_skips"
+    assert data["skipped"][0]["source"] == ["image", "prepared"]
+
+
+def test_source_profile_migration_and_ngff(window_pair, qapp, tmp_path):
+    from nuclear_segmentation.export_profiles import apply_workspace_profile, migrate_workspace_profile, workspace_profile
+    from nuclear_segmentation.ngff_export import open_levels
+    pytest.importorskip("zarr")
+    window, _ = window_pair
+    state = window.project_state
+    owner = state.active_session
+    publish(state, owner, window=window)
+    window.open_project_export()
+    p = window.context_panel.export_page.workspace
+    legacy = dict(format="NuCytoSeg export profile", version=1, outputs=["original", "nuclear_labels", "ngff"],
+                  prepared_channels=[], pixel_type="uint16", image_format="ome")
+    apply_workspace_profile(window, legacy)
+    profile = workspace_profile(p)
+    assert p.formats["original"] == ["ome", "native"]
+    state.rename_session(owner.session_id, "Renamed")
+    state.update_channel(0, name="Renamed fluorescence")
+    apply_workspace_profile(window, profile)
+    assert p.selected == {("session", owner.session_id, "ngff"), ("session", owner.session_id, "retained"),
+                          ("image", "original", "image")}
+    job = capture(p.preview, tmp_path / "ngff")
+    folder = job.write()
+    store = next(folder.rglob("*.ome.zarr"))
+    images, _ = open_levels(store)
+    labels, _ = open_levels(store, "labels/nuclear")
+    np.testing.assert_array_equal(images[0][:], state.working_dataset.data_czyx)
+    np.testing.assert_array_equal(labels[0][:], owner.filtering_result["filtered_masks"])
+    with pytest.raises(ValueError, match="combined OME-Zarr"):
+        migrate_workspace_profile(window, dict(legacy, outputs=["ngff", "prepared"]))

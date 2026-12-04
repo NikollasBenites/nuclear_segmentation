@@ -182,10 +182,13 @@ def test_native_checkpoint_and_export_worker(project,tmp_path,monkeypatch):
     assert panel.explorer.dashboard_exact is None
     window.set_workflow("export")
     destination = tmp_path/"export"
-    monkeypatch.setattr("nuclear_segmentation.image_export_workspace._choose_export_destination",
-                        lambda *_: destination)
     panel.export.click()
+    workspace = window.context_panel.export_page.workspace
+    workspace.parent_path.setText(str(tmp_path))
+    workspace.package.setText(destination.name)
+    assert workspace.execute(False)
     _wait(app, lambda: not window.image_export.busy, timeout=30)
+    destination = next(destination.rglob("nuclear_nuclear_provenance.json")).parent
     for name in ("candidates", "reference_objects", "target_objects", "reference_measurements", "target_measurements"):
         with (destination/f"nuclear_nuclear_{name}.csv").open(encoding="utf-8", newline="") as stream:
             row = next(csv.DictReader(stream))

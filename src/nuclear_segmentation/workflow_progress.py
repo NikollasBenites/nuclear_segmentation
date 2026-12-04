@@ -64,7 +64,7 @@ def statuses(window):
         values["pair_selection"] = "Complete" if active and all(c.input for c in registry.inspect(active.sessions)[1]) else "Pending"
         values["matching"] = ("Running" if registry.job else "Failed" if registry.error else
                               validity(current, active.result if active else None))
-        for stage in ("association_review", "quantification", "quality_control", "export"):
+        for stage in ("association_review", "quantification", "quality_control"):
             values[stage] = "Available" if current else "Pending"
         if window.image_export.busy:
             values["export"] = "Running"
@@ -73,6 +73,6 @@ def statuses(window):
         valid = bool(selection and all(s.multi.component(selection.reference, t)[1] == "Current" for t in selection.targets))
         values["pair_selection"] = "Complete" if selection else "Pending"
         values["matching"] = "Running" if window.multi_panel.queue else "Complete" if valid else "Pending"
-        for stage in ("association_review", "quantification", "quality_control", "export"):
+        for stage in ("association_review", "quantification", "quality_control"):
             values[stage] = "Available" if selection else "Pending"
     return values

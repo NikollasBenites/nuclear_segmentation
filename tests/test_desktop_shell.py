@@ -142,7 +142,7 @@ def test_scientific_dropdowns_fit_panel_and_long_popup_options(window, tmp_path,
         ("preprocessing", "z_correction", (z_panel.inspect_combo,)),
         ("preprocessing", "normalization", (projection.normalization_channel_combo, projection.normalization_mode_combo)),
         ("mask_review", "filtering", (review.marker_rows[0].channel,)),
-        ("export", "multichannel_images", (preparation.inspect_combo, preparation.scope_combo, export.pixel_type_combo)),
+        ("export", "multichannel_images", (preparation.inspect_combo, preparation.scope_combo)),
     )
     for workflow, subpage, combos in groups:
         window.set_workflow(workflow)

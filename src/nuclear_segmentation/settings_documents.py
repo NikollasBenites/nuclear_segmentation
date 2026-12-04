@@ -11,7 +11,7 @@ def formatted(data):
     return json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
 
 
-def transfer(parent, title, save, capture, validate, apply):
+def transfer(parent, title, save, capture, validate, apply, *, transform=None):
     try:
         before = capture()
         if save:
@@ -28,6 +28,8 @@ def transfer(parent, title, save, capture, validate, apply):
         proposal = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(proposal, dict):
             raise ValueError("Expected a JSON settings object.")
+        if transform is not None:
+            proposal = transform(proposal)
         validate(proposal)
         before = capture()
         diff = "\n".join(difflib.unified_diff(formatted(before).splitlines(), formatted(proposal).splitlines(),

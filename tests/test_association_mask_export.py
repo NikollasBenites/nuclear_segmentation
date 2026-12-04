@@ -61,15 +61,17 @@ def test_cytoplasmic_export_button_and_worker(window_pair, qapp, tmp_path, monke
     # Label 11 has no intersection with 23. Its explicit decision controls the reviewed mask.
     review.decide(result, 11, "Matched", 23)
     state.association_review_changed.emit()
-    window.set_workflow("export")
-    button = window.context_panel.export_page.export_class_masks
-    assert button.isEnabled() and not button.isHidden()
-    module = "nuclear_segmentation.image_export_workspace."
-    monkeypatch.setattr(module + "choose_class_mask_options", lambda *_: (True, ("target",)))
-    folder = tmp_path / "reviewed masks"
-    monkeypatch.setattr(module + "_choose_export_destination", lambda *_: folder)
-    button.click()
+    pair = state.multi.cytoplasmic[(nuclear.session_id, cyto.session_id)]
+    window.open_project_export(category=2)
+    panel = window.context_panel.export_page.workspace
+    panel.selected = {key for key in panel.inventory.options
+                      if key[:2] == ("association", pair.association_id) and key[2].startswith("reviewed/target/")}
+    panel.parent_path.setText(str(tmp_path))
+    panel.package.setText("reviewed masks")
+    panel.show_options()
+    assert panel.execute(False)
     _wait(qapp, lambda: not window.image_export.busy)
+    folder = next((tmp_path / "reviewed masks").rglob("association_class_masks.json")).parent
     record = json.loads((folder / "association_class_masks.json").read_text())
     assert record["association_id"] == state.multi.cytoplasmic[(nuclear.session_id, cyto.session_id)].association_id
     assert all(item["side"] == "target" for item in record["files"])
@@ -79,13 +81,11 @@ def test_cytoplasmic_export_button_and_worker(window_pair, qapp, tmp_path, monke
         np.testing.assert_array_equal(tif.asarray(), np.where(labels == 23, 23, 0))
         assert 'PositionX=' in tif.ome_metadata
     state.matching_pair.set_settings(None)
-    assert not button.isEnabled()
+    panel.refresh()
+    assert not panel.export.isEnabled()
 
 
 def test_nuclear_button_with_population_dialog(window_pair, qapp, tmp_path, monkeypatch):
-    from qtpy.QtCore import QTimer
-    from qtpy.QtWidgets import QApplication, QComboBox
-
     from test_matching_pair import publish
     from test_nuclear_panel import select, run
 
@@ -96,21 +96,17 @@ def test_nuclear_button_with_population_dialog(window_pair, qapp, tmp_path, monk
         publish(state, owner, window=window)
     panel = select(window, ref, target)
     run(window, qapp)
-    window.set_workflow("export")
-    folder = tmp_path / "nuclear masks"
-    monkeypatch.setattr("nuclear_segmentation.image_export_workspace._choose_export_destination", lambda *_: folder)
-
-    def select_target():
-        dialog = QApplication.activeModalWidget()
-        view, side = dialog.findChildren(QComboBox)
-        view.setCurrentText("Reviewed")
-        side.setCurrentIndex(2)
-        dialog.accept()
-
-    QTimer.singleShot(0, select_target)
-    assert panel.export_class_masks.isEnabled()
-    panel.export_class_masks.click()
+    window.open_project_export(category=2)
+    workspace = window.context_panel.export_page.workspace
+    association_id = state.nuclear_pairs.active.association_id
+    workspace.selected = {key for key in workspace.inventory.options if key[1] == association_id
+                          and key[2].startswith("reviewed/target/")}
+    workspace.parent_path.setText(str(tmp_path))
+    workspace.package.setText("nuclear masks")
+    workspace.show_options()
+    assert workspace.execute(False)
     _wait(qapp, lambda: not window.image_export.busy)
+    folder = next((tmp_path / "nuclear masks").rglob("association_class_masks.json")).parent
     manifest = json.loads((folder / "association_class_masks.json").read_text())
     assert manifest["decisions"] == "reviewed"
     assert {row["classification"]: row["label_ids"] for row in manifest["files"]} == {

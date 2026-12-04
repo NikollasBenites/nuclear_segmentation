@@ -309,7 +309,7 @@ class ImageExportPanel(QWidget):
             self.pages["scientific_results"] = self.workspace
             section.hide()
             self.results.hide()
-            self.return_to_workspace = QPushButton("Select prepared fluorescence for export…")
+            self.return_to_workspace = QPushButton("Return to Project Export")
             outer.insertWidget(1, self.return_to_workspace)
         if project_state is None:
             # Standalone export controls do not have workflow navigation.

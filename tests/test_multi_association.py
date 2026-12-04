@@ -157,14 +157,16 @@ def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path
     assert panel.canvas.figure.axes
     window.set_workflow("export")
     out = tmp_path / "integrated export"
-    monkeypatch.setattr(
-        "nuclear_segmentation.image_export_workspace._choose_export_destination", lambda *_: out
-    )
     panel.export.click()
+    workspace = window.context_panel.export_page.workspace
+    workspace.parent_path.setText(str(tmp_path))
+    workspace.package.setText(out.name)
+    assert workspace.execute(False)
     _wait(app, lambda: not window.image_export.busy)
+    out = next(out.rglob("master_reference_objects.csv")).parent
     assert len(list(out.glob("pair_*.json"))) == 3
     assert (out / "observed_combinations.csv").exists()
-    assert "completed" in panel.progress.text().lower()
+    assert "completed" in workspace.message.text().lower()
     folder = tmp_path / "mixed"
     save(window, app, folder)
     assert json.loads((folder / "project.json").read_text())["version"] == 4

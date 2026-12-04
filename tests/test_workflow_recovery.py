@@ -108,7 +108,7 @@ def test_input_recovery_and_explicit_return(project, mode, stage):
     window.association_modality.setCurrentIndex(mode)
     window.set_workflow(stage)
     if stage == "export":
-        window.context_panel.export_page.matched.setChecked(True)
+        window.open_project_export(("session", target.session_id, "retained"), 2)
     notice = window.recovery_notice
     issue = notice.current()
     assert issue.action == "measure" and issue.owner == target.session_id
@@ -350,6 +350,7 @@ def test_rendered_cytoplasmic_edit_and_selective_component_return(qapp, tmp_path
         notice.go.click()
         assert state.active_session is ref
         window.set_workflow("export")
+        window.open_project_export(("session", ref.session_id, "csv"))
         # Invalidating a reviewed ROI leaves spatial matching and its class masks available.
         window.filtering.roi_layer.translate = (3, 0, 0)
         assert not state.scientific_roi_reviewed

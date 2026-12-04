@@ -32,6 +32,7 @@ class Requirement:
     action: str
     reason: str
     owner: str | None = None
+    export_source: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -140,6 +141,7 @@ class WorkflowRecovery:
         self.published = {}
         self.origin = self.deferred = self.pending_selection = None
         self.executing = False
+        self.export_origin = None
         self.state.geometry_committed.connect(self.committed)
         window.filtering.measurements_published.connect(self.after_publication)
 
@@ -147,6 +149,7 @@ class WorkflowRecovery:
         project = self.state.session_revision().project_id
         if project != self.project:
             self.project = project
+            self.export_origin = None
             self.edited.clear()
             self.published.clear()
             self.origin = self.deferred = self.pending_selection = None
@@ -510,6 +513,35 @@ class WorkflowRecovery:
             if value is not None and index >= 0:
                 control.setCurrentIndex(index)
 
+    def can_return_to_export(self):
+        origin = self.export_origin
+        w = self.window
+        return bool(origin and origin[0] == self.state.session_revision().project_id and
+                    origin[1] in self.state.sessions and (w.navigation.current_workflow != "export" or
+                    w.navigation.current_subpage != "scientific_results"))
+
+    def return_to_export(self):
+        if not self.can_return_to_export() or not self.available():
+            return
+        w, s = self.window, self.state
+        _, original_owner, analysis, selection = self.export_origin
+        mode, owners, association = selection
+        if all(k in s.sessions for k in owners):
+            if mode == 2 and (owners[0], tuple(sorted(owners[1:]))) in s.multi.records:
+                s.multi.select(owners[0], owners[1:])
+            elif mode == 1:
+                s.nuclear_pairs.select(*owners)
+            elif mode == 0 and self.selection() != selection:
+                s.multi.open_component(*owners)
+        s.multi.modality, s.nuclear_pairs.modality = mode == 2, mode == 1
+        if s.active_session_id != original_owner:
+            w._select_session(original_owner)
+            if s.active_session_id != original_owner:
+                return
+        self.export_origin = self.origin = None
+        w.interface.set_mode(analysis)
+        w.open_project_export()
+
     def run_association(self, action):
         if action == "components":
             self.window.multi_panel.start()
@@ -526,6 +558,25 @@ class WorkflowRecovery:
         self.executing = True
         try:
             action = item.action
+            if (w.navigation.current_workflow == "export" and w.navigation.current_subpage == "scientific_results"
+                    and action != "outputs"):
+                self.export_origin = (s.session_revision().project_id, s.active_session_id, w.interface.mode, self.selection())
+                if item.export_source and action == "pair":
+                    kind, identity = item.export_source
+                    if kind == "integrated":
+                        record = next((r for r in s.multi.records.values() if r.association_id == identity), None)
+                        if record is None:
+                            return
+                        s.multi.select(record.reference, record.targets)
+                        mode = 2
+                    else:
+                        pairs = (*s.nuclear_pairs.records.values(), *s.multi.cytoplasmic.values())
+                        record = next((r for r in pairs if r.association_id == identity), None)
+                        if record is None or any(k not in s.sessions for k in record.sessions):
+                            return
+                        mode = s.multi.open_component(*record.sessions)
+                    s.multi.modality, s.nuclear_pairs.modality = mode == 2, mode == 1
+
             if action in {"image", "project"}:
                 (w.open_image_dialog if action == "image" else w.open_project)()
                 return
@@ -542,7 +593,7 @@ class WorkflowRecovery:
                 w.context_panel.matching_page.sections["automatic"].set_expanded(True)
                 return
             if action == "outputs":
-                reveal(next(iter(w.context_panel.export_page.scientific_options.values())))
+                reveal(w.context_panel.export_page.workspace.list)
                 return
             if action in {"pair", "review", "components", "match"}:
                 w.set_workflow({"pair": "pair_selection", "review": "association_review"}.get(action, "matching"))

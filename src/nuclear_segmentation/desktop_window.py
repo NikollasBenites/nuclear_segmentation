@@ -2151,7 +2151,9 @@ class DesktopWindow(QMainWindow):
         self.statusBar().showMessage(f"{label} workspace selected")
 
     def _return_from_recovery(self):
-        if self.recovery.can_return():
+        if self.recovery.can_return_to_export():
+            self.recovery.return_to_export()
+        elif self.recovery.can_return():
             self.recovery.return_to_association()
         elif self.recovery.available():
             self.set_analysis_mode(ASSOCIATION_ANALYSIS)
@@ -2178,12 +2180,13 @@ class DesktopWindow(QMainWindow):
         self.recovery_notice.bind(scope, items)
         self.assistant.refresh(self, values, scope, items)
         can_return = self.recovery.can_return()
-        self.return_to_association.setVisible(can_return or (
+        export_return = self.recovery.can_return_to_export()
+        self.return_to_association.setVisible(export_return or can_return or (
             self.navigation.current_workflow == "proofreading" and self._association_handoff))
         self.return_to_association.setEnabled(self.recovery.available())
         self.return_and_recalculate.setVisible(bool(can_return and self.recovery.return_execution()))
         self.return_and_recalculate.setEnabled(self.recovery.available())
-        self.return_to_association.setText("Return to Association" if can_return else "Return to Association Analysis")
+        self.return_to_association.setText("Return to Export Workspace" if export_return else "Return to Association" if can_return else "Return to Association Analysis")
         dashboards = (self.results.dashboard, self.nuclear_panel.dashboard, self.multi_panel)
         selected = self.recovery.selection()[0] if presentation.association else 0
         for index, dashboard in enumerate(dashboards):

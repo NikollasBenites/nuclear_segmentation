@@ -33,8 +33,8 @@ class ProjectExportPanel(QWidget):
         self.window_ref = None
         self.selected = set()
         self.orders = {}
+        self.formats = {}
         self.inventory = self.preview = self.project = self.last_folder = None
-        self.recovery_origin = None
         outer = QVBoxLayout(self)
         self.summary = note("Load a calibrated acquisition.")
         outer.addWidget(self.summary)
@@ -52,7 +52,7 @@ class ProjectExportPanel(QWidget):
         outer.addWidget(self.list)
         self.detail = note("Select an output to inspect its source, format and requirements.")
         outer.addWidget(self.detail)
-        self.all_classes = QPushButton("Select all classes for this association")
+        self.all_classes = QPushButton("Select all classes")
         self.all_classes.clicked.connect(self.select_classes)
         self.skip_empty = QCheckBox("Skip empty classifications")
         outer.addWidget(self.all_classes)
@@ -69,7 +69,7 @@ class ProjectExportPanel(QWidget):
         self.dtype = combo([("Native · exact intensity", "native"), ("Float32 · processed intensity", "float32"),
                             ("Uint16 · visualization rescaling", "uint16")])
         self.mask_version = combo([(s.title() + " masks", s) for s in ("retained", "edited", "raw")])
-        image_form.addRow("Channel selection / exchange source", self.representation)
+        image_form.addRow("Fluorescence source", self.representation)
         image_form.addRow("Channels in export order", self.channel_list)
         image_form.addRow(note("Check channels and drag rows to reorder. Each fluorescence source keeps its own order."))
         image_form.addRow("Image storage format", self.format)
@@ -133,8 +133,13 @@ class ProjectExportPanel(QWidget):
         self.representation.currentIndexChanged.connect(self.refresh)
         self.channel_list.itemChanged.connect(self.change_order)
         self.channel_list.model().rowsMoved.connect(self.change_order)
-        for control in (self.format, self.dtype, self.mask_version):
-            control.currentIndexChanged.connect(self.refresh)
+        self.mask_version.currentIndexChanged.connect(self.refresh)
+        for control in (self.format, self.dtype):
+            control.currentIndexChanged.connect(self.set_format)
+
+    def set_format(self, *args):
+        self.formats[self.representation.currentData()] = (self.format.currentData(), self.dtype.currentData())
+        self.refresh()
 
     def bind(self, window):
         self.window_ref = window
@@ -161,7 +166,8 @@ class ProjectExportPanel(QWidget):
         if self.project != project:
             self.selected.clear()
             self.orders.clear()
-            self.preview = self.recovery_origin = self.last_folder = None
+            self.formats.clear()
+            self.preview = self.last_folder = None
             self.project = project
             self.open_folder.hide()
             self.open_manifest.hide()
@@ -171,9 +177,14 @@ class ProjectExportPanel(QWidget):
                 self.package.setText(safe_filename(state.original_dataset.source_path.stem, 45) + "_Export")
                 self.parent_path.setText(str(state.original_dataset.source_path.parent))
         source = self.representation.currentData() or "original"
-        settings = ImageSettings(source=source, format=self.format.currentData(), pixel_type=self.dtype.currentData(),
+        fmt, dtype = self.formats.get(source, ("ome", "native"))
+        with QSignalBlocker(self.format), QSignalBlocker(self.dtype):
+            self.format.setCurrentIndex(self.format.findData(fmt))
+            self.dtype.setCurrentIndex(self.dtype.findData(dtype))
+        self.dtype.setEnabled(fmt != "zarr")
+        settings = ImageSettings(source=source, format="ome", pixel_type="native",
                                  mask_version=self.mask_version.currentData())
-        self.inventory = Inventory(state, w.image_preparation, settings, filtering=w.filtering, orders=self.orders)
+        self.inventory = Inventory(state, w.image_preparation, settings, filtering=w.filtering, orders=self.orders, formats=self.formats, selected=self.selected)
         with QSignalBlocker(self.representation):
             self.representation.clear()
             for key in self.inventory.representations:
@@ -223,7 +234,11 @@ class ProjectExportPanel(QWidget):
                 owner = o.key[:2]
                 if owner not in roots:
                     role = o.metadata.get("scientific_role") or o.metadata.get("modality") or owner[0]
-                    roots[owner] = QTreeWidgetItem(self.list, [f"{o.owner} · {role}"])
+                    suffix = ""
+                    if owner[0] == "session":
+                        index = o.metadata.get("source_channel_index")
+                        suffix = f" · Ch {index}" if index is not None else ""
+                    roots[owner] = QTreeWidgetItem(self.list, [f"{o.owner} · {role}{suffix} · {owner[1][:8]}"])
                     roots[owner].setToolTip(0, "Source ID · " + owner[1])
                     roots[owner].setExpanded(True)
                 count = o.metadata.get("object_count")
@@ -235,7 +250,12 @@ class ProjectExportPanel(QWidget):
                 if o.key == key:
                     self.list.setCurrentItem(item)
         if self.list.currentItem() is None and roots:
-            self.list.setCurrentItem(next(iter(roots.values())).child(0))
+            w = self.window_ref
+            focus = ("session", w.project_state.active_session_id)
+            if w.interface.presentation.association:
+                mode, _, assoc = w.recovery.selection()
+                focus = ("integrated" if mode == 2 else "association", assoc)
+            self.list.setCurrentItem(roots.get(focus, next(iter(roots.values()))).child(0))
         self.describe()
         self.update_preview()
 
@@ -251,7 +271,7 @@ class ProjectExportPanel(QWidget):
             (self.selected.add if item.checkState(0) == CHECKED else self.selected.discard)(key)
             self.preset.setCurrentIndex(0)
             self.list.setCurrentItem(item)
-            self.update_preview()
+            self.refresh()
 
     def select_classes(self):
         item = self.list.currentItem()
@@ -270,7 +290,7 @@ class ProjectExportPanel(QWidget):
         self.selected = {k for k, o in self.inventory.options.items() if not o.reason and o.category in categories
                          and not (k[-1] == "edited" and "identical" in o.description)
                          and (k[-1] != "tiff" or preset == PRESETS[5])}
-        self.show_options()
+        self.refresh()
 
     def remove_unavailable(self):
         self.selected.difference_update([i.option.key for i in self.preview.items if i.option.reason])
@@ -336,17 +356,26 @@ class ProjectExportPanel(QWidget):
         from .workflow_recovery import Requirement
         if not self.preview:
             return ()
+        if not self.preview.items:
+            return (Requirement("outputs", "Select project sources and outputs."),)
         items = []
         for item in self.preview.items:
             o = item.option
             if o.reason and o.recovery:
                 owner = o.key[1] if o.key[0] == "session" else o.metadata.get("session_id")
-                items.append(Requirement(o.recovery, o.owner + " · " + o.reason, owner))
+                action = o.recovery
+                if owner and owner in self.window_ref.project_state.sessions and action in ("measure", "count", "roi"):
+                    session = self.window_ref.project_state.sessions[owner]
+                    issue = self.window_ref.recovery.measurement(session)
+                    if issue is None and action in ("count", "roi"):
+                        issue = self.window_ref.recovery.density(session)
+                    action = issue.action if issue else action
+                items.append(Requirement(action, o.owner + " · " + o.reason, owner, o.key[:2]))
         return tuple(dict.fromkeys(items))
 
     def execute(self, ready_only):
         w = self.window_ref
-        if not w._project_idle() or not self.preview:
+        if not w._project_idle() or w._project_job or w.multi_panel.queue or not self.preview:
             return False
         before = self.preview.signature()
         self.refresh()
