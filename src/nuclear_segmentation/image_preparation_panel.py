@@ -72,11 +72,14 @@ class ImagePreparationPanel(QWidget):
             control.editor.setSingleStep(1.)
             control.setValue(value)
         self.scope_combo = QComboBox()
-        self.scope_combo.addItem(
-            "Valid working region (recommended)", "valid_working"
-        )
-        self.scope_combo.addItem(
-            "Working bounding box (includes exterior fill)", "working_bbox"
+        self.scope_combo.addItem("Valid working region", "valid_working")
+        self.scope_combo.addItem("Working bounding box", "working_bbox")
+        self.scope_combo.setItemData(0, "Recommended. Sample only pixels inside the valid working region.",
+                                     Qt.ItemDataRole.ToolTipRole)
+        self.scope_combo.setItemData(1, "Sample the whole working bounding box, including exterior fill.",
+                                     Qt.ItemDataRole.ToolTipRole)
+        self.scope_combo.setAccessibleDescription(
+            "The recommended valid working region excludes exterior fill. The bounding box includes it."
         )
         self.clip = QCheckBox("Clip output to 0–1")
         self.clip.setChecked(True)
