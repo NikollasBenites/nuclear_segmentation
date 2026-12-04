@@ -20,13 +20,16 @@ def validate_exchange_labels(labels):
         raise ValueError("The syGlass TIFF route requires IDs in 0…65535. Use exact-ID export for this mask.")
 
 
-def write_exchange(folder, original, labels, grid):
+def write_exchange(folder, original, labels, grid, *, fluorescence_source="original working", provenance=None):
     validate_exchange_labels(labels)
     spacing = grid["spacing_zyx_um"]
+    if len(original) != len(grid["channels"]) or any(a.shape != labels.shape for a in original):
+        raise ValueError("The selected fluorescence and reference mask must share the working ZYX grid.")
     calibrated_label_tiff(folder / MASK, labels, spacing, require_uint16=True)
     export_images(folder / "syglass_fluorescence", original, grid["channels"], spacing,
-                  pixel_type="uint16", file_format="ome")
+                  provenance=provenance, pixel_type="uint16", file_format="ome")
     record = dict(format="NuCytoSeg syGlass TIFF exchange", version=1, grid=grid, shape_zyx=list(labels.shape),
+                  fluorescence_source=fluorescence_source, processing=provenance or [],
                   mask=MASK, mask_sha256=file_sha256(folder / MASK),
                   fluorescence="syglass_fluorescence.ome.tif",
                   instructions="Import fluorescence and reference mask on the same XYZ grid. Preserve integer IDs "

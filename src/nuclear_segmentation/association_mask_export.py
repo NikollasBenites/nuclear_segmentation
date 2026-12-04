@@ -45,17 +45,18 @@ def nuclear_groups(pair, reviewed):
     return groups
 
 
-def cytoplasmic_groups(result, review, reviewed):
+def cytoplasmic_groups(result, review, reviewed, sessions=None):
     classes = (*STATES, "Requires Review") if reviewed else ("MATCH", "AMBIGUOUS", "NO_MATCH")
     references = {name: set() for name in classes}
     participants = {name: set() for name in classes}
     reference_states_for_intersections = {}
     for row in result.nuclei:
         label = row.nuclear_id
-        status = review.status(result, label) if reviewed else row.auto_class
+        key = (*sessions, label) if sessions else (review.key(label) if reviewed else None)
+        status = review.component_status(result, label, key) if reviewed else row.auto_class
         references[status].add(label)
         if status in ("MATCH", "Matched"):
-            target = (review.records[review.key(label)]["cytoplasmic_id"]
+            target = (review.records[key]["cytoplasmic_id"]
                       if reviewed else row.accepted_cytoplasmic_id)
             participants[status].add(target)
         else:
@@ -69,23 +70,27 @@ def cytoplasmic_groups(result, review, reviewed):
     return {"reference": references, "target": participants}
 
 
-def capture(state, nuclear, reviewed, sides):
-    pair = current_pair(state, nuclear)
+def capture(state, nuclear, reviewed, sides, *, pair=None):
     if pair is None:
+        pair = current_pair(state, nuclear)
+    registry = state.nuclear_pairs.records if nuclear else state.multi.cytoplasmic
+    if (pair is None or registry.get(pair.sessions) is not pair or any(k not in state.sessions for k in pair.sessions)
+            or not (state.nuclear_pairs.current(pair) if nuclear else state.multi.cyt_current(pair))):
         raise ValueError("Run current matching for the selected pair before exporting class masks.")
     if nuclear:
         grid, checks = state.nuclear_pairs.inspect(pair.sessions)
         inputs = [c.input for c in checks]
         groups = nuclear_groups(pair, reviewed)
     else:
-        snapshot = state.matching_pair.capture()
-        grid = snapshot.grid
-        inputs = [snapshot.nuclear, snapshot.cytoplasmic]
-        groups = cytoplasmic_groups(pair.result, state.matching_pair.review, reviewed)
+        grid = state.matching_pair.grid()
+        inputs = [state.multi.source(k, grid) for k in pair.sessions]
+        groups = cytoplasmic_groups(pair.result, state.matching_pair.review, reviewed, pair.sessions)
     record = dict(association_id=pair.association_id, modality="nuclear_nuclear" if nuclear else "nuclear_cytoplasmic",
                   decisions="reviewed" if reviewed else "automatic", settings=asdict(pair.settings),
                   acquisition=asdict(grid), spacing_zyx_um=grid.spacing_zyx_um,
                   translation_zyx_um=grid.translation_zyx_um, sessions={})
+    record["review_revision"] = len(pair.reviews) if nuclear else sum(
+        (e["nuclear_session"], e["cytoplasmic_session"]) == pair.sessions for e in state.matching_pair.review.events)
     outputs = []
     for side, source in zip(("reference", "target"), inputs, strict=True):
         owner = state.sessions[source.owner.session_id]
@@ -103,14 +108,20 @@ def capture(state, nuclear, reviewed, sides):
     return record, outputs
 
 
-def write_masks(destination, snapshot):
+def write_masks(destination, snapshot, *, classes=None, skip_empty=False):
     record, outputs = snapshot
     files = []
+    skipped = []
     destination.mkdir()
     try:
         for side, labels, groups in outputs:
             frequency = Counter(label for ids in groups.values() for label in ids)
             for name, ids in groups.items():
+                if classes is not None and (side, name) not in classes:
+                    continue
+                if skip_empty and not ids:
+                    skipped.append(dict(side=side, classification=name, reason="Empty classification"))
+                    continue
                 slug = name.lower().replace(" ", "_")
                 filename = f"{side}_{record['decisions']}_{slug}.tif"
                 ordered = sorted(map(int, ids))
@@ -125,7 +136,7 @@ def write_masks(destination, snapshot):
                 files.append(dict(info, side=side, classification=name, count=len(ordered), label_ids=ordered,
                                   shared_with_other_classes=[i for i in ordered if frequency[i] > 1]))
         with (destination / "association_class_masks.json").open("x", encoding="utf-8") as stream:
-            json.dump(dict(record, files=files), stream, indent=2, allow_nan=False)
+            json.dump(dict(record, files=files, skipped=skipped), stream, indent=2, allow_nan=False)
     except Exception:
         rmtree(destination)
         raise

@@ -86,6 +86,173 @@ def _write_object_measurements(destination, frame, provenance):
     return destination
 
 
+def scientific_namespace(state, session, destination, outputs):
+    """Capture a validated nuclear session for the original scientific package writer."""
+    source = state.original_dataset
+    working = state.working_dataset
+    segmentation = session.segmentation_result
+    filtering = session.filtering_result
+    quantification = session.quantification_result
+    config = validate_config(measurement_config(state, segmentation["scientific_config"], session=session))
+    masks = effective_masks(segmentation)
+    roi = session.scientific_roi
+    spacing = tuple(state.voxel_spacing_zyx_um)
+    properties = filtering["properties"]
+    retained_ids = filtering["retained_ids"]
+    settings = deepcopy(filtering["settings"])
+    if (
+        working.standardized_shape[1:] != masks.shape
+        or filtering["filtered_masks"].shape != masks.shape
+        or filtering.get("input_segmentation_provenance", {}) != segmentation.get("input_provenance", {})
+    ):
+        raise ValueError("The source grid, segmentation, and measurements are incompatible.")
+    if (
+        roi is None or roi.shape != masks.shape
+        or session.scientific_roi_provenance != dict(filtering["measurement_provenance"], mask_shape=tuple(filtering["raw_mask_shape"]))
+        or mask_digest(roi) != quantification["scientific_roi_sha256"]
+        or not np.array_equal(roi, filtering["scientific_roi"])
+    ):
+        raise ValueError("The reviewed scientific ROI and measured ROI are incompatible.")
+    if settings != quantification["filter_settings"] or retained_ids != quantification["retained_mask_ids"]:
+        raise ValueError("Filtering and quantification results do not match.")
+    keep = properties.index.to_series().isin(retained_ids)
+    if not properties.index.is_unique or int(keep.sum()) != len(retained_ids):
+        raise ValueError("The retained mask IDs do not match the measurement table.")
+
+    executed = deepcopy(segmentation.get("parameters", {}))
+    normalize = executed.get("normalize", config["CELLPOSE_NORMALIZE"])
+    normalization = session.normalization_configuration or {}
+    z_corrections = config["Z_CORRECTIONS"]
+    z_reports = {}
+    for channel in config["CHANNELS"]:
+        index, name = channel["index"], channel["name"]
+        report = state.z_correction_reports.get(index, {})
+        if (
+            name in z_corrections and index in state.z_correction_applied
+            and report.get("options") == z_corrections[name]
+        ):
+            z_reports[name] = {
+                key: deepcopy(report[key])
+                for key in ("options", "observed_profile", "smoothed_profile", "gain",
+                            "target", "positive_pixel_counts")
+            }
+    offset_y, offset_x = state.working_offset_yx
+    crop = state.crop_provenance
+    density = deepcopy(quantification["density"])
+    device_type = segmentation.get("device_type")
+    desktop_export = {
+        "destination": destination,
+        "outputs": outputs,
+        "settings": settings,
+        "density": density,
+        "exclusions": {
+            label: quantification[key] for label, key in (
+                ("Morphology", "failed_morphology"),
+                ("Nuclear intensity", "failed_intensity"),
+                ("Perinuclear association", "failed_perinuclear"),
+                ("Physical Z guard", "excluded_by_z_guard"),
+                ("ROI / counting Z", "excluded_by_sampling_roi"),
+            )
+        },
+        "effective_planes": quantification["effective_sampling_planes"],
+        "device": segmentation.get("device", "not recorded"),
+        "used_gpu": device_type != "cpu" if device_type is not None else None,
+        "executed_parameters": executed,
+        "roi_provenance": {
+            "sha256": quantification["scientific_roi_sha256"],
+            "provenance": deepcopy(session.scientific_roi_provenance),
+        },
+        "provenance": {
+            "nominal_section_thickness_source": quantification["nominal_section_thickness_source"],
+            "counting_rule": density["counting_rule"],
+            "density_interpretation": density["interpretation"],
+            "segmentation_input": deepcopy(segmentation.get("input_provenance", {})),
+            "measurement_input": deepcopy(filtering.get("measurement_provenance", {})),
+            "applied_normalization": (
+                deepcopy(normalization)
+                if normalization.get("cellpose_normalize") == normalize
+                else {"cellpose_normalize": normalize}
+            ),
+            "mask_grid": {
+                "axes": "ZYX",
+                "shape": masks.shape,
+                "offset_zyx_um": (0, offset_y * spacing[1], offset_x * spacing[2]),
+                "offset_yx_px": (offset_y, offset_x),
+                "crop": None if crop is None else asdict(crop),
+            },
+        },
+    }
+    return dict(
+        config,
+        RUN_MODE="segment",
+        MODEL_NAME=segmentation.get("model_name", config["MODEL_NAME"]),
+        CELLPOSE_NORMALIZE=normalize,
+        SEGMENTATION_CHANNEL=segmentation["segmentation_channel"],
+        CELLPOSE_MODEL_LOAD_SECONDS=segmentation.get("model_load_seconds"),
+        CELLPOSE_EVAL_SECONDS=segmentation.get("evaluation_seconds"),
+        CALIBRATION_SOURCE=state.calibration_source,
+        VOXEL_SPACING_UM=spacing,
+        ANISOTROPY=executed.get("anisotropy", spacing[0] / np.mean(spacing[1:])),
+        NOMINAL_SECTION_THICKNESS_UM=density["nominal_section_thickness_um"],
+        DEFAULT_INPUT=source.source_path,
+        INPUT_SHA256=source.source_sha256,
+        image_information={
+            "source_format": source.source_format,
+            "series_index": source.series_index,
+            "series_identifier": source.series_identifier,
+            "series_name": source.series_name,
+            "time_index": source.time_index,
+            "axes_override": source.axes_override,
+            "original_channel_names": [channel.original_name for channel in source.channels],
+            "reported_axes": source.reported_axes,
+            "reported_shape": source.reported_shape,
+            "axes_interpreted_before_reorder": source.acquisition_metadata.get(
+                "axes_interpreted_before_reorder", source.reported_axes,
+            ),
+            "standardized_axes": "CZYX",
+            "standardized_shape": source.standardized_shape,
+            "dtype": source.dtype,
+            **({
+                "tiff_metadata": deepcopy(source.acquisition_metadata["tiff_metadata"]),
+                "acquisition_metadata": {
+                    key: deepcopy(value) for key, value in source.acquisition_metadata.items()
+                    if key not in {"tiff_metadata", "standardized_axes", "axes_interpreted_before_reorder"}
+                },
+            } if "tiff_metadata" in source.acquisition_metadata else {}),
+        },
+        OME_ZARR_CACHE_INFO={"storage_backend": "in-memory desktop dataset", "enabled": False},
+        Z_CORRECTIONS=z_corrections,
+        z_correction_reports=z_reports,
+        EXPORT_CORRECTED_IMAGES=False,
+        PERINUCLEAR_MARKER_RESULTS={
+            item["name"]: dict(item, fraction_column=item["column"])
+            for item in filtering["perinuclear_definitions"]
+            if item["name"] in settings["perinuclear_filters"]
+        },
+        desktop_export=desktop_export,
+        roi_reviewed=True,
+        roi_source=filtering["roi_source"],
+        roi_plane_counts=np.asarray(quantification["roi_plane_counts"]),
+        mntb_roi=roi,
+        masks=masks,
+        original_cellpose_masks=segmentation["masks"],
+        filtered_masks=filtering["filtered_masks"],
+        filter_properties=properties,
+        saved_manual_review=segmentation.get("manual_review"),
+        current_keep=keep,
+        background_table=filtering["background_table"],
+        calculate_perinuclear_filter_keep=partial(calculate_perinuclear_filter_keep, properties),
+        calibrated_label_tiff=calibrated_label_tiff,
+        safe_filename=safe_filename,
+        safe_key=safe_key,
+        software_versions=software_versions,
+        np=np,
+        pd=pd,
+        json=json,
+        print=lambda *args: None,
+    )
+
+
 class ImageExportWorker(QObject):
     succeeded = Signal(object)
     failed = Signal(str)
@@ -353,178 +520,18 @@ class ImageExportController(QObject):
         if self.filtering.busy:
             raise ValueError("Wait for active scientific measurements to finish.")
         state = self.project_state
-        source = state.original_dataset
-        working = state.working_dataset
-        segmentation = state.segmentation_result
-        filtering = state.filtering_result
-        quantification = state.quantification_result
-        config = validate_config(measurement_config(state, segmentation["scientific_config"]))
-        masks = effective_masks(segmentation)
-        roi = state.scientific_roi
-        spacing = tuple(state.voxel_spacing_zyx_um)
-        properties = filtering["properties"]
-        retained_ids = filtering["retained_ids"]
-        settings = deepcopy(filtering["settings"])
-        if (
-            working.standardized_shape[1:] != masks.shape
-            or filtering["filtered_masks"].shape != masks.shape
-            or filtering.get("input_segmentation_provenance", {}) != segmentation.get("input_provenance", {})
-        ):
-            raise ValueError("The source grid, segmentation, and measurements are incompatible.")
-        if (
-            roi is None or roi.shape != masks.shape
-            or state.scientific_roi_provenance != self.filtering._roi_provenance(filtering)
-            or mask_digest(roi) != quantification["scientific_roi_sha256"]
-            or not np.array_equal(roi, filtering["scientific_roi"])
-            or not np.array_equal(roi, np.asarray(self.filtering.roi_layer.data) > 0)
-        ):
+        if not np.array_equal(state.scientific_roi, np.asarray(self.filtering.roi_layer.data) > 0):
             raise ValueError("The reviewed scientific ROI and measured ROI are incompatible.")
-        if settings != quantification["filter_settings"] or retained_ids != quantification["retained_mask_ids"]:
-            raise ValueError("Filtering and quantification results do not match.")
-        keep = properties.index.to_series().isin(retained_ids)
-        if not properties.index.is_unique or int(keep.sum()) != len(retained_ids):
-            raise ValueError("The retained mask IDs do not match the measurement table.")
-
-        executed = deepcopy(segmentation.get("parameters", {}))
-        normalize = executed.get("normalize", config["CELLPOSE_NORMALIZE"])
-        normalization = state.normalization_configuration or {}
-        z_corrections = config["Z_CORRECTIONS"]
-        z_reports = {}
-        for channel in config["CHANNELS"]:
-            index, name = channel["index"], channel["name"]
-            report = state.z_correction_reports.get(index, {})
-            if (
-                name in z_corrections and index in state.z_correction_applied
-                and report.get("options") == z_corrections[name]
-            ):
-                z_reports[name] = {
-                    key: deepcopy(report[key])
-                    for key in ("options", "observed_profile", "smoothed_profile", "gain",
-                                "target", "positive_pixel_counts")
-                }
-        offset_y, offset_x = state.working_offset_yx
-        crop = state.crop_provenance
-        density = deepcopy(quantification["density"])
-        device_type = segmentation.get("device_type")
-        desktop_export = {
-            "destination": destination,
-            "outputs": self.panel.selected_scientific_outputs(),
-            "settings": settings,
-            "density": density,
-            "exclusions": {
-                label: quantification[key] for label, key in (
-                    ("Morphology", "failed_morphology"),
-                    ("Nuclear intensity", "failed_intensity"),
-                    ("Perinuclear association", "failed_perinuclear"),
-                    ("Physical Z guard", "excluded_by_z_guard"),
-                    ("ROI / counting Z", "excluded_by_sampling_roi"),
-                )
-            },
-            "effective_planes": quantification["effective_sampling_planes"],
-            "device": segmentation.get("device", "not recorded"),
-            "used_gpu": device_type != "cpu" if device_type is not None else None,
-            "executed_parameters": executed,
-            "roi_provenance": {
-                "sha256": quantification["scientific_roi_sha256"],
-                "provenance": deepcopy(state.scientific_roi_provenance),
-            },
-            "provenance": {
-                "nominal_section_thickness_source": quantification["nominal_section_thickness_source"],
-                "counting_rule": density["counting_rule"],
-                "density_interpretation": density["interpretation"],
-                "segmentation_input": deepcopy(segmentation.get("input_provenance", {})),
-                "measurement_input": deepcopy(filtering.get("measurement_provenance", {})),
-                "applied_normalization": (
-                    deepcopy(normalization)
-                    if normalization.get("cellpose_normalize") == normalize
-                    else {"cellpose_normalize": normalize}
-                ),
-                "mask_grid": {
-                    "axes": "ZYX",
-                    "shape": masks.shape,
-                    "offset_zyx_um": (0, offset_y * spacing[1], offset_x * spacing[2]),
-                    "offset_yx_px": (offset_y, offset_x),
-                    "crop": None if crop is None else asdict(crop),
-                },
-            },
-        }
-        selected = desktop_export["outputs"]
+        namespace = scientific_namespace(state, state.active_session, destination, self.panel.selected_scientific_outputs())
+        selected = namespace["desktop_export"]["outputs"]
         if set(selected).intersection(export_profiles.ASSETS):
-            desktop_export["asset_snapshot"] = export_profiles.assets(self, selected)
+            namespace["desktop_export"]["asset_snapshot"] = export_profiles.assets(self, selected)
         if "occupancy" in selected or "intensity" in selected:
-            desktop_export["compartment_snapshot"] = compartment_metrics.capture(
+            namespace["desktop_export"]["compartment_snapshot"] = compartment_metrics.capture(
                 state, occupancy="occupancy" in selected, intensity="intensity" in selected)
         if "matched" in selected:
-            desktop_export["matched_snapshot"] = matched_quantification.export_snapshot(state)
-        return dict(
-            config,
-            RUN_MODE="segment",
-            MODEL_NAME=segmentation.get("model_name", config["MODEL_NAME"]),
-            CELLPOSE_NORMALIZE=normalize,
-            SEGMENTATION_CHANNEL=segmentation["segmentation_channel"],
-            CELLPOSE_MODEL_LOAD_SECONDS=segmentation.get("model_load_seconds"),
-            CELLPOSE_EVAL_SECONDS=segmentation.get("evaluation_seconds"),
-            CALIBRATION_SOURCE=state.calibration_source,
-            VOXEL_SPACING_UM=spacing,
-            ANISOTROPY=executed.get("anisotropy", spacing[0] / np.mean(spacing[1:])),
-            NOMINAL_SECTION_THICKNESS_UM=density["nominal_section_thickness_um"],
-            DEFAULT_INPUT=source.source_path,
-            INPUT_SHA256=source.source_sha256,
-            image_information={
-                "source_format": source.source_format,
-                "series_index": source.series_index,
-                "series_identifier": source.series_identifier,
-                "series_name": source.series_name,
-                "time_index": source.time_index,
-                "axes_override": source.axes_override,
-                "original_channel_names": [channel.original_name for channel in source.channels],
-                "reported_axes": source.reported_axes,
-                "reported_shape": source.reported_shape,
-                "axes_interpreted_before_reorder": source.acquisition_metadata.get(
-                    "axes_interpreted_before_reorder", source.reported_axes,
-                ),
-                "standardized_axes": "CZYX",
-                "standardized_shape": source.standardized_shape,
-                "dtype": source.dtype,
-                **({
-                    "tiff_metadata": deepcopy(source.acquisition_metadata["tiff_metadata"]),
-                    "acquisition_metadata": {
-                        key: deepcopy(value) for key, value in source.acquisition_metadata.items()
-                        if key not in {"tiff_metadata", "standardized_axes", "axes_interpreted_before_reorder"}
-                    },
-                } if "tiff_metadata" in source.acquisition_metadata else {}),
-            },
-            OME_ZARR_CACHE_INFO={"storage_backend": "in-memory desktop dataset", "enabled": False},
-            Z_CORRECTIONS=z_corrections,
-            z_correction_reports=z_reports,
-            EXPORT_CORRECTED_IMAGES=False,
-            PERINUCLEAR_MARKER_RESULTS={
-                item["name"]: dict(item, fraction_column=item["column"])
-                for item in filtering["perinuclear_definitions"]
-                if item["name"] in settings["perinuclear_filters"]
-            },
-            desktop_export=desktop_export,
-            roi_reviewed=True,
-            roi_source=filtering["roi_source"],
-            roi_plane_counts=np.asarray(quantification["roi_plane_counts"]),
-            mntb_roi=roi,
-            masks=masks,
-            original_cellpose_masks=segmentation["masks"],
-            filtered_masks=filtering["filtered_masks"],
-            filter_properties=properties,
-            saved_manual_review=segmentation.get("manual_review"),
-            current_keep=keep,
-            background_table=filtering["background_table"],
-            calculate_perinuclear_filter_keep=partial(calculate_perinuclear_filter_keep, properties),
-            calibrated_label_tiff=calibrated_label_tiff,
-            safe_filename=safe_filename,
-            safe_key=safe_key,
-            software_versions=software_versions,
-            np=np,
-            pd=pd,
-            json=json,
-            print=lambda *args: None,
-        )
+            namespace["desktop_export"]["matched_snapshot"] = matched_quantification.export_snapshot(state)
+        return namespace
 
     @property
     def busy(self) -> bool:

@@ -1220,7 +1220,7 @@ class ProjectState(QObject):
         self.perinuclear_markers_changed.emit(tuple(dict(item) for item in records))
         return measurement_changed
 
-    def legacy_perinuclear_markers(self) -> list[dict[str, Any]]:
+    def legacy_perinuclear_markers(self, session=None) -> list[dict[str, Any]]:
         channels = {int(channel.index): channel.name for channel in self.channels}
         return [
             {
@@ -1231,6 +1231,6 @@ class ProjectState(QObject):
                 "pixel_threshold": item["pixel_threshold"],
                 "initial_min_positive_fraction": item["initial_min_positive_fraction"],
             }
-            for item in self.perinuclear_markers
+            for item in (session or self.active_session).perinuclear_markers
             if item["channel_index"] in channels
         ]

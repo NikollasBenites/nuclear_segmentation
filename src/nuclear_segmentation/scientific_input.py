@@ -70,14 +70,14 @@ def same_input_except_z_corrections(first, second):
             == {k: v for k, v in second.items() if k not in route_fields})
 
 
-def measurement_config(state, executed):
+def measurement_config(state, executed, *, session=None):
     """Keep the executed inference contract and bind current measurement inputs by index."""
     config = validate_config(executed)
     names = {c.index: c.name for c in state.channels}
     primary = config["SEGMENTATION_CHANNEL"]
     source = next((c["index"] for c in config["CHANNELS"] if c["name"] == primary), None)
     current = state.legacy_z_corrections()
-    if (source is None or source != state.active_channel_index
+    if (source is None or source != (state.active_channel_index if session is None else session.source_channel_index)
             or correction_route(config["Z_CORRECTIONS"].get(primary), "segmentation")
             != correction_route(current.get(names[source]), "segmentation")):
         raise ValueError("Segmentation input changed. Rerun segmentation before measuring.")
@@ -85,7 +85,7 @@ def measurement_config(state, executed):
         channel["name"] = names[channel["index"]]
     config["SEGMENTATION_CHANNEL"] = names[source]
     config["Z_CORRECTIONS"] = current
-    config["PERINUCLEAR_MARKERS"] = state.legacy_perinuclear_markers()
+    config["PERINUCLEAR_MARKERS"] = state.legacy_perinuclear_markers(session)
     return config
 
 
