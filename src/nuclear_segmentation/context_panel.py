@@ -94,7 +94,9 @@ class ContextPanel(QWidget):
                 group_layout.setContentsMargins(0, 0, 0, 0)
                 group_layout.addWidget(pages)
                 for subpage, _ in workflow.subpages:
-                    pages.addWidget(self._scroll(page.pages[subpage], horizontal=True))
+                    widget = page.pages[subpage]
+                    pages.addWidget(widget if key == "export" and subpage == "scientific_results"
+                                    else self._scroll(widget, horizontal=True))
                 self._subpage_stacks[key] = pages
             self._indexes[key] = self.stack.addWidget(page)
         layout.addWidget(self.stack, 1)

@@ -1095,12 +1095,13 @@ class DesktopWindow(QMainWindow):
         self.navigation.set_subpage("scientific_results", emit=True)
         workspace = self.context_panel.export_page.workspace
         workspace.refresh()
-        workspace.category.setCurrentIndex(category)
-        workspace.source_filter.setCurrentIndex(0)
         if key:
+            option = workspace.inventory.options.get(key)
+            if option:
+                category = option.category
             workspace.selected.add(key)
             workspace.preset.setCurrentIndex(0)
-            workspace.show_options()
+        workspace.set_category(category, key[:2] if key else None, key[2] if key else None)
 
     def _export_marker_intensities(self):
         self.open_project_export(("session", self.project_state.active_session_id, "intensity"))

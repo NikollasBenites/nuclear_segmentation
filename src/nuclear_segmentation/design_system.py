@@ -218,6 +218,8 @@ def stylesheet(c, points):
         }}
         QPushButton#associationOutcomeButton {{ font-size: {secondary}pt; padding: 2px 7px; min-height: 20px; }}
         QLabel#associationOutcomeLabel {{ font-size: {secondary}pt; }}
+        QPushButton#exportCategory {{ padding: 0; }}
+        QLabel#exportCategoryTitle, QLabel#exportSectionTitle {{ font-weight: 600; }}
         QPushButton[priority="inspection"], QToolButton[priority="inspection"] {{
             border-color: {c.highlight}; color: {c.highlight};
         }}
@@ -279,28 +281,28 @@ def stylesheet(c, points):
         QCheckBox, QRadioButton {{ spacing: {SPACE}px; padding: 3px 1px; border: 1px solid transparent; }}
         QCheckBox:disabled, QRadioButton:disabled {{ color: {c.disabled}; }}
         QCheckBox::indicator, QRadioButton::indicator,
-        QTreeWidget#exportOutputList::indicator, QListWidget#exportChannelList::indicator {{
+        QListWidget#exportChannelList::indicator {{
             width: 17px; height: 17px; background: {c.field}; border: 1px solid {c.control_border}; border-radius: 4px;
         }}
         QRadioButton::indicator {{ border-radius: 9px; }}
         QCheckBox::indicator:hover, QRadioButton::indicator:hover,
-        QTreeWidget#exportOutputList::indicator:hover, QListWidget#exportChannelList::indicator:hover {{
+        QListWidget#exportChannelList::indicator:hover {{
             border-color: {c.highlight};
         }}
         QCheckBox::indicator:checked, QRadioButton::indicator:checked,
-        QTreeWidget#exportOutputList::indicator:checked, QListWidget#exportChannelList::indicator:checked {{
+        QListWidget#exportChannelList::indicator:checked {{
             border-color: {c.highlight}; background: {c.selection};
         }}
         QCheckBox::indicator:checked,
-        QTreeWidget#exportOutputList::indicator:checked, QListWidget#exportChannelList::indicator:checked {{
+        QListWidget#exportChannelList::indicator:checked {{
             image: url("{assets / ("check" + glyph_suffix + ".svg")}");
         }}
         QRadioButton::indicator:checked {{ image: url("{assets / ("dot" + glyph_suffix + ".svg")}"); }}
-        QTreeWidget#exportOutputList::indicator:indeterminate, QListWidget#exportChannelList::indicator:indeterminate {{
+        QListWidget#exportChannelList::indicator:indeterminate {{
             background: {c.selection}; image: url("{assets / ("dot" + glyph_suffix + ".svg")}");
         }}
         QCheckBox::indicator:disabled, QRadioButton::indicator:disabled,
-        QTreeWidget#exportOutputList::indicator:disabled, QListWidget#exportChannelList::indicator:disabled {{
+        QListWidget#exportChannelList::indicator:disabled {{
             border-color: {c.line};
         }}
         QMenuBar::item:selected, QMenu::item:selected {{ background: {c.selection}; color: {c.text}; }}

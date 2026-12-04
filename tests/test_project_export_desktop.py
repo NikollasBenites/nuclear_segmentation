@@ -4,10 +4,11 @@ import json
 import numpy as np
 from qtpy.QtCore import QSettings, Qt
 from qtpy.QtTest import QTest
+from qtpy.QtWidgets import QStyle, QStyleOptionButton
 import tifffile
 
 from nuclear_segmentation.desktop_window import DesktopWindow
-from nuclear_segmentation.export_plan import capture, plan
+from nuclear_segmentation.export_plan import CATEGORIES, capture, plan
 from nuclear_segmentation.export_profiles import apply_workspace_profile, workspace_profile
 from nuclear_segmentation.image_export_workspace import _write_scientific_package, scientific_namespace
 from test_cellpose_execution import _fake_result
@@ -69,14 +70,38 @@ def test_full_project_package(qapp, tmp_path):
             window.association_modality.setCurrentIndex(mode)
             window.open_project_export()
             assert workspace.isVisible() and window.association_modality.currentIndex() == mode
-        workspace.category.setCurrentIndex(1)
+        def click(control):
+            workspace.scroll.ensureWidgetVisible(control)
+            qapp.processEvents()
+            QTest.mouseClick(control, Qt.MouseButton.LeftButton)
+            qapp.processEvents()
+
+        def choose(field, value):
+            workspace.scroll.ensureWidgetVisible(field)
+            field.setFocus()
+            start, end = field.currentIndex(), field.findData(value)
+            assert end >= 0
+            for _ in range(abs(start - end)):
+                QTest.keyClick(field, Qt.Key.Key_Down if end > start else Qt.Key.Key_Up)
+            assert field.currentData() == value
+            qapp.processEvents()
+
+        click(workspace.category_buttons[CATEGORIES[1]])
         for source in ("original", "prepared"):
-            index = next(i for i in range(workspace.source_filter.count())
-                         if workspace.source_filter.itemData(i) == ("image", source))
-            workspace.source_filter.setCurrentIndex(index)
-            assert workspace.list.topLevelItemCount() == 1
-            workspace.list.setCurrentItem(workspace.list.topLevelItem(0).child(0))
-            QTest.keyClick(workspace.list, Qt.Key.Key_Space)
+            choose(workspace.image_source, source)
+            check = workspace.output_rows["image", source, "image"].check
+            if source == "original":
+                option = QStyleOptionButton()
+                check.initStyleOption(option)
+                indicator = check.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, check)
+                assert indicator.width() >= 16 and check.rect().contains(indicator)
+                click(check)
+                assert check.isChecked()
+                click(check)
+                assert not check.isChecked()
+            workspace.scroll.ensureWidgetVisible(check)
+            check.setFocus()
+            QTest.keyClick(check, Qt.Key.Key_Space)
             qapp.processEvents()
         assert workspace.selected == {("image", "original", "image"), ("image", "prepared", "image")}
         workspace.refresh()
@@ -98,10 +123,11 @@ def test_full_project_package(qapp, tmp_path):
         assert window.navigation.current_subpage == "scientific_results" and len(workspace.selected) == 2
         alias = state.active_session_id
         active_layer = window.embedding.viewer.layers.selection.active
-        workspace.representation.setCurrentIndex(workspace.representation.findData("prepared"))
+        click(workspace.category_buttons[CATEGORIES[3]])
+        choose(workspace.representation, "prepared")
         workspace.formats["prepared"] = ["ome", "float32"]
         workspace.orders["prepared"] = [1, 0]
-        workspace.selected = {
+        workspace.selected.update({
             *(("session", ref.session_id, k) for k in ("csv", "pdf", "png", "raw", "edited", "retained", "excluded", "roi")),
             ("session", marker.session_id, "raw"), ("session", cyto.session_id, "measurements"),
             ("session", cyto.session_id, "syglass"), ("session", other_cyto.session_id, "raw"), ("image", "original", "image"), ("image", "prepared", "image"),
@@ -109,7 +135,7 @@ def test_full_project_package(qapp, tmp_path):
             ("association", cyt_pair.association_id, "occupancy"), ("integrated", integrated.association_id, "results"),
             ("association", nn.association_id, "automatic/reference/Matched"),
             ("association", cyt_pair.association_id, "reviewed/target/Matched"),
-        }
+        })
         workspace.refresh()
         keys = [k for k in workspace.inventory.options if k[:2] == ("integrated", integrated.association_id)
                 and k[2].startswith("automatic/")]
@@ -124,6 +150,11 @@ def test_full_project_package(qapp, tmp_path):
             window.resize(*size)
             window.set_theme(theme)
             qapp.processEvents()
+            assert all(button.isVisible() and button.width() >= 200 and button.height() >= 35
+                       for button in workspace.category_buttons.values())
+            assert workspace.preset.width() >= 140 and workspace.representation.width() >= 140
+            assert workspace.sources.width() >= 180 and workspace.sources.height() >= 24
+            assert workspace.scroll.horizontalScrollBar().maximum() == 0
             assert workspace.summary.height() >= workspace.summary.heightForWidth(workspace.summary.width())
             folders = [workspace.tree.topLevelItem(i).text(0) for i in range(workspace.tree.topLevelItemCount())]
             assert folders == sorted(folders)

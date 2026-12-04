@@ -4,13 +4,14 @@ from pathlib import Path
 
 from qtpy.QtCore import QSignalBlocker, Qt, QUrl
 from qtpy.QtGui import QDesktopServices
-from qtpy.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
-                            QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSizePolicy, QTreeWidget,
-                            QTreeWidgetItem, QVBoxLayout, QWidget)
+from qtpy.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
+                            QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy,
+                            QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .collapsible_section import CollapsibleSection
 from .core import safe_filename
-from .display_names import role_label
+from .display_names import participants, role_label
+from .export_controls import CategoryButton, OutputRow
 from .export_images_project import ImageSettings, channels
 from .export_plan import CATEGORIES, PRESETS, capture, plan
 from .export_sources import Inventory
@@ -18,6 +19,36 @@ from .visual_components import action, note
 
 CHECKED = Qt.CheckState.Checked
 USER = Qt.ItemDataRole.UserRole
+RESULTS, IMAGES, MASKS, EXCHANGE = CATEGORIES
+CATEGORY_INFO = (
+    ("bars", "Export object measurements, density estimates, association results, quality control figures and scientific reports."),
+    ("image", "Export original, normalized, Z-corrected or prepared multichannel fluorescence volumes."),
+    ("segment", "Export segmentation geometry, retained populations, association classifications and scientific ROI masks."),
+    ("export", "Prepare compatible fluorescence and label packages for external visualization and proofreading."),
+)
+MASK_GROUPS = ("Segmentation Sessions", "Association Classifications", "Scientific ROI and Sampling Masks")
+SAMPLING = {"roi", "counting_roi", "counted", "guard"}
+
+
+def section_title(text):
+    label = note(text)
+    label.setObjectName("exportSectionTitle")
+    return label
+
+
+def source_list(name):
+    field = QListWidget()
+    field.setAccessibleName(name)
+    field.setWordWrap(True)
+    field.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    field.setSizeAdjustPolicy(QListWidget.SizeAdjustPolicy.AdjustToContents)
+    field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    return field
+
+
+def size_source_list(field, rows):
+    height = sum(max(23, field.sizeHintForRow(i)) for i in range(min(field.count(), rows)))
+    field.setFixedHeight(height + 2 * field.frameWidth() + 3)
 
 
 def combo(items):
@@ -47,82 +78,157 @@ class ProjectExportPanel(QWidget):
         self.orders = {}
         self.formats = {}
         self.inventory = self.preview = self.project = self.last_folder = None
-        outer = QVBoxLayout(self)
+        self.category = RESULTS
+        self.source_choices = {}
+        self.output_rows = {}
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.viewport().setObjectName("contextViewport")
+        body = QWidget()
+        self.scroll.setWidget(body)
+        root.addWidget(self.scroll, 1)
+        outer = QVBoxLayout(body)
         self.summary = note("Load a calibrated acquisition.")
-        policy = self.summary.sizePolicy()
-        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-        policy.setHeightForWidth(True)
-        self.summary.setSizePolicy(policy)
         outer.addWidget(self.summary)
         form = export_form()
-        outer.addLayout(form)
-        self.category = combo((s, s) for s in CATEGORIES)
         self.preset = combo((s, s) for s in PRESETS)
-        form.addRow("Category", self.category)
         form.addRow("Selection preset", self.preset)
+        outer.addLayout(form)
+        outer.addWidget(note("Presets select outputs. Review and edit the selection before exporting."))
         presets = QHBoxLayout()
-        for label, save in (("Load profile…", False), ("Save profile…", True)):
-            button = QPushButton(label)
-            button.clicked.connect(lambda checked=False, save=save: self.profile_dialog(save))
+        self.load_profile = QPushButton("Load Profile…")
+        self.save_profile = QPushButton("Save Profile…")
+        self.load_profile.clicked.connect(lambda: self.profile_dialog(False))
+        self.save_profile.clicked.connect(lambda: self.profile_dialog(True))
+        for button in (self.load_profile, self.save_profile):
             presets.addWidget(button)
-        form.addRow(presets)
-        self.source_filter = combo([("All project sources", None)])
-        form.addRow("Source", self.source_filter)
-        self.source_filter.currentIndexChanged.connect(self.show_options)
+        outer.addLayout(presets)
 
-        self.list = QTreeWidget()
-        self.list.setObjectName("exportOutputList")
-        self.list.setHeaderHidden(True)
-        self.list.setWordWrap(True)
-        self.list.setMinimumHeight(190)
-        outer.addWidget(self.list)
-        self.detail = note("Select an output to inspect its source, format and requirements.")
-        outer.addWidget(self.detail)
-        self.all_classes = QPushButton("Select all classes")
-        self.all_classes.clicked.connect(self.select_classes)
-        self.skip_empty = QCheckBox("Skip empty classifications")
-        outer.addWidget(self.all_classes)
-        outer.addWidget(self.skip_empty)
+        self.category_buttons = {}
+        self.categories = QButtonGroup(self)
+        for category, (symbol, description) in zip(CATEGORIES, CATEGORY_INFO, strict=True):
+            button = CategoryButton(category, description, symbol)
+            button.clicked.connect(lambda checked, category=category: self.set_category(category))
+            self.category_buttons[category] = button
+            self.categories.addButton(button)
+            outer.addWidget(button)
+        self.category_buttons[self.category].setChecked(True)
 
-        self.image_controls = CollapsibleSection("project_export_channels", "Fluorescence and exchange settings")
+        self.mask_groups = source_list("Mask source group")
+        self.mask_groups.addItems(MASK_GROUPS)
+        self.mask_groups.setCurrentRow(0)
+        self.mask_groups.setVisible(False)
+        self.mask_groups.currentRowChanged.connect(self.show_options)
+        outer.addWidget(self.mask_groups)
+        self.label_identity = note("Label volumes keep integer object IDs, background zero, population membership, "
+                                   "working grid, calibration and physical origin. Exact TIFF and available OME-Zarr "
+                                   "outputs are listed below. The legacy scientific TIFF package requires uint16 IDs.")
+        outer.addWidget(self.label_identity)
+
+        self.image_controls = QWidget()
         image_form = export_form()
+        image_form.setContentsMargins(0, 0, 0, 0)
+        self.image_controls.setLayout(image_form)
+        self.image_source = combo([("Original working", "original")])
         self.representation = combo([("Original working", "original")])
         self.channel_list = QListWidget()
         self.channel_list.setObjectName("exportChannelList")
-        self.channel_list.setMaximumHeight(135)
+        self.channel_list.setAccessibleName("Channels in export order")
+        self.channel_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.channel_list.setMaximumHeight(125)
         self.channel_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.format = combo([("OME-TIFF / exact TIFF", "ome"), ("ImageJ TIFF", "imagej"), ("OME-Zarr pyramid", "zarr")])
         self.dtype = combo([("Native · exact intensity", "native"), ("Float32 · processed intensity", "float32"),
                             ("Uint16 · visualization rescaling", "uint16")])
         self.mask_version = combo([(s.title() + " masks", s) for s in ("retained", "edited", "raw")])
-        image_form.addRow("Fluorescence source", self.representation)
+        image_form.addRow(section_title("Fluorescence settings"))
+        image_form.addRow("Image representation", self.image_source)
+        image_form.addRow("Exchange fluorescence", self.representation)
+        self.image_details = note()
+        image_form.addRow(self.image_details)
         image_form.addRow("Channels in export order", self.channel_list)
-        image_form.addRow(note("Check channels and drag rows to reorder. Each fluorescence source keeps its own order."))
-        image_form.addRow("Image storage format", self.format)
+        reorder = QHBoxLayout()
+        for text, step in (("Move Up", -1), ("Move Down", 1)):
+            button = QPushButton(text)
+            button.clicked.connect(lambda checked=False, step=step: self.move_channel(step))
+            reorder.addWidget(button)
+        image_form.addRow(reorder)
+        image_form.addRow("Image format", self.format)
         image_form.addRow("TIFF intensity", self.dtype)
-        image_form.addRow(note("Native TIFF and OME-Zarr preserve values. Float32 retains the prepared scale. "
-                               "Visualization uint16 maps zero to the whole-volume maximum independently for each channel. "
-                               "Use exact intensities for ratios. syGlass always uses visualization uint16."))
-        image_form.addRow("Exchange reference", self.mask_version)
-        self.prepare = QPushButton("Prepare image channels…")
+        self.intensity_help = note("Native TIFF and OME-Zarr preserve values. Float32 keeps the processed intensity scale. "
+                                   "Visualization Uint16 rescales each channel from zero to its volume maximum. "
+                                   "Use native values for quantitative intensity comparisons.")
+        image_form.addRow(self.intensity_help)
+        self.prepare = QPushButton("Prepare Image Channels…")
         image_form.addRow(self.prepare)
-        self.image_controls.set_content_layout(image_form)
         outer.addWidget(self.image_controls)
 
-        self.simple = QCheckBox("Simple export")
-        outer.addWidget(self.simple)
+        self.exchange_heading = section_title("syGlass TIFF Exchange")
+        self.exchange_help = note("Export calibrated fluorescence images and integer segmentation masks for external 3D "
+                                  "visualization and proofreading. The package contains visualization Uint16 fluorescence, "
+                                  "a Uint16 reference mask on the same calibrated grid, and a manifest. Use Tools → "
+                                  "Compare Returned syGlass Mask to inspect differences before any separate geometry edits.")
+        outer.addWidget(self.exchange_heading)
+        outer.addWidget(self.exchange_help)
+        self.source_heading = section_title("Export source")
+        outer.addWidget(self.source_heading)
+        self.sources = source_list("Project export sources")
+        outer.addWidget(self.sources)
+        self.source_details = note()
+        outer.addWidget(self.source_details)
         dest = export_form()
+        masks = export_form()
+        masks.addRow("Exchange mask version", self.mask_version)
+        self.evidence = combo([("Automatic and Reviewed", None), ("Automatic", "automatic"), ("Reviewed", "reviewed")])
+        self.population = combo([("Both populations", None), ("Reference population", "reference"),
+                                 ("Target population", "target")])
+        masks.addRow("Evidence", self.evidence)
+        masks.addRow("Population", self.population)
+        self.skip_empty = QCheckBox("Skip empty classifications")
+        masks.addRow(self.skip_empty)
+        for label in ("Exchange mask version", "Evidence", "Population"):
+            field = {"Exchange mask version": self.mask_version, "Evidence": self.evidence, "Population": self.population}[label]
+            masks.labelForField(field).setBuddy(field)
+        outer.addLayout(masks)
+        self.association_help = note()
+        outer.addWidget(self.association_help)
+
+        self.outputs_heading = section_title("Available and pending outputs")
+        outer.addWidget(self.outputs_heading)
+        bulk = QHBoxLayout()
+        self.select_ready = QPushButton("Select Ready")
+        self.clear_group = QPushButton("Clear Shown")
+        self.select_ready.setToolTip("Select ready outputs shown for this source and these filters.")
+        self.clear_group.setToolTip("Clear only outputs shown for this source and these filters.")
+        bulk.addWidget(self.select_ready)
+        bulk.addWidget(self.clear_group)
+        outer.addLayout(bulk)
+        self.output_box = QVBoxLayout()
+        outer.addLayout(self.output_box)
+        self.empty_outputs = note()
+        outer.addWidget(self.empty_outputs)
+
+        outer.addWidget(section_title("Destination"))
         self.parent_path = QLineEdit()
         self.package = QLineEdit()
-        browse = QPushButton("Choose parent folder…")
+        browse = QPushButton("Choose Parent Folder…")
         browse.clicked.connect(self.browse)
-        dest.addRow(browse, self.parent_path)
+        dest.addRow("Parent folder", self.parent_path)
+        dest.addRow(browse)
         dest.addRow("Package name", self.package)
-        self.forms = (form, image_form, dest)
+        self.simple = QCheckBox("Simple export")
+        self.simple.setToolTip("Use the package root for standalone files. Clear for organized scientific folders.")
+        dest.addRow(self.simple)
+        self.forms = (form, image_form, masks, dest)
         for field in (self.parent_path, self.package):
             field.textChanged.connect(field.setToolTip)
         outer.addLayout(dest)
-        self.tree_box = CollapsibleSection("project_export_preview", "Preview files and requirements")
+
+        self.tree_box = CollapsibleSection("project_export_preview", "Preview Files and Requirements", expanded=False)
         box = QVBoxLayout()
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
@@ -130,23 +236,22 @@ class ProjectExportPanel(QWidget):
         box.addWidget(self.tree)
         self.tree_box.set_content_layout(box)
         outer.addWidget(self.tree_box)
-        self.remove = QPushButton("Remove unavailable outputs")
-        self.ready = QPushButton("Export ready outputs only")
-        self.export = action("Export selected outputs", "export", "primary")
-        for button in (self.remove, self.ready, self.export):
+        self.remove = QPushButton("Remove Unavailable Outputs")
+        self.ready = QPushButton("Export Ready Outputs Only")
+        self.export = action("Export Selected Outputs", "export", "primary")
+        for button in (self.remove, self.ready):
             outer.addWidget(button)
         self.message = note()
-        outer.addWidget(self.message)
-        row = QGridLayout()
+        root.addWidget(self.message)
         self.open_folder = QPushButton("Open Export Folder")
         self.open_manifest = QPushButton("View Export Manifest")
-        for i, button in enumerate((self.open_folder, self.open_manifest)):
-            row.addWidget(button, i, 0)
+        row = QHBoxLayout()
+        for button in (self.open_folder, self.open_manifest):
+            row.addWidget(button)
             button.hide()
         outer.addLayout(row)
-        self.list.itemChanged.connect(self.toggle)
-        self.list.currentItemChanged.connect(self.describe)
-        self.category.currentIndexChanged.connect(self.show_options)
+        outer.addStretch(1)
+        root.addWidget(self.export)
         self.preset.activated.connect(self.use_preset)
         self.skip_empty.toggled.connect(self.update_preview)
         self.simple.toggled.connect(self.update_preview)
@@ -158,10 +263,16 @@ class ProjectExportPanel(QWidget):
         self.open_folder.clicked.connect(lambda: self.open_result(False))
         self.open_manifest.clicked.connect(lambda: self.open_result(True))
         self.prepare.clicked.connect(self.open_preparation)
+        self.image_source.currentIndexChanged.connect(self.refresh)
         self.representation.currentIndexChanged.connect(self.refresh)
         self.channel_list.itemChanged.connect(self.change_order)
         self.channel_list.model().rowsMoved.connect(self.change_order)
         self.mask_version.currentIndexChanged.connect(self.refresh)
+        self.sources.currentItemChanged.connect(self.select_source)
+        self.evidence.currentIndexChanged.connect(self.show_options)
+        self.population.currentIndexChanged.connect(self.show_options)
+        self.select_ready.clicked.connect(lambda: self.bulk_select(True))
+        self.clear_group.clicked.connect(lambda: self.bulk_select(False))
         for control in (self.format, self.dtype):
             control.currentIndexChanged.connect(self.set_format)
 
@@ -176,7 +287,7 @@ class ProjectExportPanel(QWidget):
         dialog(self.window_ref, save)
 
     def set_format(self, *args):
-        self.formats[self.representation.currentData()] = (self.format.currentData(), self.dtype.currentData())
+        self.formats[self.image_source.currentData()] = (self.format.currentData(), self.dtype.currentData())
         self.refresh()
 
     def clear_project(self):
@@ -186,7 +297,11 @@ class ProjectExportPanel(QWidget):
         self.selected.clear()
         self.orders.clear()
         self.formats.clear()
-        self.list.clear()
+        self.source_choices.clear()
+        self.sources.clear()
+        self.set_output_rows(())
+        for button in self.category_buttons.values():
+            button.set_count(0)
         self.tree.clear()
         self.open_folder.hide()
         self.open_manifest.hide()
@@ -220,8 +335,10 @@ class ProjectExportPanel(QWidget):
             self.orders.clear()
             self.formats.clear()
             self.inventory = self.preview = self.last_folder = None
-            with QSignalBlocker(self.representation):
-                self.representation.setCurrentIndex(0)
+            self.source_choices.clear()
+            for control in (self.image_source, self.representation):
+                with QSignalBlocker(control):
+                    control.setCurrentIndex(control.findData("original"))
             with QSignalBlocker(self.mask_version):
                 self.mask_version.setCurrentIndex(0)
             self.skip_empty.setChecked(False)
@@ -234,134 +351,244 @@ class ProjectExportPanel(QWidget):
             if state.original_dataset:
                 self.package.setText(safe_filename(state.original_dataset.source_path.stem, 45) + "_Export")
                 self.parent_path.setText(str(state.original_dataset.source_path.parent))
-        source = self.representation.currentData() or "original"
-        fmt, dtype = self.formats.get(source, ("ome", "native"))
+        image = self.image_source.currentData() or "original"
+        exchange = self.representation.currentData() or "original"
+        source = exchange if self.category == EXCHANGE else image
+        fmt, dtype = self.formats.get(image, ("ome", "native"))
         with QSignalBlocker(self.format), QSignalBlocker(self.dtype):
             self.format.setCurrentIndex(self.format.findData(fmt))
             self.dtype.setCurrentIndex(self.dtype.findData(dtype))
         self.dtype.setEnabled(fmt != "zarr")
-        settings = ImageSettings(source=source, format="ome", pixel_type="native",
+        settings = ImageSettings(source=exchange, format="ome", pixel_type="native",
                                  mask_version=self.mask_version.currentData())
         if self.inventory is not None:
             self.inventory.options.clear()
         self.inventory = Inventory(state, w.image_preparation, settings, filtering=w.filtering, orders=self.orders, formats=self.formats, selected=self.selected)
-        with QSignalBlocker(self.representation):
-            self.representation.clear()
-            for key in self.inventory.representations:
-                o = self.inventory.options.get(("image", key, "image"))
-                self.representation.addItem(o.owner if o else key, key)
-            if self.representation.findData(source) < 0:
-                self.representation.addItem("Unavailable · " + source, source)
-            self.representation.setCurrentIndex(self.representation.findData(source))
-        try:
-            available = channels(state, w.image_preparation, source) if self.inventory.grid else {}
-        except ValueError:
-            available = {}
+        self.fill_representations(self.image_source, image)
+        self.fill_representations(self.representation, exchange)
+        available = channels(state, w.image_preparation, source) if self.inventory.grid else {}
+        order = self.orders.get(source, list(available))
+        channel = self.channel_list.currentItem()
+        current_index = channel.data(USER) if channel else None
+        names = {c.index: c.name for c in state.channels}
         with QSignalBlocker(self.channel_list):
             self.channel_list.clear()
-            order = self.orders.get(source, list(available))
-            names = {c.index: c.name for c in state.channels}
             for i in dict.fromkeys([*order, *available]):
                 rec = available.get(i)
                 label = rec[1].get("route_label", rec[1].get("route", source)) if rec else "Unavailable"
                 item = QListWidgetItem(f"{i} · {names.get(i, 'Missing channel')} · {label}")
+                item.setToolTip(item.text())
                 item.setData(USER, i)
                 item.setCheckState(CHECKED if i in order else Qt.CheckState.Unchecked)
                 self.channel_list.addItem(item)
+                if i == current_index:
+                    self.channel_list.setCurrentItem(item)
+        option = self.inventory.options.get(("image", source, "image"))
+        if option:
+            readiness = ("Channels available on the working grid" if available else "No current channels")
+            if self.category == IMAGES:
+                readiness = option.reason or "Ready with the selected channels"
+            self.image_details.setText(f"{option.description}\n{readiness}")
+        else:
+            self.image_details.setText("This fluorescence source is unavailable.")
         self.show_options()
 
+    def fill_representations(self, field, current):
+        with QSignalBlocker(field):
+            field.clear()
+            for key in self.inventory.representations:
+                option = self.inventory.options.get(("image", key, "image"))
+                field.addItem(option.owner if option else key.title(), key)
+                if option:
+                    field.setItemData(field.count() - 1, option.description, Qt.ItemDataRole.ToolTipRole)
+            if field.findData(current) < 0:
+                field.addItem("Unavailable fluorescence source", current)
+            field.setCurrentIndex(field.findData(current))
+            field.setToolTip(field.currentText())
+
     def change_order(self, *args):
-        source = self.representation.currentData()
-        self.orders[source] = [item.data(USER) for i in range(self.channel_list.count())
-                               if (item := self.channel_list.item(i)).checkState() == CHECKED]
+        field = self.representation if self.category == EXCHANGE else self.image_source
+        self.orders[field.currentData()] = [item.data(USER) for i in range(self.channel_list.count())
+                                            if (item := self.channel_list.item(i)).checkState() == CHECKED]
         self.refresh()
+
+    def move_channel(self, step):
+        row = self.channel_list.currentRow()
+        target = row + step
+        if row < 0 or not 0 <= target < self.channel_list.count():
+            return
+        with QSignalBlocker(self.channel_list):
+            item = self.channel_list.takeItem(row)
+            self.channel_list.insertItem(target, item)
+            self.channel_list.setCurrentItem(item)
+        self.change_order()
+
+    def set_category(self, category, source=None, output=None):
+        if not isinstance(category, str):
+            category = CATEGORIES[category]
+        self.category = category
+        self.category_buttons[category].setChecked(True)
+        if source is not None:
+            if category == IMAGES:
+                with QSignalBlocker(self.image_source):
+                    self.image_source.setCurrentIndex(self.image_source.findData(source[1]))
+            if category == MASKS:
+                group = 1 if source[0] != "session" else 2 if output in SAMPLING else 0
+                with QSignalBlocker(self.mask_groups):
+                    self.mask_groups.setCurrentRow(group)
+            self.source_choices[self.source_scope()] = source
+        self.refresh()
+
+    def source_scope(self):
+        return self.category, self.mask_groups.currentRow() if self.category == MASKS else None
+
+    def category_options(self):
+        options = [o for o in self.inventory.options.values() if o.category == self.category]
+        if self.category != MASKS:
+            return options
+        group = self.mask_groups.currentRow()
+        return [o for o in options if (
+            1 if o.key[0] != "session" else 2 if o.key[2] in SAMPLING else 0) == group]
+
+    def select_source(self, current, previous):
+        if current:
+            self.source_choices[self.source_scope()] = current.data(USER)
+            self.show_options()
 
     def show_options(self, *args):
         if self.inventory is None:
             return
-        category = self.category.currentText()
-        self.all_classes.setVisible(category == CATEGORIES[2])
-        self.skip_empty.setVisible(category == CATEGORIES[2])
-        self.image_controls.setVisible(category in (CATEGORIES[1], CATEGORIES[3]))
-        keep = self.list.currentItem()
-        key = keep.data(0, USER) if keep else None
-        roots = {}
-        previous_source = self.source_filter.currentData()
-        choices = {o.key[:2]: o.owner for o in self.inventory.options.values() if o.category == category}
-        duplicate = Counter(name.casefold() for name in choices.values())
-        seen = Counter()
-        labels = {}
-        for source, label in sorted(choices.items()):
-            seen[label.casefold()] += 1
-            labels[source] = f"{label} ({seen[label.casefold()]})" if duplicate[label.casefold()] > 1 else label
-        with QSignalBlocker(self.source_filter):
-            self.source_filter.clear()
-            self.source_filter.addItem("All project sources", None)
-            for source, label in choices.items():
-                self.source_filter.addItem(labels[source], source)
-                self.source_filter.setItemData(self.source_filter.count() - 1, source[1], Qt.ItemDataRole.ToolTipRole)
-                if source == previous_source:
-                    self.source_filter.setCurrentIndex(self.source_filter.count() - 1)
-        with QSignalBlocker(self.list):
-            self.list.clear()
-            for o in self.inventory.options.values():
-                if o.category != category or self.source_filter.currentData() not in (None, o.key[:2]):
-                    continue
-                owner = o.key[:2]
-                if owner not in roots:
-                    role = (o.metadata.get("scientific_role") or o.metadata.get("modality") or
-                            {"integrated": "Multi-marker", "image": "Fluorescence"}.get(owner[0], owner[0]))
-                    roots[owner] = QTreeWidgetItem(self.list, [role_label(labels[owner], role.replace("_", "–"))])
-                    roots[owner].setToolTip(0, "Source ID · " + owner[1])
-                    roots[owner].setExpanded(True)
-                count = o.metadata.get("object_count")
-                text = o.title + (f" · {count:,} objects" if count is not None else "")
-                item = QTreeWidgetItem(roots[owner], [text + (" · Pending" if o.reason else "")])
-                item.setData(0, USER, o.key)
-                item.setCheckState(0, CHECKED if o.key in self.selected else Qt.CheckState.Unchecked)
-                item.setToolTip(0, o.description + "\n" + (o.reason or "Ready"))
-                if o.key == key:
-                    self.list.setCurrentItem(item)
-        if self.list.currentItem() is None and roots:
-            w = self.window_ref
-            focus = ("session", w.project_state.active_session_id)
-            if w.interface.presentation.association:
-                mode, _, assoc = w.recovery.selection()
-                focus = ("integrated" if mode == 2 else "association", assoc)
-            self.list.setCurrentItem(roots.get(focus, next(iter(roots.values()))).child(0))
-        self.describe()
+        category = self.category
+        image, exchange, masks = category == IMAGES, category == EXCHANGE, category == MASKS
+        self.mask_groups.setVisible(masks)
+        if masks:
+            size_source_list(self.mask_groups, len(MASK_GROUPS))
+        self.label_identity.setVisible(masks)
+        self.image_controls.setVisible(image or exchange)
+        image_form = self.image_controls.layout()
+        for field, visible in ((self.image_source, image), (self.representation, exchange),
+                               (self.format, image), (self.dtype, image), (self.intensity_help, image)):
+            image_form.setRowVisible(field, visible)
+        self.exchange_heading.setVisible(exchange)
+        self.exchange_help.setVisible(exchange)
+        self.source_heading.setVisible(not image)
+        self.sources.setVisible(not image)
+        self.source_details.setVisible(not image)
+        self.source_heading.setText("Segmentation Session" if exchange else "Export Source")
+        options = self.category_options()
+        owner = self.build_sources(options) if not image else ("image", self.image_source.currentData())
+        options = [o for o in options if o.key[:2] == owner]
+        association = bool(owner and masks and owner[0] in ("association", "integrated"))
+        pair = association and owner[0] == "association"
+        settings_form = self.forms[2]
+        for field, visible in ((self.mask_version, exchange), (self.evidence, association),
+                               (self.population, pair), (self.skip_empty, pair)):
+            settings_form.setRowVisible(field, visible)
+        self.association_help.setVisible(association)
+        if association:
+            decision = self.evidence.currentData()
+            side = self.population.currentData() if pair else None
+            options = [o for o in options if (decision is None or o.metadata.get("decisions") == decision)
+                       and (side is None or o.metadata.get("side") == side)]
+            association_options = [o for o in self.inventory.options.values() if o.key[:2] == owner and o.category == RESULTS]
+            meta = association_options[0].metadata if association_options else {}
+            if meta.get("modality") == "Nuclear_Cytoplasmic":
+                text = ("Whole cytoplasmic objects may occur in multiple classes. Target classes follow target-side "
+                        "membership in the chosen evidence.")
+            elif not pair:
+                text = ("Patterns contain unique reference objects for each observed, ordered combination. "
+                        "Current component evidence is required.")
+            else:
+                text = "Output classes follow the selected evidence and population of this ordered pair."
+            self.association_help.setText(text)
+        self.set_output_rows(options)
         self.update_preview()
 
-    def describe(self, *args):
-        item = self.list.currentItem()
-        o = self.inventory.options.get(item.data(0, USER)) if self.inventory and item else None
-        if o:
-            meta = o.metadata
-            source = o.owner
-            if o.key[0] == "session":
-                source += " · " + ("geometry current" if meta["segmentation_current"] else "geometry pending")
-                source += " · " + ("measured" if meta["measurements_current"] else "measurements pending")
-                if meta["scientific_role"] == "nuclear":
-                    source += " · " + ("ROI reviewed" if meta["roi_reviewed"] else "ROI unreviewed")
-            self.detail.setText(f"{source}\n{o.description}\n{o.reason or 'Ready'} · {o.name}")
+    def build_sources(self, options):
+        owners = {}
+        for option in options:
+            owners.setdefault(option.key[:2], option)
+        if self.category == MASKS and self.mask_groups.currentRow() == 1:
+            for option in self.inventory.options.values():
+                if option.key[0] == "integrated" and option.key[2] == "results":
+                    owners.setdefault(option.key[:2], option)
+        scope = self.source_scope()
+        source = self.source_choices.get(scope)
+        if source not in owners:
+            source = next(iter(owners), None)
+        existing = tuple((self.sources.item(i).data(USER), self.sources.item(i).text())
+                         for i in range(self.sources.count()))
+        labels = []
+        seen = Counter()
+        for key, option in owners.items():
+            meta = option.metadata
+            role = meta.get("scientific_role") or meta.get("modality") or "Multi-marker"
+            label = role_label(option.owner, role.replace("_", "–").title() if key[0] == "session" else role.replace("_", "–"))
+            seen[label.casefold()] += 1
+            labels.append((key, label + (f" ({seen[label.casefold()]})" if seen[label.casefold()] > 1 else "")))
+        with QSignalBlocker(self.sources):
+            if tuple(labels) != existing:
+                self.sources.clear()
+                for key, label in labels:
+                    item = QListWidgetItem(label)
+                    item.setData(USER, key)
+                    item.setToolTip(label)
+                    self.sources.addItem(item)
+            if source is not None:
+                self.sources.setCurrentRow(list(owners).index(source))
+        size_source_list(self.sources, 4)
+        self.sources.setVisible(bool(owners))
+        self.source_details.setText(self.describe_source(owners[source]) if source is not None else "")
+        return source
+
+    def describe_source(self, option):
+        state = self.window_ref.project_state
+        meta = option.metadata
+        if option.key[0] == "session":
+            session = state.sessions[option.key[1]]
+            channel = next((c.name for c in state.channels if c.index == session.source_channel_index), "Unassigned")
+            geometry = "Geometry current" if session.segmentation_is_current else "Geometry pending"
+            measurements = "Measurements current" if session.filtering_is_current else "Measurements pending"
+            retained = f" · {len(session.filtering_result['retained_ids']):,} retained" if session.filtering_is_current else ""
+            return f"Channel {channel} · {geometry} · {measurements}{retained}"
+        sessions = [m["session_id"] for m in meta.get("sessions", ())]
+        current = (all(c["status"] == "Current" for c in meta["components"]) if "components" in meta
+                   else meta.get("evidence_current"))
+        text = participants(state, sessions[0], sessions[1:]) if sessions else option.owner
+        return f"{text}\n{'Evidence current' if current else 'Evidence pending'}"
+
+    def set_output_rows(self, options):
+        keys = tuple(o.key for o in options)
+        if keys != tuple(self.output_rows):
+            for row in self.output_rows.values():
+                self.output_box.removeWidget(row)
+                row.hide()
+                row.deleteLater()
+            self.output_rows = {}
+            for key in keys:
+                row = OutputRow()
+                row.check.toggled.connect(lambda checked, key=key: self.toggle(key, checked))
+                self.output_box.addWidget(row)
+                self.output_rows[key] = row
+        for option in options:
+            self.output_rows[option.key].update_option(option, option.key in self.selected)
+        self.select_ready.setEnabled(any(not o.reason for o in options))
+        self.clear_group.setEnabled(bool(self.selected.intersection(keys)))
+        self.empty_outputs.setText("No outputs are listed for this source and configuration.")
+        self.empty_outputs.setVisible(not keys)
+
+    def toggle(self, key, checked):
+        (self.selected.add if checked else self.selected.discard)(key)
+        self.preset.setCurrentIndex(0)
+        self.refresh()
+
+    def bulk_select(self, select):
+        if select:
+            self.selected.update(key for key in self.output_rows if not self.inventory.options[key].reason)
         else:
-            self.detail.setText("Select an output to inspect its source and requirements.")
-
-    def toggle(self, item, column):
-        key = item.data(0, USER)
-        if key:
-            (self.selected.add if item.checkState(0) == CHECKED else self.selected.discard)(key)
-            self.preset.setCurrentIndex(0)
-            self.list.setCurrentItem(item)
-            self.refresh()
-
-    def select_classes(self):
-        item = self.list.currentItem()
-        if item:
-            key = item.data(0, USER) or (item.child(0).data(0, USER) if item.childCount() else ())
-            self.selected.update(k for k, o in self.inventory.options.items() if k[:2] == key[:2] and o.classification)
-            self.preset.setCurrentIndex(0)
-            self.show_options()
+            self.selected.difference_update(self.output_rows)
+        self.preset.setCurrentIndex(0)
+        self.refresh()
 
     def use_preset(self, *args):
         preset = self.preset.currentText()
@@ -376,9 +603,9 @@ class ProjectExportPanel(QWidget):
         self.refresh()
 
     def remove_unavailable(self):
-        self.selected.difference_update([i.option.key for i in self.preview.items if i.option.reason])
+        self.selected.difference_update(i.option.key for i in self.preview.items if i.option.reason)
         self.preset.setCurrentIndex(0)
-        self.show_options()
+        self.refresh()
 
     def update_preview(self, *args):
         if self.inventory is None:
@@ -447,6 +674,8 @@ class ProjectExportPanel(QWidget):
         self.summary.setText(f"{len(self.selected)} outputs · {len(sources)} sources · {pending} pending"
                              f" · {count} planned files\n{destination.name}")
         breakdown = Counter(i.option.category for i in self.preview.items)
+        for category, button in self.category_buttons.items():
+            button.set_count(breakdown[category])
         self.summary.setToolTip("\n".join([str(destination), *(f"{c}: {breakdown[c]} outputs"
                                 for c in CATEGORIES if breakdown[c]), f"Known volume bytes: {volume_bytes:,}"]))
         busy = self.window_ref.image_export.busy if self.window_ref else False

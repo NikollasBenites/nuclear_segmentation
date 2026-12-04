@@ -599,7 +599,8 @@ class WorkflowRecovery:
                 w.context_panel.matching_page.sections["automatic"].set_expanded(True)
                 return
             if action == "outputs":
-                reveal(w.context_panel.export_page.workspace.list)
+                workspace = w.context_panel.export_page.workspace
+                reveal(workspace.category_buttons[workspace.category])
                 return
             if action in {"pair", "review", "components", "match"}:
                 w.set_workflow({"pair": "pair_selection", "review": "association_review"}.get(action, "matching"))
