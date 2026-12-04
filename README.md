@@ -34,6 +34,8 @@ In **Segmentation → Cellpose Model**, type part of a model name to search, ope
 
 Use Session Analysis to work with the active nuclear or cytoplasmic session, or Association Analysis to select and review a pair. The horizontal workflow remains available in both profiles. Use the question-mark control to show the optional Workflow Assistant. Quantification opens the lower dashboard for published counts and metrics. [Phase 3E interface guide](PHASE_3E_CONTEXTUAL_INTERFACE.md)
 
+After saving a mask edit, use **Recalculate Measurements** or **Continue Proofreading**. For a nuclear session, **Review Scientific ROI** opens the Scientific MNTB ROI controls and shows the owned ROI layer. Accept it when you have inspected it. The Workflow Assistant keeps pending actions available. [Recovery, dashboard interpretation and validation](docs/workflow-recovery.md)
+
 > GUI maintenance, 2026-10-19 (version remains 1.0.1): the analysis panel now
 > provides Filters, Density and auto-updating Graphs tabs. Long density and
 > matching text is scrollable; wrapped labels resize to their content. Graphs

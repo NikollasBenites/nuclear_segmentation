@@ -602,4 +602,3 @@ class WorkflowRecovery:
         finally:
             self.executing = False
             w._refresh_progress()
-

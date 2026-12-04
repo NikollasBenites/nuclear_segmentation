@@ -30,6 +30,12 @@ Candidate generation requires at least one shared voxel. A sparse table stores e
 
 These values are starting points for inspection. Validate thresholds for the channels, segmentation method, labeling pattern and acquisition used. Proximity alone cannot produce a candidate. Display thresholds take effect immediately. Scientific threshold changes require an explicit run to produce a result for new settings.
 
+## Reading the dashboard
+
+The center overview card counts accepted reference–target relationships. Click it to inspect the two sets of accepted masks together. The surrounding cards show the complete retained reference and target populations. Each percentage uses unique associated nuclei on the named side and shows its denominator. For example, 234 one-to-one relationships among 326 reference nuclei and 385 target nuclei give **234/326 (71.8%)** and **234/385 (60.8%)**. With one-to-one enforcement disabled, several accepted reference nuclei can share a target.
+
+**Reviewed** uses explicit current review decisions. The classification table retains the other review and automatic states for inspection. A segmentation object without an accepted counterpart can have several explanations. Interpretation of marker expression requires additional evidence. Associated density uses the verified reference counting population and its effective sampling volume.
+
 ## Classification and provenance
 
 * **Matched** means the reference has one plausible target and satisfies the configured competition rule.
