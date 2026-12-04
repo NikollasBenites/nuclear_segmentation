@@ -185,6 +185,7 @@ class ProjectState(QObject):
     """Own the shared image grid and independent analysis sessions."""
 
     sessions_changed = Signal()
+    session_removed = Signal(object)
     inactive_session_validity_changed = Signal(str)
     matching_selection_changed = Signal()
     nuclear_association_changed = Signal()
@@ -346,9 +347,27 @@ class ProjectState(QObject):
         if session_id not in self._sessions:
             raise ValueError("Unknown segmentation session.")
         if session_id != self.active_session_id:
-            self.active_session_about_to_change.emit()
-            self._active_session_id = session_id
-            self.active_session_changed.emit()
+            self._change_active_session(session_id)
+
+    def _change_active_session(self, session_id, before_publish=None):
+        self.active_session_about_to_change.emit()
+        self._active_session_id = session_id
+        if before_publish is not None:
+            before_publish()
+        self.active_session_changed.emit()
+
+    def _remove_session(self, confirmed, replacement, associations):
+        def apply():
+            associations.apply()
+            del self._sessions[confirmed.identity]
+
+        if replacement is None:
+            apply()
+        else:
+            self._change_active_session(replacement, before_publish=apply)
+        self.session_removed.emit(confirmed)
+        associations.notify()
+        self.sessions_changed.emit()
 
     def mask_identity(self, label_id: int) -> MaskIdentity:
         session = self.active_session
