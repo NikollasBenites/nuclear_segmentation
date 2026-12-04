@@ -1,0 +1,91 @@
+# Project Export Workspace
+
+Open **Export → Project Export Workspace** in either analysis mode. Select a category, optionally filter by source, and check the outputs to include. Highlight a row for its definition and requirements. The source filter controls the list on screen. Checked outputs remain selected across sources and categories. Exporting from a dashboard can add that dashboard’s results to the selection.
+
+One project export can include inactive nuclear and cytoplasmic sessions, multiple ordered pairs and multiple integrated associations. The selectors use session or association IDs. Session names may be changed or duplicated. Channel order uses acquisition channel indexes. The summary above the controls shows the selection, pending count, planned file count and destination.
+
+## What each output requires
+
+| Category and output | Published input and interpretation |
+| --- | --- |
+| Scientific Results · Object measurements | Current committed geometry, compatible measurements and the owning session’s object table. The CSV includes the published columns. Its sidecar identifies retained IDs and executed filters. |
+| Scientific Results · Density and scientific tables | Current nuclear measurements, accepted compatible scientific ROI, valid counting configuration, calibrated positive effective volume and matching quantification. The bundle preserves the existing counts, denominators, filter decisions, perinuclear metrics and analysis summaries. |
+| Scientific Results · Scientific PDF or QC PNGs | Uses the validated nuclear scientific report or figure writer with its analysis configuration. |
+| Scientific Results · Marker intensities and cytoplasmic volume fraction | Uses the existing eligible nuclear counting population. Occupancy additionally uses the selected pair’s measured cytoplasmic labels and the reference sampling region. |
+| Scientific Results · Nuclear–nuclear evidence | Current ordered pair. Includes object and candidate tables, reviews, QC, optional configured fluorescence ratio observations and available reference-based densities. Pairwise evidence can exist before a density is available. |
+| Scientific Results · Nuclear–cytoplasmic evidence | Current pair and validated reference counting record matching exactly the retained nuclear population. This existing bundle includes matched densities. Its class masks are available independently. |
+| Scientific Results · Multi-marker evidence | Current components with one common reference. Includes wide reference and relationship tables, component provenance, observed patterns, intensities and graph files. A separately labeled partial package can preserve an existing incomplete selection with its component validity states. |
+| Fluorescence Images · Original working | Calibrated working acquisition. Includes the working crop, series, timepoint and selected channels. Native TIFF preserves original working intensities. |
+| Fluorescence Images · Applied Z correction | Published corrected arrays from the selected channels on the current grid. A checkpoint containing only saved gains needs current pixels before this choice is available. |
+| Fluorescence Images · Session-normalized | A current applied normalization and its published preview from the exact owning session and channel. Two sessions can expose different representations of the same channel. Preview provenance describes its intensity transform and ROI. |
+| Fluorescence Images · Prepared multichannel | Current image preparation with all selected channels on the working grid. Preparation may mix routes, including tile normalization. Use **Prepare image channels** to generate missing pixels. |
+| Segmentation & Association Masks · Raw and edited | Read-only original segmentation or committed effective geometry on the correct grid. Independent of measurements and ROI review. The edited option identifies an unchanged original when the session has no edits. |
+| Segmentation & Association Masks · Retained and excluded | Current authoritative retained IDs and matching measured geometry. Excluded objects come from the effective geometry outside those IDs. Deleted objects have no geometry in this population. |
+| Segmentation & Association Masks · Eligible counting nuclei | Requires the validated counting record for this exact retained population. Exports whole reference nuclei with their original IDs, the recorded sampling rule and the reviewed ROI identity. |
+| Segmentation & Association Masks · Guard or marker populations | Published guard flags or executed individual and combined marker-filter definitions on current measured objects. The legacy scientific TIFF package retains its reviewed-counting and uint16 requirements. |
+| Segmentation & Association Masks · Scientific tissue ROI | Compatible stored geometry, explicitly labeled provisional or reviewed. Exporting the ROI preserves its review state. The effective counting region also requires validated counting and uses the recorded eligible Z planes. |
+| Segmentation & Association Masks · Pair classes | Current association evidence and compatible source populations. Select individual sides and classes, or **Select all classes** for the highlighted pair. |
+| Segmentation & Association Masks · Integrated combinations | Current component evidence. Each observed ordered combination identifies unique reference nuclei for the automatic or reviewed view. The manifest records reference IDs, component order, evidence and review revisions. Target populations remain available through their individual pairs. |
+| External Software Exchange · syGlass TIFF exchange | An explicitly selected fluorescence representation and one compatible raw, edited or retained session label volume with IDs in 0–65535. One package per mask owner. |
+
+### Class-mask interpretation
+
+Nuclear–nuclear automatic classification uses each side’s matched, unmatched, ambiguous and conflict populations. Reviewed references can be matched, unmatched, rejected, unresolved, not reviewed or require review. Reviewed targets have a current reviewed link or no reviewed link.
+
+Nuclear–cytoplasmic reference classes follow the automatic or reviewed nuclear decisions. Matched target membership uses the accepted partner. Other target classes include every cytoplasmic object intersecting a reference in that class. One target can participate in multiple classes. **No participation** covers the remaining retained targets. Object classifications, unique participating objects and accepted relationships have distinct denominators.
+
+Class files preserve whole objects, background zero and original integer identities. A nonempty class with IDs above 65535 retains its wider label representation. Each class bundle includes its own membership and spatial metadata. Empty selected classes produce zero stacks unless **Skip empty classifications** is enabled. The root manifest records explicitly omitted empty classes.
+
+### Fluorescence storage and exchange
+
+Under **Fluorescence and exchange settings**, choose a representation, check channels and drag them into output order. Each representation remembers its own order and storage settings. Select an image output to include it in the package. The same source control chooses the fluorescence supplied to syGlass. Selecting an exchange alone is sufficient to write its fluorescence.
+
+OME-TIFF uses calibrated CZYX. ImageJ TIFF uses ZCYX and carries ImageJ stack calibration. Native exact TIFF supports common native channel dtypes and uses NuCytoSeg’s embedded exact-TIFF metadata for dtypes outside OME. Float32 preserves the processed intensity scale within its numeric range. Visualization uint16 independently maps each channel from zero to its whole-volume maximum, retains zero-only channels and rejects negative values. Use native intensity data and executed measurements for scientific fluorescence ratios. Display settings never enter the TIFF conversion.
+
+OME-Zarr uses the existing NGFF 0.4 image pyramid writer. The session label-pyramid option includes selected original working fluorescence with its exact retained label pyramid. Install the existing **zarr** optional dependency for this format. Level zero preserves the working grid. Coarser levels are for inspection.
+
+The syGlass exchange writes a calibrated uint16 OME fluorescence TIFF, its processing sidecar, an integer reference TIFF and a version-1-compatible exchange manifest. The manifest identifies the selected fluorescence and mask source. **Tools → Compare Returned syGlass Mask** verifies the original reference checksum and checks the returned stack, changed voxels and added or removed IDs. Comparison leaves the committed segmentation untouched. Native syGlass application testing remains outstanding.
+
+## Preview, recovery and execution
+
+Inspect **Preview files and requirements** before exporting. The tree uses the same source IDs and relative paths as the worker. Expand a bundle to inspect known members. Zarr chunk counts depend on the store writer. Source revisions, scientific validity and the grid are checked again at capture. Changed evidence requires a fresh preview. Workers receive captured buffers, tables, scientific settings and metadata.
+
+Use the existing Workflow Recovery controls to address a selected output’s requirement. A repair can navigate to a specific session, counting panel, association or preparation page. **Return to Export Workspace** restores the pending selection and original analysis context. You can also remove unavailable selections, or explicitly choose **Export ready outputs only**. The manifest records each omitted selection and its reason.
+
+Choose an existing parent directory and edit the suggested package name. The worker exclusively creates a new package and rejects an existing destination. Organized export creates only the required scientific, image, mask, association, ROI, QC, report and exchange directories. Names include a short suffix derived from a stable ID. **Simple export** puts standalone outputs at the package root and keeps TIFF sidecars, association bundles, stores and exchange packages together.
+
+The root `export_manifest.json` version 1 records the acquisition and calibrated grid, requested outputs, layout, preset, ownership, revisions, validity, completed jobs, skipped selections and failures. Each completed file has a relative path, byte count and SHA-256. For directory stores this includes metadata and individual chunks. Specialized scientific provenance and exchange manifests remain beside their files. During execution the manifest reports incomplete. A writer error leaves successful earlier outputs and a failed manifest. Choose a fresh package name for a retry. A process interruption can leave an incomplete manifest. Writers run in the existing desktop worker lifecycle and finish the current operation before project replacement or shutdown.
+
+## Presets and profiles
+
+**Scientific Analysis** selects available measured results and scientific packages. **3D Proofreading** selects ready exchange packages. **Image Processing** selects available images. **Segmentation Masks** selects current scientific mask populations. **Complete Scientific Archive** combines available categories. **Custom Export** keeps an explicit selection. Inspect and adjust the choices before exporting.
+
+Use **Load profile** or **Save profile** for JSON configurations. Version 2 stores source IDs, per-representation channel order, format and intensity settings, exchange mask version, skips and layout. Saved source-bound profiles identify the acquisition, series and timepoint. Built-in presets can be applied across acquisitions. Missing IDs within the recorded acquisition stay visible as pending. Loading a legacy version-1 profile resolves its implicit nuclear ownership against the session used to apply it. Legacy prepared channel names must resolve uniquely. The preview names the resolved selections before applying them. A legacy combined NGFF store containing prepared data or an additional cytoplasmic label cannot migrate exactly to separate source-owned stores. The profile dialog reports that selection for explicit reconfiguration. The original profile document and legacy export adapters remain available.
+
+## Example and acceptance checks
+
+1. Load a calibrated acquisition, prepare its working channels, and publish two measured nuclear sessions and a measured cytoplasmic session. Accept the reference ROI after inspection. Run the nuclear–nuclear and nuclear–cytoplasmic pairs and choose the common-reference integrated association.
+2. Open **Export** from each session and association mode. Inspect the same project inventory. Select scientific CSVs and PDF for the reference, individual source masks, automatic and reviewed pair classes, and an observed integrated reference combination.
+3. Under **Fluorescence Images**, select original working and prepared output. Configure the original as native TIFF, then reorder the prepared channels and select float32. Under **External Software Exchange**, select the cytoplasmic session and prepared fluorescence.
+4. Inspect the actual files, ROI status, channel order and source identities. To exercise recovery, select prepared fluorescence before preparing its channels. Follow the recovery action, generate the pixels and return. Alternatively export ready outputs to a new package and inspect the skipped record.
+5. Export the complete organized selection. Open the manifest, read the tables and open the TIFFs at level zero. Compare original/edited geometry with the owning session, inspect nonzero IDs and verify calibrated placement. Compare the unchanged syGlass reference to itself and expect zero changed voxels.
+6. Select one inactive session’s raw masks, enable **Simple export** and write a second package. Verify the TIFF and manifest at its root. Confirm the active session, association selection, viewer selection and committed geometry after both operations.
+
+Save a native NuCytoSeg project checkpoint to resume editing and analysis. An exported scientific archive contains the results and provenance selected for downstream use. The [implementation and validation record](project-export-validation.md) includes an actual directory excerpt, manifest example and platform coverage.
+
+### Repeat the desktop checks on macOS or Windows
+
+From an environment with the repository's GUI and test dependencies, launch `nucytoseg` and follow the six steps above. The automated acceptance case uses an actual embedded viewer when the selected Qt backend supports a native window. On macOS, run the following from the repository root.
+
+```sh
+QT_QPA_PLATFORM=cocoa python -m pytest -q tests/test_project_export_desktop.py
+```
+
+In Windows PowerShell use the native Windows backend.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'windows'
+python -m pytest -q tests/test_project_export_desktop.py
+```
+
+For a real syGlass acceptance check, import the exchange fluorescence and integer reference mask into the installed application. Inspect their alignment on several planes, make a known local edit on a copy and export a full-resolution integer mask on the original grid. In NuCytoSeg, select **Tools → Compare Returned syGlass Mask**, open the original exchange manifest and choose the returned file. Check changed voxels and label IDs against the deliberate edit and verify that the session's geometry revision is still the original one.

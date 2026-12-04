@@ -5,6 +5,8 @@ Phase 2B.4 is implemented incrementally on
 must not be read as a claim that pending stages or native SyGlass validation
 have been completed.
 
+The current desktop exposes these preparation and TIFF conversion routes through the [Project Export Workspace](docs/project-export.md). The stages below record their original implementation.
+
 ## Stage 2B.4.1 — projection lifecycle and image display
 
 The XY Projection section now provides **Clear Projection**. It removes the

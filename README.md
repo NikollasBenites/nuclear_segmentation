@@ -10,7 +10,7 @@ In **Association Analysis**, choose **Nuclear–Nuclear Association** to compare
 
 ### Association class mask TIFFs
 
-In **Association Analysis**, open a current nuclear–nuclear or nuclear–cytoplasmic pair and choose **Export → Scientific Results → Export masks by association class…**. Choose Automatic or Reviewed and the reference, target or both sessions. From a multi-marker analysis, open the desired component pair first.
+Open **Export → Project Export Workspace** from any session or association. In **Segmentation & Association Masks**, select the owning pair, decision view, side and classes. Multiple sessions, associations, scientific reports, images and exchanges can share one preview and package. [Project export guide](docs/project-export.md)
 
 Each file contains whole retained objects on the calibrated working grid. Background is zero. Empty classes produce all-zero stacks. Files use uint16 when every exported ID fits and preserve wider integer IDs otherwise. The accompanying `association_class_masks.json` identifies the sessions, matching settings, crop origin, class membership and IDs shared between files.
 

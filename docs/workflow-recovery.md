@@ -24,7 +24,7 @@ Association recovery remembers the modality, ordered session identities or commo
 | Nuclear–Cytoplasmic dashboard | Activates the pair's nuclear session for validated density. The matched fraction uses eligible nuclei. The number of distinct cytoplasmic objects and the number of participating nuclei use separate units. |
 | Nuclear–Nuclear dashboard | The reference session owns density. The accepted-relationship card displays the exact masks for the chosen outcome view. Each fraction names the session and divides its associated unique labels by its own retained population. |
 | Multi-marker dashboard | The common reference owns the counting population. Component actions use the selected target set. Combined populations count distinct reference nuclei, with each target relationship kept identifiable. |
-| Scientific Export | Recovery follows the selected package and session role. Controls cover activating the reference, selecting outputs, measurement channels, matching, filtering, ROI, counting and calibration. The existing export validator makes the final decision. |
+| Scientific Export | Recovery follows each selected output and its owner. Measurement, matching, preparation, filtering, ROI and counting actions return to the pending project export selection. See the [project export guide](project-export.md). |
 | Multichannel Image Export | Missing or outdated prepared images lead to **Step 1 — Prepare Channels** and **Prepare Previews**. The user selects the channels, preparation route and output format. |
 
 ## Implementation and lifecycle
