@@ -454,7 +454,7 @@ class ResultsWorkspace(QTabWidget):
             if multi:
                 visible = (stage, key) in {("quantification", "multi_dashboard"), ("quality_control", "graphs")} or (key == "multi_evidence" and stage != "pair_selection")
             elif presentation.association and self.window.project_state.nuclear_pairs.modality:
-                visible = key == "nuclear_pairs" or (stage, key) in {("quantification", "nuclear_dashboard"), ("quantification", "nuclear_ratio"), ("quality_control", "graphs")}
+                visible = key == "nuclear_pairs" or (key == "graphs" and stage in {"matching", "association_review"}) or (stage, key) in {("quantification", "nuclear_dashboard"), ("quantification", "nuclear_ratio"), ("quality_control", "graphs")}
             elif key in ("nuclear_pairs", "nuclear_dashboard", "nuclear_ratio", "multi_dashboard", "multi_evidence"):
                 visible = False
             self.setTabVisible(i, visible)

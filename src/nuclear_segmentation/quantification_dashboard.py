@@ -15,6 +15,7 @@ from .association_display import DisplayCriteria, REASON_LABELS
 from .automatic_matching import COLORS
 from .compartment_dashboard import CompartmentDashboard
 from .design_system import current_colors
+from .workflow_recovery import RecoveryControls
 from .visual_components import MetricGrid, StatusIndicator, action, note
 
 
@@ -242,6 +243,8 @@ class QuantificationDashboard(QWidget):
         scroll.setWidget(body)
         self.owner = note()
         layout.addWidget(self.owner)
+        self.recovery_controls = RecoveryControls(window)
+        layout.addWidget(self.recovery_controls)
         self.status = StatusIndicator()
         layout.addWidget(self.status)
         self.recover = action("Activate nuclear session", "restore")
@@ -327,6 +330,7 @@ class QuantificationDashboard(QWidget):
     def change_interpretation(self):
         self.window.matching_display.clear_dashboard_scope()
         self.refresh(force=True)
+        self.window._refresh_progress()
 
     def show_measurements(self):
         results = self.window.results
@@ -545,7 +549,9 @@ class QuantificationDashboard(QWidget):
             *((title, metrics[title]) for title in ("Total nuclear density", "Effective nuclear sampling volume")),
         ))
         q = self.window.project_state.quantification_result or {}
-        details = "Matched fraction uses eligible nuclei. Densities use the effective sampling volume."
+        owner = self.window.project_state.sessions[self.window.project_state.matching_pair.session_id("nuclear")]
+        details = (f"Matched fraction uses eligible {owner.display_name} nuclei. Multiple nuclei may share a cytoplasmic object. "
+                   "Densities use the nuclear effective sampling volume.")
         if eligible != "Unavailable":
             details += f"\nCounting rule · {q.get('counting_rule', '—')}\nROI SHA-256 · {q.get('scientific_roi_sha256', '—')}"
             if "z_guard_um" in q:

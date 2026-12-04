@@ -64,6 +64,7 @@ from .viewer_toolbar import ViewerToolbar
 from .geometry_panel import GeometryPanel
 from .results_workspace import GraphWindow, ResultsPreviewButton, ResultsWorkspace
 from .workflow_assistant import WorkflowAssistant
+from .workflow_recovery import RecoveryControls, WorkflowRecovery
 from .workflow_progress import statuses
 from .workflow_navigation import WorkflowNavigation
 from .ui_layout import ElidedLabel
@@ -374,12 +375,15 @@ class DesktopWindow(QMainWindow):
         self.assistant_action = QAction("Workflow Assistant", self)
         self.assistant_action.setCheckable(True)
         self.assistant_action.setChecked(self.interface.settings.value("assistant/enabled", False, type=bool))
-        self.assistant = WorkflowAssistant(self.interface.settings, self.assistant_action)
+        self.recovery = WorkflowRecovery(self)
+        self.assistant = WorkflowAssistant(self.interface.settings, self.assistant_action, self)
         assistant_row = QHBoxLayout()
         assistant_row.setContentsMargins(0, 0, 0, 0)
         assistant_row.addStretch(1)
         assistant_row.addWidget(self.assistant, 4)
         viewer_layout.insertLayout(0, assistant_row)
+        self.recovery_notice = RecoveryControls(self, deferrable=True)
+        viewer_layout.insertWidget(1, self.recovery_notice)
         self.assistant_action.toggled.connect(self._refresh_progress)
         root = QWidget()
         root.setObjectName("desktopRoot")
@@ -429,7 +433,8 @@ class DesktopWindow(QMainWindow):
                        state.quantification_result_changed, state.calibration_changed,
                        state.normalization_changed, state.z_correction_changed,
                        state.matching_result_changed, state.matching_selection_changed, state.nuclear_association_changed,
-                       state.association_review_changed, state.scientific_roi_changed,
+                       state.association_review_changed, state.multi_association_changed, state.scientific_roi_changed,
+                       self.image_preparation.prepared_changed, self.context_panel.export_page.scientific_options_changed,
                        state.channels_changed, self.context_panel.mask_review_page.filters_edited,
                        state.inactive_session_validity_changed, state.import_status_changed,
                        self.matching_display.execution.changed, self.nuclear_panel.execution.changed, self.segmentation.status_changed,
@@ -484,9 +489,13 @@ class DesktopWindow(QMainWindow):
         header_layout.addStretch(1)
         layout.addWidget(header)
         self.return_to_association = QPushButton("Return to Association Analysis")
-        self.return_to_association.clicked.connect(lambda: self.set_analysis_mode(ASSOCIATION_ANALYSIS))
+        self.return_to_association.clicked.connect(self._return_from_recovery)
         layout.addWidget(self.return_to_association)
         self.return_to_association.hide()
+        self.return_and_recalculate = QPushButton("Return and Recalculate Association")
+        self.return_and_recalculate.clicked.connect(lambda: self.recovery.return_to_association(recalculate=True))
+        self.return_and_recalculate.hide()
+        layout.addWidget(self.return_and_recalculate)
         self._association_handoff = False
         self._transferring_inspection = False
         self._workflow_scope = None
@@ -2046,6 +2055,8 @@ class DesktopWindow(QMainWindow):
         review = self.association_panel
         target = None
         view = None
+        if key == "proofreading" and self.interface.presentation.association:
+            self.recovery.remember()
         if key == "proofreading" and previous in ASSOCIATION_STAGES[:3]:
             self._association_handoff = True
             if transfer_inspection and not (self.project_state.nuclear_pairs.modality or self.project_state.multi.modality):
@@ -2107,8 +2118,6 @@ class DesktopWindow(QMainWindow):
             self.context_panel.stack.setCurrentWidget(self.multi_page if multi else self.nuclear_page)
             (self.multi_panel if multi else self.nuclear_panel).activate(key)
             self.navigation.set_legend(key, None)
-            self.graph_window.close()
-            self.results.dashboard_window.close()
             self.results.section_window.close()
         if view is not None:
             location = self.matching_display.location()
@@ -2116,14 +2125,15 @@ class DesktopWindow(QMainWindow):
         association_display = matching_inspection or review.active
         self.pair_appearance.setVisible(association_display)
         self.context_panel.matching_page.show_inputs.setVisible(key == "matching")
-        self.return_to_association.setVisible(key == "proofreading" and self._association_handoff)
         label = self.context_panel.workflow_label
         self.context_title.setText(self.context_panel.workflow_title)
-        if self.graph_window.isVisible() and key not in {"quality_control", "matching"}:
-            self.graph_window.close()
+        if self.results.dashboard_window.isVisible() and (key != "quantification" or self.results.scope != scope):
+            self.results.dashboard_window.close()
         first_visit = (self.interface.scope, key) not in self.results.last_tab
         counting = key == "mask_review" and self.navigation.current_subpage == "roi_counting"
         self.results.set_stage(key, "Orthogonal Views" if counting else "")
+        if self.graph_window.isVisible() and not self.results.isTabVisible(self.results.indexOf(self.results.graph_page)):
+            self.graph_window.close()
         if counting and self.project_state.dataset_ready:
             self.toggle_results_action.setChecked(True)
         if key == "quality_control" or (key == "matching" and first_visit):
@@ -2134,6 +2144,12 @@ class DesktopWindow(QMainWindow):
         self._refresh_progress()
         self.workflow_status.setText(f"Workflow · {label}")
         self.statusBar().showMessage(f"{label} workspace selected")
+
+    def _return_from_recovery(self):
+        if self.recovery.can_return():
+            self.recovery.return_to_association()
+        elif self.recovery.available():
+            self.set_analysis_mode(ASSOCIATION_ANALYSIS)
 
     def _refresh_progress(self, *args):
         if self._occupancy_display is not None and self._occupancy_display[0] != self.compartment_readout_key()[0]:
@@ -2149,12 +2165,26 @@ class DesktopWindow(QMainWindow):
         self.results.refresh_nuclear_table()
         values = statuses(self)
         self.navigation.set_statuses(values)
-        self.assistant.refresh(self, values)
+        self.context_panel.export_page.apply_presentation(presentation, self.project_state)
+        items = self.recovery.requirements()
+        scope = self.recovery.scope()
+        self.recovery_notice.bind(scope, items)
+        self.assistant.refresh(self, values, scope, items)
+        can_return = self.recovery.can_return()
+        self.return_to_association.setVisible(can_return or (
+            self.navigation.current_workflow == "proofreading" and self._association_handoff))
+        self.return_to_association.setEnabled(self.recovery.available())
+        self.return_and_recalculate.setVisible(bool(can_return and self.recovery.return_execution()))
+        self.return_and_recalculate.setEnabled(self.recovery.available())
+        self.return_to_association.setText("Return to Association" if can_return else "Return to Association Analysis")
+        dashboards = (self.results.dashboard, self.nuclear_panel.dashboard, self.multi_panel)
+        selected = self.recovery.selection()[0] if presentation.association else 0
+        for index, dashboard in enumerate(dashboards):
+            relevant = self.navigation.current_workflow == "quantification" and index == selected
+            dashboard.recovery_controls.bind(scope, items if relevant else ())
         self.results.sync_plots(presentation)
         basic = self.interface.profile == "Basic"
         self.context_panel.quantification_page.apply_presentation(presentation, basic)
-        export_panel = self.context_panel.export_page
-        export_panel.apply_presentation(presentation, self.project_state)
         if self.navigation.current_workflow == "export":
             self.image_export.refresh_scientific()
         self.results.dashboard.refresh()

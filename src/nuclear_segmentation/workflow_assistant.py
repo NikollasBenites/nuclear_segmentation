@@ -1,4 +1,4 @@
-"""Read-only guidance beside the embedded viewer."""
+"""Workflow guidance beside the embedded viewer."""
 
 from dataclasses import dataclass
 
@@ -7,6 +7,7 @@ from qtpy.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy
 
 from .analysis_objectives import ASSOCIATION_ANALYSIS
 from .workflow_navigation import WORKFLOWS
+from .workflow_recovery import RecoveryControls
 
 
 @dataclass(frozen=True)
@@ -88,7 +89,7 @@ def tasks_for(window, stage, values):
 class WorkflowAssistant(QFrame):
     """An anchored sibling of the OpenGL canvas with its own bounded input area."""
 
-    def __init__(self, settings, toggle_action, parent=None):
+    def __init__(self, settings, toggle_action, window, parent=None):
         super().__init__(parent)
         self.settings = settings
         self.setObjectName("projectSection")
@@ -129,6 +130,8 @@ class WorkflowAssistant(QFrame):
         rows.addStretch(1)
         self.details.setWidget(text)
         root.addWidget(self.details)
+        self.recovery_controls = RecoveryControls(window)
+        root.addWidget(self.recovery_controls)
         toggle_action.toggled.connect(self.set_enabled)
         self.set_enabled(toggle_action.isChecked())
         self.update_collapse()
@@ -148,10 +151,13 @@ class WorkflowAssistant(QFrame):
         self.collapse.setAccessibleName(f"{verb} Workflow Assistant")
         self.collapse.setToolTip(self.collapse.accessibleName())
         self.details.setVisible(not self.collapsed)
+        self.recovery_controls.setVisible(bool(self.recovery_controls.items) and not self.collapsed)
 
-    def refresh(self, window, values):
+    def refresh(self, window, values, scope, items):
         if self.isHidden():
             return
+        self.recovery_controls.bind(scope, items)
+        self.recovery_controls.setVisible(bool(items) and not self.collapsed)
         context = window.interface.presentation
         state = window.project_state
         stage = window.navigation.current_workflow

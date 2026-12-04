@@ -185,7 +185,7 @@ class MaskReviewPanel(QWidget):
         section.set_content_layout(self.marker_configuration_layout)
         filtering.addWidget(section)
 
-        section = CollapsibleSection("scientific_roi", "Scientific MNTB ROI")
+        section = self.roi_section = CollapsibleSection("scientific_roi", "Scientific MNTB ROI")
         layout = QVBoxLayout(); layout.setContentsMargins(10, 8, 10, 10)
         layout.addWidget(self._value("Show the MNTB ROI in Layers to review it in the viewer."))
         self.roi_status = self._value("Provisional ROI unavailable.")
@@ -196,7 +196,7 @@ class MaskReviewPanel(QWidget):
         section.set_content_layout(layout)
         counting.addWidget(section)
 
-        section = CollapsibleSection("roi_counting", "Counting Settings")
+        section = self.counting_section = CollapsibleSection("roi_counting", "Counting Settings")
         form = QFormLayout()
         form.setContentsMargins(10, 8, 10, 10)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)

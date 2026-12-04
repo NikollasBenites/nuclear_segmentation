@@ -485,14 +485,17 @@ class SegmentationPanel(QWidget):
         normalization = state.normalization_configuration or {}
         if normalization.get("mode") not in {None, "cellpose_default", "disabled"} and not state.normalization_is_current:
             missing.append("apply current Cellpose normalization settings")
+        from .scientific_input import ZCorrectionInputError, validate_scientific_input
+        self.z_input_error = None
         try:
             config = self.scientific_config()
             if dataset is not None:
-                from .scientific_input import validate_scientific_input
 
                 validate_scientific_input(state, config)
         except (TypeError, ValueError) as error:
             missing.append(str(error))
+            if isinstance(error, ZCorrectionInputError):
+                self.z_input_error = str(error)
         if self._busy:
             self.readiness.setText("Cellpose segmentation is running. Project inputs are locked.")
         elif self._external_busy:

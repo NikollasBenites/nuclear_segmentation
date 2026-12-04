@@ -50,7 +50,7 @@ class OutcomeTable(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.buttons = {}
 
-    def set_outcomes(self, columns, rows):
+    def set_outcomes(self, columns, rows, *, population_names=None):
         """Each cell contains a count and selection callback, or None."""
         while self.grid.count():
             self.grid.takeAt(0).widget().deleteLater()
@@ -58,7 +58,8 @@ class OutcomeTable(QWidget):
         self.grid.addWidget(heading("Classification"), 0, 0, 1, 2)
         for col, (name, total) in enumerate(columns, 2):
             self.grid.setColumnStretch(col, 1)
-            self.grid.addWidget(heading(name), 0, col)
+            label = (population_names or {}).get(name, name)
+            self.grid.addWidget(heading(label), 0, col)
             bar = ProportionBar()
             bar.setAccessibleName(f"{name} classification proportions")
             bar.setFixedHeight(8)
@@ -79,7 +80,8 @@ class OutcomeTable(QWidget):
                 name, total = columns[col - 2]
                 button = action(proportion_text(count, total), "eye")
                 button.setObjectName("associationOutcomeButton")
-                button.setAccessibleName(f"{name} {title}, {button.text()}")
+                label = (population_names or {}).get(name, name)
+                button.setAccessibleName(f"{label} {title}, {button.text()}")
                 button.setToolTip(f"Inspect {name.lower()} · {title.lower()}")
                 button.setCursor(Qt.CursorShape.PointingHandCursor)
                 button.setCheckable(True)

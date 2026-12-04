@@ -137,15 +137,15 @@ class NuclearPanel(QWidget):
             self.clear_ratio_inspection()
         if stage != "quantification":
             self.dashboard.reset_filter()
-        if stage != "quality_control":
+        if stage not in {"matching", "association_review", "quality_control"}:
             self.qc.bind(None, "")
         self.show_results.setVisible(stage == "quantification")
         self.stage = stage
         if stage is None:
             self.explorer.release()
             return
-        visible = {"pair_selection": ("inputs",), "matching": ("inputs", "settings", "execute", "explorer"),
-                   "association_review": ("explorer", "review"), "quality_control": ("qc",),
+        visible = {"pair_selection": ("inputs",), "matching": ("inputs", "settings", "execute", "explorer", "qc"),
+                   "association_review": ("explorer", "review", "qc"), "quality_control": ("qc",),
                    "quantification": ("quant",), "export": ("export",)}
         for key, box in self.sections.items():
             box.setVisible(key in visible[stage])
@@ -174,7 +174,8 @@ class NuclearPanel(QWidget):
             choices(self.selectors[side], items, registry.selected[i])
             self.selectors[side].setToolTip("Only distinct nuclear sessions from this project can form a pair.")
         grid, checks = registry.inspect(registry.selected)
-        message = "\n".join(f"{s.title()} · {c.message}" for s, c in zip(SIDES, checks, strict=True))
+        message = "\n".join(f"{side.title()} · {self.selectors[side].currentText()} · {check.message}"
+                            for side, check in zip(SIDES, checks, strict=True))
         self.readiness.setText(message)
         current = registry.current(pair)
         if self.explorer.dashboard_exact is not None and (
@@ -199,6 +200,7 @@ class NuclearPanel(QWidget):
         self.status.setText(registry.error or status)
         if self.stage in ("matching", "association_review"):
             self.explorer.bind(pair, grid, checks)
+            self.explorer.set_review_stage(self.stage == "association_review")
             self.present_review()
         elif (self.explorer.dashboard_exact is None
               and (self.stage != "quantification" or self.dashboard.selection is None or not current)):
@@ -208,7 +210,7 @@ class NuclearPanel(QWidget):
         context = "Nuclear–Nuclear · " + " → ".join(names) + " · " + status
         if self.stage == "quantification":
             self.dashboard.bind(pair, names, status, current)
-        if self.stage == "quality_control":
+        if self.stage in {"quality_control", "matching", "association_review"}:
             self.qc.bind(pair if current else None, context)
         self.export.setEnabled(current and not self.window.image_export.busy)
         self.export_class_masks.setEnabled(current and not registry.job and not self.window.image_export.busy)

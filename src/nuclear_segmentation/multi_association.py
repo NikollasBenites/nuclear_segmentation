@@ -6,7 +6,7 @@ from weakref import ref
 
 from .automatic_matching import MatchingSettings
 from .geometry_edit import effective_masks
-from .matching_pair import MATCHING_ROLES, MatchingPairSnapshot, check_population, matching_grid
+from .matching_pair import MATCHING_ROLES, InputCheck, MatchingPairSnapshot, check_population, matching_grid
 from .normalization import mask_digest
 
 
@@ -136,23 +136,28 @@ class MultiAssociations:
             and self.same_buffers(record)
         )
 
-    def readiness(self, reference, target):
+    def input_checks(self, reference, target):
         owners = reference, target
         if self.state.sessions[target].scientific_role == "nuclear":
             _, checks = self.state.nuclear_pairs.inspect(owners)
         else:
             grid = matching_grid(self.state)
-            checks = tuple(
+            checks = [
                 check_population(self.state, owner, role, grid, None)
                 for owner, role in zip(owners, MATCHING_ROLES, strict=True)
-            )
+            ]
             if all(c.input is not None for c in checks):
-                if not all(self.source(k, grid) for k in owners):
-                    return "Crop inclusion geometry differs from the measured session."
+                for i, owner in enumerate(owners):
+                    if not self.source(owner, grid):
+                        checks[i] = InputCheck("Crop inclusion geometry differs from the measured session.",
+                                               recovery="segmentation_inputs")
                 pair = self.cytoplasmic.get(owners)
-                if pair is not None and pair.settings is None:
-                    return "Enter valid thresholds in component matching."
-        return next((c.message for c in checks if c.input is None), "")
+                if all(c.input for c in checks) and pair is not None and pair.settings is None:
+                    checks[1] = InputCheck("Enter valid thresholds in component matching.", recovery="component_settings")
+        return tuple(zip(owners, checks, strict=True))
+
+    def readiness(self, reference, target):
+        return next((c.message for _, c in self.input_checks(reference, target) if c.input is None), "")
 
     def component(self, reference, target, sources=None):
         key = (reference, target)

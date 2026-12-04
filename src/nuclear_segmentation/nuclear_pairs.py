@@ -97,9 +97,9 @@ class NuclearPairs:
                 if checks[i].input is not None:
                     provenance = self.state.sessions[owner].segmentation_result["input_provenance"]
                     if provenance.get("crop_mask_sha256") != crop_hash:
-                        checks[i] = InputCheck("Crop inclusion mask differs from this session's segmentation grid.")
+                        checks[i] = InputCheck("Crop inclusion mask differs from this session's segmentation grid.", recovery="segmentation_inputs")
         if all(c.input for c in checks) and checks[0].input.source_channel_index == checks[1].input.source_channel_index:
-            checks[1] = InputCheck("Select a nuclear session segmented on a different source channel.")
+            checks[1] = InputCheck("Select a nuclear session segmented on a different source channel.", recovery="pair")
         return grid, tuple(checks)
 
     def dependencies(self, grid, inputs, settings):

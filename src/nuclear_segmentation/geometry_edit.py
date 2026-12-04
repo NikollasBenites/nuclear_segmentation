@@ -608,6 +608,7 @@ class GeometryEdit:
         state.filtering_result_changed.emit(None, False)
         state.quantification_result_changed.emit(None, False)
         state.segmentation_result_changed.emit(stored, True)
+        state.geometry_committed.emit()
 
     @classmethod
     def undo(cls, state):

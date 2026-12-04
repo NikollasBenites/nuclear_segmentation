@@ -175,6 +175,7 @@ class FilteringWorker(QObject):
 
 
 class FilteringController(QObject):
+    measurements_published = Signal(object, int, str)
     display_updated = Signal()
     status_changed = Signal(str)
     _roi_events = ("data", "paint", "scale", "translate", "rotate", "shear", "affine")
@@ -278,6 +279,7 @@ class FilteringController(QObject):
     def _roi_is_compatible(self, result):
         return (
             self.state.scientific_roi is not None
+            and self.state.active_session.roi_grid_compatible
             and tuple(self.state.scientific_roi.shape)
             == tuple(result["raw_mask_shape"])
             and self.state.scientific_roi_provenance is not None
@@ -285,8 +287,10 @@ class FilteringController(QObject):
         )
     @Slot(object, int, object)
     def _measurement_succeeded(self, job, measurement_revision, result):
-        if (job is not self._job or job.owner != self.state.session_revision()
-                or measurement_revision != self.state.active_session.measurement_revision):
+        active = self.state.session_revision()
+        if job is not self._job or (job.owner.project_id, job.owner.session_id) != (active.project_id, active.session_id):
+            return
+        if job.owner != active or measurement_revision != self.state.active_session.measurement_revision:
             message = "Measurements discarded because the project or scientific inputs changed."
             self.panel.measurement_status.setText(message)
             self.status_changed.emit(message)
@@ -297,7 +301,10 @@ class FilteringController(QObject):
             self._measurement_error(str(error))
 
     def _calculated(self, result):
-        if self._roi_is_compatible(result):
+        owner = self.state.session_revision()
+        previous_roi = self.state.scientific_roi is not None
+        compatible = self._roi_is_compatible(result)
+        if compatible:
             result = dict(
                 result,
                 scientific_roi=np.array(self.state.scientific_roi, copy=True),
@@ -375,7 +382,10 @@ class FilteringController(QObject):
             result = dict(result, incompatible_settings=tuple(dict.fromkeys(incompatible)))
         elif reviewing_settings:
             session.display_state["mode"] = "filtered"
+        published_revision = session.measurement_revision + 1
         self.state.set_filtering_result(result, current=not incompatible)
+        if owner != self.state.session_revision() or session.measurement_revision != published_revision:
+            return
         self._create_layers(result)
         self.panel.configure_filtering(result, current=not incompatible)
         if pending or inputs_changed:
@@ -389,6 +399,14 @@ class FilteringController(QObject):
         else:
             message = "Scientific measurements and preliminary filters are ready."
         self.status_changed.emit(message)
+        roi_available = (session.scientific_role != "nuclear" or
+                         (self.roi_layer in self.viewer.layers and self.state.owns_mask_layer(self.roi_layer)
+                          and self.panel.accept_roi_button.isEnabled()))
+        if (not incompatible and self.state.filtering_is_current and roi_available
+                and owner == self.state.session_revision() and session.measurement_revision == published_revision):
+            roi_origin = "preserved" if compatible else "replaced" if previous_roi else "generated"
+            self.measurements_published.emit(owner, published_revision, roi_origin)
+
     def _failed(self, text):
         if (self._job is not None and self._job.owner == self.state.session_revision()
                 and self._worker.measurement_revision == self.state.active_session.measurement_revision):

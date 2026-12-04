@@ -107,6 +107,7 @@ class MatchingJob:
 class InputCheck:
     message: str
     input: MatchingInput | None = None
+    recovery: str = ""
 
 
 def _validate_label_grid(effective, filtered, retained, shape):
@@ -360,14 +361,14 @@ def matching_grid(state):
 def check_population(state, session_id, role, grid, verified):
     session = state.sessions.get(session_id)
     if session is None or session.scientific_role != role:
-        return InputCheck(f"Select a {role} session from the current project.")
+        return InputCheck(f"Select a {role} session from the current project.", recovery="pair")
     if grid is None:
-        return InputCheck("Load a calibrated image or restore a compatible working grid.")
+        return InputCheck("Load a calibrated image or restore a compatible working grid.", recovery="calibration")
     segmentation = session.segmentation_result
     if segmentation is None:
-        return InputCheck("Run segmentation for this session.")
+        return InputCheck("Run segmentation for this session.", recovery="segment")
     if not session.segmentation_is_current:
-        return InputCheck(session.outdated_segmentation_status)
+        return InputCheck(session.outdated_segmentation_status, recovery="segmentation_inputs")
     filtering = session.filtering_result
     if (session.pending_geometry_revision is not None or not session.filtering_is_current
             or not session.roi_grid_compatible or not filtering
@@ -377,19 +378,19 @@ def check_population(state, session_id, role, grid, verified):
         elif session.measurement_invalidation_reason:
             reason = f"Measurements are outdated ({session.measurement_invalidation_reason})."
         elif filtering and filtering.get("incompatible_settings"):
-            return InputCheck("Review the incompatible filter settings in Mask Review.")
+            return InputCheck("Review the incompatible filter settings in Mask Review.", recovery="filters")
         elif filtering:
             reason = "Measurements are outdated."
         else:
             reason = "Validated filtering is unavailable."
-        return InputCheck(f"{reason} Recalculate measurements in Mask Review.")
+        return InputCheck(f"{reason} Recalculate measurements in Mask Review.", recovery="measure")
     owner = state.session_revision(session.session_id)
     if (filtering.get("session_id") != owner.session_id
             or filtering.get("geometry_revision") != owner.geometry_revision
             or any(key in segmentation and segmentation[key] != expected
                    for key, expected in (("session_id", owner.session_id), ("scientific_role", role),
                                          ("geometry_revision", owner.geometry_revision)))):
-        return InputCheck("Filtering or segmentation belongs to a different revision. Recalculate measurements.")
+        return InputCheck("Filtering or segmentation belongs to a different revision. Recalculate measurements.", recovery="measure")
 
     index = session.source_channel_index
     channel = next((c for c in state.channels if c.index == index), None)
@@ -400,11 +401,11 @@ def check_population(state, session_id, role, grid, verified):
                             session.executed_source_channel({index}) != index)
             or not grid.agrees_with(provenance, executed_name)
             or not grid.agrees_with(measurement, executed_name)):
-        return InputCheck("Acquisition or calibrated grid is incompatible. Rerun segmentation and measurements on the current image.")
+        return InputCheck("Acquisition or calibrated grid is incompatible. Rerun segmentation and measurements on the current image.", recovery="segmentation_inputs")
     if (filtering.get("input_segmentation_provenance") != provenance
             or not same_input_except_z_corrections(provenance, measurement)
             or filtering.get("raw_mask_shape") != grid.shape_zyx):
-        return InputCheck("Measurements were calculated from different inputs. Recalculate measurements.")
+        return InputCheck("Measurements were calculated from different inputs. Recalculate measurements.", recovery="measure")
 
     retained = filtering.get("retained_ids")
     if (not isinstance(retained, (tuple, list))
@@ -412,7 +413,7 @@ def check_population(state, session_id, role, grid, verified):
                    or v <= 0 for v in retained)
             or len(set(retained)) != len(retained)
             or filtering.get("retained_count") != len(retained)):
-        return InputCheck("Retained IDs are invalid. Recalculate measurements.")
+        return InputCheck("Retained IDs are invalid. Recalculate measurements.", recovery="measure")
     ids = tuple(sorted(map(int, retained)))
     try:
         effective = effective_masks(segmentation)
@@ -427,7 +428,7 @@ def check_population(state, session_id, role, grid, verified):
             verified[session_id] = (ref(effective), ref(labels), ids, grid.shape_zyx)
     except (KeyError, ValueError) as error:
         reason = str(error) if isinstance(error, ValueError) else "Label geometry is missing. Recalculate measurements."
-        return InputCheck(reason)
+        return InputCheck(reason, recovery="measure")
     message = f"{len(ids):,} validated retained objects." if ids else "Validated retained population is empty."
     if verified is None:
         message = f"{len(ids):,} retained objects. Geometry is verified during matching."

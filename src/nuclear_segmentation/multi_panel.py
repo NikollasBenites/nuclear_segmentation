@@ -12,6 +12,7 @@ from .matching_pair import matching_grid
 from .multi_explorer import IntegratedExplorer
 from .multi_quantification import capture, project_evidence
 from .nuclear_explorer import choices, combo
+from .workflow_recovery import RecoveryControls
 from .visual_components import MetricGrid, action, note
 
 
@@ -93,6 +94,8 @@ class MultiPanel(QWidget):
         self.dashboard.setWidgetResizable(True)
         self.context = note()
         layout.addWidget(self.context)
+        self.recovery_controls = RecoveryControls(window)
+        layout.addWidget(self.recovery_controls)
         self.cards = MetricGrid()
         layout.addWidget(self.cards)
         self.graph_widget = QWidget()
@@ -383,6 +386,7 @@ class MultiPanel(QWidget):
             if error:
                 self.status.setText("Integrated analysis failed · " + error)
             self.present()
+            self.window.recovery.restore_selection()
 
     def generate_result(self):
         self.key = None
@@ -589,6 +593,8 @@ class MultiPanel(QWidget):
                     "and effective sampling volume are required."
                 )
         self.cards.set_metrics(cards)
+        for card in self.cards.cards:
+            card.setToolTip("Inspect distinct nuclei from the common reference population. A reference nucleus can participate in several component associations.")
 
     def graph_sources(self):
         r = self.result

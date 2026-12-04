@@ -203,6 +203,7 @@ class ProjectState(QObject):
     segmentation_result_changed = Signal(object, bool)
     filtering_result_changed = Signal(object, bool)
     perinuclear_markers_changed = Signal(object)
+    geometry_committed = Signal()
     scientific_roi_changed = Signal(object, bool)
     quantification_result_changed = Signal(object, bool)
 

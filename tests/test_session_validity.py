@@ -230,6 +230,8 @@ def test_measurement_worker_rejects_obsolete_intensity_route(project, monkeypatc
     window.segmentation.runner = lambda scientific, progress: _fake_result(scientific)
     run_and_measure(window, app)
     previous = state.filtering_result
+    published = []
+    window.filtering.measurements_published.connect(lambda *args: published.append(args))
     owner = state.session_revision()
     wait_for_change = Event()
     original_measure = filtering_workspace._measure
@@ -251,7 +253,9 @@ def test_measurement_worker_rejects_obsolete_intensity_route(project, monkeypatc
     _wait(app, lambda: not window.filtering.busy)
     assert state.session_revision() == owner and state.segmentation_is_current
     assert state.filtering_result is previous and not state.filtering_is_current
+    assert not published
     measure(window, app)
+    assert len(published) == 1
     assert state.filtering_result["measurement_provenance"]["z_corrections"] == {"MAP2": options}
 
 

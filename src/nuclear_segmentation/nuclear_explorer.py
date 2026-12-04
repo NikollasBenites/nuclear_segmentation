@@ -3,6 +3,7 @@ from napari.utils.colormaps import DirectLabelColormap
 from qtpy.QtCore import QSignalBlocker, Signal
 from qtpy.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QWidget
 
+from .collapsible_section import CollapsibleSection
 from .mask_selection import pick_world_label
 from .matching_appearance import lock_labels
 from .matching_inspection import focus_population
@@ -69,14 +70,25 @@ class NuclearExplorer(QWidget):
         self.jump.setToolTip("Switch populations and inspect the selected intersecting candidate.")
         self.edit.setToolTip("Open this object's owning session in Proofreading.")
         self.isolate.setToolTip("Show only the selected nucleus and candidates passing the display controls.")
-        for title, widget in (("Navigate and pick by", self.direction), ("Automatic class", self.classes),
-                              ("Reference review status", self.review), ("Display metric", self.metric),
-                              ("Minimum displayed fraction", self.minimum), ("Object", self.objects),
+        for title, widget in (("Navigate and pick by", self.direction), ("Object", self.objects),
                               ("Overlapping candidates", self.candidates)):
             layout.addRow(title, widget)
         layout.addRow(self.detail)
         for button in (self.focus, self.jump, self.isolate, self.edit):
             layout.addRow(button)
+        filters = CollapsibleSection("nuclear_explorer_filters", "Population filters", expanded=False)
+        self.filter_form = QFormLayout()
+        self.filter_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        for title, widget in (("Automatic class", self.classes), ("Reference review status", self.review),
+                              ("Display metric", self.metric), ("Minimum displayed fraction", self.minimum)):
+            self.filter_form.addRow(title, widget)
+        filters.set_content_layout(self.filter_form)
+        layout.addRow(filters)
+        appearance = CollapsibleSection("nuclear_explorer_appearance", "Mask appearance", expanded=False)
+        appearance_form = QFormLayout()
+        appearance_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        appearance.set_content_layout(appearance_form)
+        layout.addRow(appearance)
         self.visibility, self.opacity, self.colors = {}, {}, {}
         for side, color in zip(SIDES, ("cyan", "magenta"), strict=True):
             visible = self.visibility[side] = QCheckBox(f"Show {side} masks")
@@ -85,9 +97,9 @@ class NuclearExplorer(QWidget):
             opacity.setValue(.45)
             hue = self.colors[side] = combo(["cyan", "magenta", "yellow", "lime", "white", "orange"])
             hue.setCurrentText(color)
-            layout.addRow(visible)
-            layout.addRow(f"{side.title()} opacity", opacity)
-            layout.addRow(f"{side.title()} color", hue)
+            appearance_form.addRow(visible)
+            appearance_form.addRow(f"{side.title()} opacity", opacity)
+            appearance_form.addRow(f"{side.title()} color", hue)
         self.controls = dict(direction=(self.direction, "currentIndex"), classes=(self.classes, "currentIndex"),
                              review=(self.review, "currentIndex"), metric=(self.metric, "currentIndex"),
                              minimum=(self.minimum, "value"), isolate=(self.isolate, "isChecked"))
@@ -103,6 +115,10 @@ class NuclearExplorer(QWidget):
         self.focus.clicked.connect(self._focus)
         self.jump.clicked.connect(self._opposite)
         self.edit.clicked.connect(self._edit)
+
+    def set_review_stage(self, reviewing):
+        # Keep the review-status filter accessible when it already limits the population.
+        self.filter_form.setRowVisible(self.review, reviewing or self.review.currentIndex() > 0)
 
     def preferences(self):
         return {key: getattr(widget, prop)() for key, (widget, prop) in self.controls.items()}
@@ -209,7 +225,10 @@ class NuclearExplorer(QWidget):
                 self.by_side[opposite] = set(pair.result[opposite])
         if current and self.dashboard_population is not None:
             side, ids, *views = self.dashboard_population
-            if side == "both":
+            if side == "relationships":
+                self.links = [e for e in edges if (e["reference_id"], e["target_id"]) in ids]
+                self.by_side = {s: {edge[i] for edge in ids} for i, s in enumerate(SIDES)}
+            elif side == "both":
                 self.links = edges
                 self.by_side = {s: set(pair.result[s]) for s in SIDES}
             else:
@@ -250,8 +269,11 @@ class NuclearExplorer(QWidget):
             mapping = {None: "transparent" if current else color, 0: "transparent"}
             mapping.update(dict.fromkeys(labels, color))
             layer.colormap = DirectLabelColormap(color_dict=mapping)
-            layer.visible = self.visibility[role].isChecked()
-            layer.opacity = self.opacity[role].value()
+            inspecting_pairs = self.dashboard_population and self.dashboard_population[0] == "relationships"
+            with layer.events.visible.blocker(self._layer_appearance), layer.events.opacity.blocker(self._layer_appearance):
+                layer.visible = bool(inspecting_pairs) or self.visibility[role].isChecked()
+                opacity = self.opacity[role].value()
+                layer.opacity = (opacity or .45) if inspecting_pairs else opacity
         self._details()
         self.focus.setEnabled(label is not None)
         self.edit.setEnabled(label is not None)

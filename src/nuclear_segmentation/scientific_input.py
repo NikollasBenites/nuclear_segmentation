@@ -17,6 +17,10 @@ if TYPE_CHECKING:
     from .project_state import SessionRevision
 
 
+class ZCorrectionInputError(ValueError):
+    """Applied correction settings or provenance require review."""
+
+
 @dataclass(frozen=True)
 class ScientificInput:
     """Validated namespace ready for the existing inference boundary."""
@@ -138,9 +142,9 @@ def validate_scientific_input(project_state, config: dict[str, Any], *, complete
 
     applied = set(project_state.z_correction_applied)
     if not applied.issubset(project_state.z_correction_options):
-        raise ValueError("Applied Z-correction settings are incomplete.")
+        raise ZCorrectionInputError("Applied Z-correction settings are incomplete.")
     if not applied.issubset(project_state.z_correction_reports):
-        raise ValueError("Applied Z-correction reports are missing or outdated.")
+        raise ZCorrectionInputError("Applied Z-correction reports are missing or outdated.")
     for index in applied:
         report = project_state.z_correction_reports[index]
         channel = next(item for item in project_state.channels if item.index == index)
@@ -153,16 +157,16 @@ def validate_scientific_input(project_state, config: dict[str, Any], *, complete
         }
         if (not project_state.z_report_matches_channel(report, index, channel.name)
                 or any(report.get(key) != value for key, value in expected_report.items())):
-            raise ValueError("Applied Z-correction provenance is missing or outdated.")
+            raise ZCorrectionInputError("Applied Z-correction provenance is missing or outdated.")
         if validate_options(report.get("options", {})) != validate_options(
             project_state.z_correction_options[index]
         ):
-            raise ValueError("Applied Z-correction settings do not match their report.")
+            raise ZCorrectionInputError("Applied Z-correction settings do not match their report.")
     expected_z = project_state.legacy_z_corrections()
     if validated["Z_CORRECTIONS"] != {
         name: validate_options(options) for name, options in expected_z.items()
     }:
-        raise ValueError("Scientific Z-correction configuration is outdated.")
+        raise ZCorrectionInputError("Scientific Z-correction configuration is outdated.")
 
     normalization = project_state.normalization_configuration or {}
     mode = normalization.get("mode", "cellpose_default")

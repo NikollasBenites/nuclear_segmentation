@@ -817,6 +817,8 @@ def test_changed_filter_definition_requires_review(retained_second_mask, qapp):
     review = window.context_panel.mask_review_page
     assert not state.filtering_is_current and state.quantification_result is None
     assert channel in review.measurement_status.text() and "incompatible" in review.measurement_status.text()
+    assert window.recovery_notice.current().action == "filters"
+    assert channel in window.recovery_notice.current().reason
     assert window.mask_display.layers["filtered"].visible and "before" not in window.mask_display.layers
     assert window.filtering.calculate()
     _wait(qapp, lambda: not window.filtering.busy)
@@ -1006,6 +1008,8 @@ def test_auto_recalculate_failure_and_retry(retained_second_mask, qapp, monkeypa
     assert committed[0, 0, 0] == 2 and working.data[0, 0, 0] == 2
     assert state.filtering_result is None and state.provisional_ids == [2]
     assert "test measurement failure" in panel.scientific_status.text()
+    assert window.recovery_notice.current().action == "measure"
+    assert "test measurement failure" in window.recovery_notice.current().reason
     assert panel.buttons["recalculate"].isEnabled()
     panel.buttons["recalculate"].click()
     _wait(qapp, lambda: not window.filtering.busy)

@@ -9,7 +9,13 @@ from .nuclear_fluorescence_ratio import current_result
 from .nuclear_matching_plots import NuclearMatchingPlotData
 from .nuclear_pairs import SIDES
 from .nuclear_quantification import eligible_counting_record, object_rows, reference_density
+from .workflow_recovery import RecoveryControls
 from .visual_components import MetricGrid, StatusIndicator, action, note
+
+
+def population_fraction(count, total):
+    percent = f"{count / total:.1%}" if total else "Unavailable"
+    return f"{percent} · {count:,}/{total:,}"
 
 
 class NuclearDashboard(QScrollArea):
@@ -26,6 +32,8 @@ class NuclearDashboard(QScrollArea):
         layout.addWidget(heading("Nuclear–Nuclear"))
         self.context = note()
         layout.addWidget(self.context)
+        self.recovery_controls = RecoveryControls(panel.window)
+        layout.addWidget(self.recovery_controls)
         header = QHBoxLayout()
         self.validity = StatusIndicator()
         self.view = interpretation_selector()
@@ -87,6 +95,7 @@ class NuclearDashboard(QScrollArea):
             self.pair.display["dashboard_view"] = self.view.currentText()
             self.panel.window._mark_project_dirty()
             self.panel.refresh()
+            self.panel.window._refresh_progress()
 
     def restore_population(self):
         self.panel.clear_ratio_inspection()
@@ -108,12 +117,16 @@ class NuclearDashboard(QScrollArea):
         side, ids, title = self.selection or ("both", None, "")
         self.status.setText(f"Display filter · {title} · {len(ids):,} {side} nuclei and counterparts" if ids is not None
                             else "Display filter · All retained nuclei")
+        if side == "relationships":
+            self.status.setText(f"Display filter · {title} · {len(ids):,} accepted relationships")
         self.reset.setEnabled(ids is not None)
         self.outcomes.select(side.title(), title)
-        for role, card in zip(SIDES, self.cards.cards):
-            card.setChecked(role == side and title == f"Retained {role} nuclei")
+        for role, card in zip(("reference", "relationships", "target"), self.cards.cards):
+            card.setChecked(role == side and (role == "relationships" or title.startswith("Retained ")))
 
-    def inspect(self, side, ids, title, *_):
+    def inspect(self, captured, side, ids, title, *_):
+        if captured != self.key:
+            return
         self.panel.clear_ratio_inspection()
         registry = self.panel.state.nuclear_pairs
         if registry.active is not self.pair or not registry.current(self.pair):
@@ -135,7 +148,8 @@ class NuclearDashboard(QScrollArea):
                 self.reset_filter()
             self.pair, self.key = pair, None
             return
-        key = (pair, id(pair.result), len(pair.reviews), self.view.currentText())
+        self.names = tuple(self.panel.state.sessions[k].display_name for k in pair.sessions)
+        key = (pair, id(pair.result), len(pair.reviews), self.view.currentText(), self.names)
         self.pair = pair
         if key != self.key:
             self.reset_filter()
@@ -161,11 +175,18 @@ class NuclearDashboard(QScrollArea):
         view = self.view.currentText()
         groups = {side: data.groups(side, view) for side in SIDES}
         metrics = []
-        for side in SIDES:
+        relationships = frozenset(data.accepted[view])
+        self.associated_counts = tuple(len({edge[i] for edge in relationships}) for i in range(2))
+        for side, name in zip(SIDES, self.names, strict=True):
             ids = frozenset(row["label_id"] for row in rows[side])
-            title = f"Retained {side} nuclei"
-            metrics.append((title, f"{len(ids):,}", partial(self.inspect, side, ids, title)))
+            title = f"Retained {name} nuclei — {side.title()}"
+            metrics.append((title, f"{len(ids):,}", partial(self.inspect, self.key, side, ids, title)))
+        title = "Matched pairs" if pair.settings.one_to_one else "Accepted relationships"
+        metrics.insert(1, (title, f"{len(relationships):,}", partial(self.inspect, self.key, "relationships", relationships, title)))
         self.cards.set_metrics(metrics)
+        self.cards.cards[1].setToolTip("Show both masks in each accepted relationship. With one-to-one matching disabled, "
+                                      "several reference nuclei can share a target. Unmatched objects do not establish "
+                                      "biologically negative marker expression.")
         classifications = []
         for title in dict.fromkeys(name for side in SIDES for name in groups[side]):
             cells = []
@@ -174,10 +195,10 @@ class NuclearDashboard(QScrollArea):
                     cells.append(None)
                     continue
                 ids = frozenset(row["label_id"] for row in groups[side][title])
-                cells.append((len(ids), partial(self.inspect, side, ids, title)))
+                cells.append((len(ids), partial(self.inspect, self.key, side, ids, title)))
             classifications.append((title, association_color(title), cells))
-        self.outcomes.set_outcomes([(side.title(), len(rows[side])) for side in SIDES], classifications)
-        self._associated = len(groups["reference"]["Matched"])
+        self.outcomes.set_outcomes([(side.title(), len(rows[side])) for side in SIDES], classifications,
+                                   population_names={s.title(): f"{n} · {s.title()}" for s, n in zip(SIDES, self.names)})
         reviewed = data.groups("reference", "Reviewed")
         total = len(rows["reference"])
         explicit = total - len(reviewed["Requires review"]) - len(reviewed["Not reviewed"])
@@ -203,12 +224,12 @@ class NuclearDashboard(QScrollArea):
         if key == getattr(self, "_metric_key", None):
             return
         self._metric_key = key
-        fraction = f"{self._associated / total:.1%}" if total else "Unavailable"
         density = "Unavailable"
         details = "Density requires a verified reference counting population, reviewed ROI and effective sampling volume."
         if record is not None:
             volume = record["roi_effective_volume_mm3"]
-            density = f"{reference_density(self._associated, record):,.4g} nuclei/mm³"
+            value = reference_density(self.associated_counts[0], record)
+            density = (f"{value:,.2f}".rstrip("0").rstrip(".") if value >= .01 else f"{value:.4g}") + " nuclei/mm³"
             details = (f"Verified reference population · {total:,}\nEffective volume · {volume:.5g} mm³"
                        f"\nCounting rule · {record['counting_rule']}\nROI SHA-256 · {record['scientific_roi_sha256']}"
                        f"\nEffective sampling planes · {sum(record['effective_sampling_planes']):,}")
@@ -217,5 +238,13 @@ class NuclearDashboard(QScrollArea):
                 details += f"\nGuard zone · {settings['z_guard_um']:g} µm ({settings['z_guard_mode']})"
             if "first_tissue_z" in settings:
                 details += f"\nTissue Z planes · {settings['first_tissue_z']}–{settings['last_tissue_z']}"
-        self.quantification.set_metrics((("Associated reference fraction", fraction), ("Associated nuclear density", density)))
+        ref, target = self.names
+        self.quantification.set_metrics((
+            (f"{ref} associated with {target} · Reference", population_fraction(self.associated_counts[0], total)),
+            (f"{target} associated with {ref} · Target", population_fraction(self.associated_counts[1], len(pair.result["target"]))),
+            (f"Associated {ref} nuclear density", density),
+        ))
+        for card, side in zip(self.quantification.cards, SIDES):
+            card.setToolTip(f"Unique associated {side} nuclei divided by all retained {side} nuclei. "
+                            "The two populations can have different sizes, so the same relationships can give different percentages.")
         self.details.setText(details)

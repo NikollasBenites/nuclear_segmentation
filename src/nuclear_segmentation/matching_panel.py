@@ -961,7 +961,8 @@ class MatchingDisplay(QObject):
             message = "Load an image to select matching inputs."
         elif pair is None:
             message = "\n".join(
-                f"{role.title()} · {checks[role].message}" for role in MATCHING_ROLES if checks[role].input is None
+                f"{role.title()} · {self.panel.selectors[role].currentText()} · {checks[role].message}"
+                for role in MATCHING_ROLES if checks[role].input is None
             )
         else:
             message = "Compatible grid and validated retained masks."
