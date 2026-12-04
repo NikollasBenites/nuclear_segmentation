@@ -26,10 +26,17 @@ def combo(items):
         field.addItem(text, data)
     field.setMinimumContentsLength(12)
     field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-    field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+    field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     field.currentTextChanged.connect(field.setToolTip)
     field.setToolTip(field.currentText())
     return field
+
+
+def export_form():
+    form = QFormLayout()
+    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+    return form
 
 
 class ProjectExportPanel(QWidget):
@@ -47,8 +54,7 @@ class ProjectExportPanel(QWidget):
         policy.setHeightForWidth(True)
         self.summary.setSizePolicy(policy)
         outer.addWidget(self.summary)
-        form = QFormLayout()
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form = export_form()
         outer.addLayout(form)
         self.category = combo((s, s) for s in CATEGORIES)
         self.preset = combo((s, s) for s in PRESETS)
@@ -65,6 +71,7 @@ class ProjectExportPanel(QWidget):
         self.source_filter.currentIndexChanged.connect(self.show_options)
 
         self.list = QTreeWidget()
+        self.list.setObjectName("exportOutputList")
         self.list.setHeaderHidden(True)
         self.list.setWordWrap(True)
         self.list.setMinimumHeight(190)
@@ -78,10 +85,10 @@ class ProjectExportPanel(QWidget):
         outer.addWidget(self.skip_empty)
 
         self.image_controls = CollapsibleSection("project_export_channels", "Fluorescence and exchange settings")
-        image_form = QFormLayout()
-        image_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        image_form = export_form()
         self.representation = combo([("Original working", "original")])
         self.channel_list = QListWidget()
+        self.channel_list.setObjectName("exportChannelList")
         self.channel_list.setMaximumHeight(135)
         self.channel_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.format = combo([("OME-TIFF / exact TIFF", "ome"), ("ImageJ TIFF", "imagej"), ("OME-Zarr pyramid", "zarr")])
@@ -104,8 +111,7 @@ class ProjectExportPanel(QWidget):
 
         self.simple = QCheckBox("Simple export")
         outer.addWidget(self.simple)
-        dest = QFormLayout()
-        dest.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        dest = export_form()
         self.parent_path = QLineEdit()
         self.package = QLineEdit()
         browse = QPushButton("Choose parent folder…")
