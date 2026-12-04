@@ -288,10 +288,11 @@ class FilteringController(QObject):
     @Slot(object, int, object)
     def _measurement_succeeded(self, job, measurement_revision, result):
         active = self.state.session_revision()
-        if job is not self._job or (job.owner.project_id, job.owner.session_id) != (active.project_id, active.session_id):
+        if job is not self._job or job.owner.project_id != active.project_id:
             return
         if job.owner != active or measurement_revision != self.state.active_session.measurement_revision:
-            message = "Measurements discarded because the project or scientific inputs changed."
+            message = ("Measurements discarded because the session or scientific inputs changed. "
+                       + self.working_status)
             self.panel.measurement_status.setText(message)
             self.status_changed.emit(message)
             return

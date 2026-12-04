@@ -106,6 +106,24 @@ class NuclearDashboard(QScrollArea):
             self.selection = ("both", None, "Full population")
             self.show_filter()
 
+    def capture_filter(self):
+        if self.selection and self.key:
+            side, _, title = self.selection
+            return self.key[1:-1], side, title
+
+    def restore_filter(self, saved):
+        if not saved or not self.key or saved[0] != self.key[1:-1]:
+            return
+        _, side, title = saved
+        if side == "both":
+            self.restore_population()
+            return
+        button = self.outcomes.buttons.get((side.title(), title))
+        if button is None:
+            index = ("reference", "relationships", "target").index(side)
+            button = self.cards.cards[index]
+        button.click()
+
     def reset_filter(self):
         self.selection = None
         self.panel.explorer.dashboard_population = None

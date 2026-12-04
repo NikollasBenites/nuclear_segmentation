@@ -52,6 +52,8 @@ def test_pair_retention_review_and_selective_invalidation(populations):
     assert pairs[0].result["automatic"][7]["target_id"] == 7
     assert quantify(state,pairs[0])["reference"]["reviewed_matched"] == 0
 
+    for pair in pairs:
+        pair.display.update(reference_id=7, target_id=7)
     state.select_session(b)
     edit = GeometryEdit(state, filtered=True)
     edit.preview[0,1,1] = 0
@@ -59,6 +61,8 @@ def test_pair_retention_review_and_selective_invalidation(populations):
     assert [registry.current(p) for p in pairs] == [False,False,True]
     filter_labels(state,(7,))
     calculate(registry)
+    assert pairs[0].display["reference_id"] == 7 and pairs[0].display["target_id"] is None
+    assert pairs[2].display["reference_id"] == pairs[2].display["target_id"] == 7
     assert review_status(pairs[0].reviews[-1],pairs[0]) == "Requires review"
 
 

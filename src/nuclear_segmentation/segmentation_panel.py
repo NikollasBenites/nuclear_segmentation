@@ -490,7 +490,6 @@ class SegmentationPanel(QWidget):
         try:
             config = self.scientific_config()
             if dataset is not None:
-
                 validate_scientific_input(state, config)
         except (TypeError, ValueError) as error:
             missing.append(str(error))

@@ -49,6 +49,7 @@ class Origin:
     population: str | None
     detached_graph: bool
     detached_dashboard: bool
+    dashboard_filter: tuple | None
 
 
 def reveal(widget):
@@ -170,7 +171,9 @@ class WorkflowRecovery:
         if s.nuclear_pairs.modality:
             a = s.nuclear_pairs.active
             return 1, s.nuclear_pairs.selected, a.association_id if a else None
-        return 0, s.matching_pair.selected_pair_ids, None
+        owners = s.matching_pair.selected_pair_ids
+        record = s.multi.cytoplasmic.get(owners)
+        return 0, owners, record.association_id if record else None
 
     def scope(self):
         w, s = self.window, self.state
@@ -419,14 +422,17 @@ class WorkflowRecovery:
             label = integrated.reference.currentData()
             population = integrated.population.currentData()
             candidate = integrated.objects.currentData()
+        dashboard_filter = None
+        if mode == 1 and w.navigation.current_workflow == "quantification":
+            dashboard_filter = w.nuclear_panel.dashboard.capture_filter()
         self.origin = Origin(s.session_revision().project_id, mode, owners, association, w.navigation.current_workflow,
                              w.navigation.current_subpage, w.results.tabText(w.results.currentIndex()),
                              tuple(s.sessions[k].geometry_revision for k in owners), label, candidate, population,
-                             w.graph_window.isVisible(), w.results.dashboard_window.isVisible())
+                             w.graph_window.isVisible(), w.results.dashboard_window.isVisible(), dashboard_filter)
 
     def can_return(self):
         origin = self.origin
-        return bool(origin and self.project == origin.project and all(k in self.state.sessions for k in origin.owners)
+        return bool(origin and self.state.session_revision().project_id == origin.project and all(k in self.state.sessions for k in origin.owners)
                     and self.state.active_session_id in origin.owners and not self.window.interface.presentation.association)
 
     def return_execution(self):
@@ -453,7 +459,7 @@ class WorkflowRecovery:
             if not selection or selection.association_id != origin.association:
                 return
             s.multi.select(owners[0], owners[1:])
-        elif s.matching_pair.selected_pair_ids != owners:
+        elif s.matching_pair.selected_pair_ids != owners or self.selection()[2] != origin.association:
             return
         self.origin = None
         s.nuclear_pairs.modality, s.multi.modality = mode == 1, mode == 2
@@ -493,6 +499,7 @@ class WorkflowRecovery:
             controls = [(explorer.reference, origin.object_id), (explorer.population, origin.population),
                         (explorer.objects, origin.candidate)]
         elif origin.modality == 1:
+            w.nuclear_panel.dashboard.restore_filter(origin.dashboard_filter)
             explorer = w.nuclear_panel.explorer
             controls = [(explorer.objects, origin.object_id), (explorer.candidates, origin.candidate)]
         else:

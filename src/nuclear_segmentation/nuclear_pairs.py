@@ -185,6 +185,10 @@ class NuclearPairs:
         job.pair.error = error
         if result is not None:
             from .nuclear_quantification import quantify
+            if job.pair.evidence:
+                for side, previous, current in zip(SIDES, job.pair.evidence["sources"], job.evidence["sources"], strict=True):
+                    if previous["geometry_revision"] != current["geometry_revision"]:
+                        job.pair.display[side + "_id"] = None
             job.pair.result, job.pair.evidence, job.pair.buffers = result, job.evidence, job.buffers
             job.pair.last_summary = quantify(self.state, job.pair)
         self.state.nuclear_association_changed.emit()

@@ -248,6 +248,10 @@ class NuclearExplorer(QWidget):
             rows = [r for r in objects[self.side] if r["label_id"] in self.by_side[self.side]]
         selection = pair.display.get(self.side + "_id") if pair else None
         choices(self.objects, ((f"#{r['label_id']} · {r['classification']}", r["label_id"]) for r in rows), selection)
+        if (pair and self.dashboard_population is None and self.dashboard_exact is None
+                and self.side + "_id" in pair.display and selection is None):
+            with QSignalBlocker(self.objects):
+                self.objects.setCurrentIndex(-1)
         self._select()
 
     def _select(self):

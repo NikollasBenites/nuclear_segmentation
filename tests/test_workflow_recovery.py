@@ -139,6 +139,8 @@ def test_dashboard_routes_to_inactive_reference_and_returns(project):
     pair = calculate(state.nuclear_pairs)
     window.set_workflow("quantification")
     assert state.active_session is target
+    panel.dashboard.cards.cards[1].click()
+    assert panel.dashboard.selection[0] == "relationships"
     controls = panel.dashboard.recovery_controls
     assert controls.current().action == "roi" and controls.current().owner == ref.session_id
     controls.go.click()
@@ -146,7 +148,9 @@ def test_dashboard_routes_to_inactive_reference_and_returns(project):
     assert window.filtering.roi_layer.visible and not state.scientific_roi_reviewed
     window.return_to_association.click()
     assert state.nuclear_pairs.active is pair and window.navigation.current_workflow == "quantification"
-    assert panel.dashboard.results.isHidden() is False
+    assert not panel.dashboard.results.isHidden()
+    assert panel.dashboard.selection[0] == "relationships"
+    assert panel.explorer.shown == {"reference": {7}, "target": {7}}
 
 
 def values(card):
@@ -179,6 +183,20 @@ def test_population_dashboard_counts(qapp, nref, ntarget, accepted, repeated):
     assert tuple(values(card)[1] for card in dashboard.quantification.cards[:2]) == expected
     assert dashboard.outcomes.buttons["Reference", "Unmatched"].text().startswith(f"{nref - accepted} ·")
     assert dashboard.outcomes.buttons["Target", "Unmatched"].text().startswith(f"{ntarget - unique_targets} ·")
+    if nref == 326:
+        volume = accepted / 97350.1234
+        owner.session_id, owner.geometry_revision = "ref", 1
+        owner.quantification_is_current = owner.scientific_roi_reviewed = True
+        owner.scientific_roi_provenance = {"source": "reference"}
+        owner.quantification_result = dict(
+            density_status="valid", scientific_roi_provenance=owner.scientific_roi_provenance,
+            session_id="ref", geometry_revision=1, retained_mask_ids=tuple(pair.result["reference"]),
+            retained_nuclei_in_roi=nref, roi_effective_volume_mm3=volume, counting_rule="Reference",
+            scientific_roi_sha256="a" * 64, effective_sampling_planes=(True,),
+        )
+        dashboard.bind(pair, ["First", "Second"], "Current", True)
+        assert values(dashboard.quantification.cards[2]) == ["Associated First nuclear density", "97,350.12 nuclei/mm³"]
+        assert owner.quantification_result["roi_effective_volume_mm3"] == volume
     owner.display_name = "Renamed"
     dashboard.bind(pair, ["Renamed", "Second"], "Current", True)
     assert "Renamed" in values(dashboard.cards.cards[0])[0]
@@ -403,3 +421,39 @@ def test_project_change_invalidates_captured_action(retained_second_mask):
     window.recovery.execute(scope, item)
     assert not window.filtering.busy and not window.recovery.edited and not window.recovery.can_return()
     assert window.recovery_notice.current().action == "image"
+
+
+def test_preprocessing_and_export_destinations(project):
+    from nuclear_segmentation.z_correction import DEFAULTS
+
+    window, *_ = project
+    state = window.project_state
+    notice = window.recovery_notice
+    window.set_workflow("segmentation")
+    panel = window.context_panel.segmentation_page
+    panel.model_name.setText("test-model")
+    state.normalization_configuration = {"mode": "percentile", "cellpose_normalize": True}
+    state.normalization_is_current = False
+    panel.refresh()
+    window._refresh_progress()
+    assert notice.current().action == "normalize"
+    notice.go.click()
+    assert window.navigation.current_subpage == "normalization"
+
+    state.normalization_configuration = None
+    state.z_correction_options[state.active_channel_index] = dict(DEFAULTS)
+    state.z_correction_applied.add(state.active_channel_index)
+    window.set_workflow("segmentation")
+    panel.refresh()
+    window._refresh_progress()
+    assert notice.current().action == "z"
+    notice.go.click()
+    assert window.navigation.current_subpage == "z_correction"
+
+    window.set_workflow("export")
+    export = window.context_panel.export_page
+    export._check_scientific_options(False)
+    window._refresh_progress()
+    assert notice.current().action == "outputs"
+    notice.go.click()
+    assert not export.selected_scientific_outputs()
