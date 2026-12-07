@@ -66,7 +66,7 @@ def test_review_live_export_resume(sample,tmp_path,zero_retained):
         session.export();folder=ns['sample_export_directory']
         saved=json.loads((folder/'analysis_config.json').read_text())
         assert saved['manual_review']['decisions']['2']['decision']=='exclude'
-        exported=tifffile.imread(folder/'filtered_masks_syglass.tif');assert 2 not in np.unique(exported)
+        exported=tifffile.imread(folder/'retained_masks.tif');assert 2 not in np.unique(exported)
         rows=pd.read_csv(folder/'manual_mask_review.csv').set_index('mask_id')
         assert rows.loc[2,'manual_decision']=='exclude'
         resumed=AnalysisSession(cfg,image,folder,log=lambda *_:None).prepare()

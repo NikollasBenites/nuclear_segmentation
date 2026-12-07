@@ -116,7 +116,7 @@ def eligible_counting_record(owner, reference_ids):
     return None
 
 
-def export_snapshot(state, pair):
+def export_snapshot(state, pair, *, canonical_measurement_sessions=()):
     if not state.nuclear_pairs.current(pair):
         raise ValueError("Run current nuclear matching before exporting.")
     from .nuclear_fluorescence_ratio import export_capture
@@ -142,13 +142,13 @@ def export_snapshot(state, pair):
                                             filter_settings=f["settings"], segmentation_input=f["input_segmentation_provenance"],
                                             measurement_input=f["measurement_provenance"])
         props = f.get("properties")
-        if props is not None:
+        if props is not None and owner_id not in canonical_measurement_sessions:
             tables[side] = props.loc[list(pair.result[side])].copy()
     ratio = export_capture(state, pair)
     return provenance, rows, list(pair.result["candidates"]), pack_reviews(pair.reviews), quantify(state, pair, rows), tables, ratio
 
 
-def write_package(destination, snapshot):
+def write_package(destination, snapshot, *, figures=None, metadata=None):
     provenance, rows, candidates, history, summary, tables, ratio = snapshot
     destination.mkdir()
     try:
@@ -166,9 +166,20 @@ def write_package(destination, snapshot):
                 writer.writeheader()
                 writer.writerows(identifiers | row for row in values)
 
-        save_json("nuclear_nuclear_provenance.json", provenance)
-        save_json("nuclear_nuclear_quantification.json", summary)
-        save_json("nuclear_nuclear_review_history.json", history)
+        if metadata is None:
+            save_json("nuclear_nuclear_provenance.json", provenance)
+            save_json("nuclear_nuclear_quantification.json", summary)
+            save_json("nuclear_nuclear_review_history.json", history)
+        else:
+            metadata.update(provenance=provenance, quantification=summary, review_history=history)
+
+        def save_figure(stem, figure, *, svg=True):
+            if figures is None:
+                figure.savefig(destination / (stem + ".png"), dpi=300 if svg else None)
+                if svg:
+                    figure.savefig(destination / (stem + ".svg"))
+            else:
+                figures(stem, figure)
         table("nuclear_nuclear_candidates.csv", CANDIDATE_FIELDS, candidates)
         for side in SIDES:
             fields = ["label_id", "voxels", "volume_um3", "centroid_zyx_um", "classification"]
@@ -178,45 +189,59 @@ def write_package(destination, snapshot):
             if side in tables:
                 frame = tables[side].assign(**identifiers)
                 frame.to_csv(destination / f"nuclear_nuclear_{side}_measurements.csv", index_label="label_id")
-        from matplotlib.figure import Figure
-        figure = Figure(figsize=(8, 3.5), layout="constrained")
-        from .nuclear_matching_plots import OVERVIEW, PLOTS, NuclearMatchingPlotData
+        from .nuclear_matching_plots import NuclearMatchingPlotData
+
         data = NuclearMatchingPlotData(rows, candidates, provenance["matching_parameters"])
-        kind = provenance["graph"] if provenance["graph"] in PLOTS else OVERVIEW
+        kind = provenance["graph"]
         fields, observations = data.graph_table(kind, **provenance["graph_options"])
         table("nuclear_nuclear_graph_observations.csv", fields, observations)
-        title = "Nuclear–Nuclear · " + " → ".join(provenance["sessions"][s]["name"] for s in SIDES)
-        data.draw(figure, kind, title=title, **provenance["graph_options"])
-        from .core import safe_filename
-        names = [safe_filename(provenance["sessions"][side]["name"])[:40] for side in SIDES]
-        stem = "_".join(("nuclear_nuclear", *names, "_".join(kind.lower().split())))
-        figure.savefig(destination / (stem + ".png"), dpi=300)
-        figure.savefig(destination / (stem + ".svg"))
-        plot_candidates(figure, candidates)
-        figure.savefig(destination / "nuclear_nuclear_candidate_qc.png")
         if ratio:
             from .nuclear_fluorescence_ratio import FIELDS
-            from .nuclear_ratio_plots import DISTRIBUTION, PLOTS as RATIO_PLOTS, draw
-            metadata, observations = ratio
-            save_json("nuclear_nuclear_fluorescence_ratio_summary.json", metadata)
+            ratio_metadata, observations = ratio
+            if metadata is None:
+                save_json("nuclear_nuclear_fluorescence_ratio_summary.json", ratio_metadata)
+            else:
+                metadata["fluorescence_ratio_summary"] = ratio_metadata
             with (destination / "nuclear_nuclear_fluorescence_ratios.csv").open("x", newline="", encoding="utf-8") as stream:
                 writer = csv.DictWriter(stream, fieldnames=FIELDS)
                 writer.writeheader()
                 for records in observations.values():
                     writer.writerows(records)
-            for view, records in observations.items():
-                for plot in RATIO_PLOTS:
-                    options = metadata["plot_preferences"].get(plot, {})
-                    draw(figure, plot, records, metadata["ratio_definition"], view, metadata["measurement_provenance"],
-                         bins=options.get("bins", 25) if plot == DISTRIBUTION else 25,
-                         identity=options.get("identity", False), unavailable=metadata["unavailable_reason"])
-                    stem = "nuclear_nuclear_" + view.lower() + "_" + "_".join(plot.lower().split())
-                    figure.savefig(destination / (stem + ".png"), dpi=300)
-                    figure.savefig(destination / (stem + ".svg"))
+        draw_package_figures(snapshot, save_figure, data=data)
     except Exception:
         rmtree(destination)
         raise
     return destination
+
+
+def draw_package_figures(snapshot, save_figure, *, data=None):
+    from matplotlib.figure import Figure
+    from .core import safe_filename
+    from .nuclear_matching_plots import NuclearMatchingPlotData
+    from .nuclear_ratio_plots import DISTRIBUTION, PLOTS as RATIO_PLOTS, draw
+
+    provenance, rows, candidates, _, _, _, ratio = snapshot
+    figure = Figure(figsize=(8, 3.5), layout="constrained")
+    data = data or NuclearMatchingPlotData(rows, candidates, provenance["matching_parameters"])
+    kind = provenance["graph"]
+    title = "Nuclear–Nuclear · " + " → ".join(provenance["sessions"][side]["name"] for side in SIDES)
+    data.draw(figure, kind, title=title, **provenance["graph_options"])
+    names = [safe_filename(provenance["sessions"][side]["name"])[:40] for side in SIDES]
+    stem = "_".join(("nuclear_nuclear", *names, "_".join(kind.lower().split())))
+    save_figure(stem, figure)
+    plot_candidates(figure, candidates)
+    save_figure("nuclear_nuclear_candidate_qc", figure, svg=False)
+    if ratio:
+        metadata, observations = ratio
+        for view, records in observations.items():
+            for plot in RATIO_PLOTS:
+                options = metadata["plot_preferences"].get(plot, {})
+                draw(figure, plot, records, metadata["ratio_definition"], view, metadata["measurement_provenance"],
+                     bins=options.get("bins", 25) if plot == DISTRIBUTION else 25,
+                     identity=options.get("identity", False), unavailable=metadata["unavailable_reason"])
+                stem = "nuclear_nuclear_" + view.lower() + "_" + "_".join(plot.lower().split())
+                save_figure(stem, figure)
+
 
 def plot_candidates(figure, candidates, *, vertical=False):
     figure.clear()

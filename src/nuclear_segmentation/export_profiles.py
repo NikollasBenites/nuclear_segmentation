@@ -8,10 +8,11 @@ import tifffile
 
 from .core import EXACT_TIFF_FORMAT, require_ome_zarr_packages
 from .image_export import export_images, validate_tiff_layout
-from .syglass_files import validate_exchange_labels
+from .export_naming import readable
+from .syglass_files import EXCHANGE_KEY, EXCHANGE_TITLE, exchange_key, validate_exchange_labels
 from .settings_documents import transfer
 
-ASSETS = {"syglass": "syGlass TIFF exchange", "ngff": "OME-Zarr image and label pyramids", "original": "Original working fluorescence", "prepared": "Prepared fluorescence",
+ASSETS = {EXCHANGE_KEY: EXCHANGE_TITLE, "ngff": "OME-Zarr image and label pyramids", "original": "Original working fluorescence", "prepared": "Prepared fluorescence",
           "nuclear_labels": "Exact-ID retained nuclear mask", "cytoplasmic_labels": "Exact-ID retained cytoplasmic mask"}
 
 
@@ -31,7 +32,7 @@ def validate(window, data):
         raise ValueError("Unsupported scientific export profile.")
     outputs = data["outputs"]
     known = set(panel.scientific_options) | set(panel.compartment_options) | set(panel.asset_options) | {"matched"}
-    if not isinstance(outputs, list) or not outputs or len(set(outputs)) != len(outputs) or not set(outputs) <= known:
+    if not isinstance(outputs, list) or not outputs or len(set(outputs)) != len(outputs) or not {exchange_key(k) for k in outputs} <= known:
         raise ValueError("Select supported scientific outputs.")
     names = [c.name for c in window.project_state.channels if c.index in window.image_preparation.prepared_channels]
     order = data["prepared_channels"]
@@ -44,7 +45,7 @@ def validate(window, data):
 def apply(window, data):
     validate(window, data)
     panel = window.context_panel.export_page
-    selected = data["outputs"]
+    selected = {exchange_key(k) for k in data["outputs"]}
     fields = panel.scientific_options | panel.compartment_options | panel.asset_options | {"matched": panel.matched}
     for key, field in fields.items():
         field.setChecked(key in selected)
@@ -72,6 +73,7 @@ def dialog(window, save):
 
 
 def assets(controller, selected):
+    selected = {exchange_key(k) for k in selected}
     state, panel = controller.project_state, controller.panel
     spacing = tuple(state.voxel_spacing_zyx_um)
     grid = state.matching_pair.grid()
@@ -81,7 +83,7 @@ def assets(controller, selected):
                   source=str(state.original_dataset.source_path), series=grid.series_index, time=grid.time_index,
                   channels=[c.name for c in state.channels])
     masks = {}
-    if {"nuclear_labels", "ngff", "syglass"}.intersection(selected):
+    if {"nuclear_labels", "ngff", EXCHANGE_KEY}.intersection(selected):
         masks["nuclear"] = state.filtering_result["filtered_masks"]
     if "cytoplasmic_labels" in selected:
         pair = state.matching_pair.capture()
@@ -104,14 +106,14 @@ def assets(controller, selected):
         prepared = ([prep.prepared_channels[i] for i in order], [names[i] for i in order],
                     [deepcopy(prep.provenance[i]) for i in order], panel.format_combo.currentData(),
                     panel.pixel_type_combo.currentData())
-    original = state.working_dataset.data_czyx if {"original", "ngff", "syglass"}.intersection(selected) else None
+    original = state.working_dataset.data_czyx if {"original", "ngff", EXCHANGE_KEY}.intersection(selected) else None
     if "ngff" in selected:
         try:
             require_ome_zarr_packages()
         except (ImportError, RuntimeError) as error:
             raise ValueError("OME-Zarr export requires the zarr extra. Install "
                              "nuclear-segmentation-app[zarr] and restart NuCytoSeg.") from error
-    if "syglass" in selected:
+    if EXCHANGE_KEY in selected:
         validate_exchange_labels(masks["nuclear"])
         validate_tiff_layout(original, record["channels"], "ome", "uint16")
     if prepared is not None:
@@ -158,9 +160,13 @@ def _write_exact_tiff(path, pixels, axes, record):
 def write_assets(destination, snapshot):
     record, original, masks, prepared, selected = snapshot
     spacing = record["spacing_zyx_um"]
-    if "syglass" in selected:
-        from .syglass_files import write_exchange
-        write_exchange(destination, original, masks["nuclear"], record)
+    if EXCHANGE_KEY in selected:
+        from .syglass_files import MANIFEST, write_exchange
+        owner = record["label_sources"]["nuclear"]["session_id"]
+        folder = destination / "08_External_Exchange" / "TIFF_Exchange" / readable(owner)
+        folder.mkdir(parents=True)
+        write_exchange(folder, original, masks["nuclear"], record)
+        record["tiff_exchange_manifest"] = (folder / MANIFEST).relative_to(destination).as_posix()
     if "ngff" in selected:
         from .ngff_export import write_store
         offset = record["translation_zyx_um"]
@@ -187,7 +193,8 @@ def workspace_profile(workspace):
     scope = workspace.inventory.record if workspace.inventory else {}
     acquisition = {k: scope.get(k) for k in ("source_path", "source_sha256", "series_index", "time_index")}
     return dict(format="NuCytoSeg export profile", version=2, preset=workspace.preset.currentText(), acquisition=acquisition,
-                selections=[list(k) for k in sorted(workspace.selected)], simple=workspace.simple.isChecked(),
+                selections=sorted([kind, owner, exchange_key(output) if kind == "session" else output]
+                                  for kind, owner, output in workspace.selected), simple=workspace.simple.isChecked(),
                 skip_empty=workspace.skip_empty.isChecked(), orders=deepcopy(workspace.orders),
                 formats={k: list(v) for k, v in workspace.formats.items()},
                 exchange_source=workspace.representation.currentData() or "original",
@@ -214,8 +221,8 @@ def migrate_workspace_profile(window, data):
         orders = {}
         formats = {"original": ["ome", "native"], "prepared": [data["image_format"], data["pixel_type"]]}
         selected = []
-        for k in outputs:
-            if k in ("csv", "pdf", "png", "tiff", "intensity", "syglass", "ngff"):
+        for k in map(exchange_key, outputs):
+            if k in ("csv", "pdf", "png", "tiff", "intensity", EXCHANGE_KEY, "ngff"):
                 key = ("session", source, k)
             elif k in ("matched", "occupancy", "cytoplasmic_labels"):
                 if ids[0] != source or ids[1] not in state.sessions:
@@ -277,7 +284,10 @@ def migrate_workspace_profile(window, data):
         if (not isinstance(rep, str) or not isinstance(choice, list) or len(choice) != 2
                 or choice[0] not in ("ome", "imagej", "zarr") or choice[1] not in ("native", "float32", "uint16")):
             raise ValueError("Invalid image format or intensity representation.")
-    return deepcopy(data)
+    migrated = deepcopy(data)
+    migrated["selections"] = [[kind, owner, exchange_key(output) if kind == "session" else output]
+                              for kind, owner, output in keys]
+    return migrated
 
 
 def apply_workspace_profile(window, profile):

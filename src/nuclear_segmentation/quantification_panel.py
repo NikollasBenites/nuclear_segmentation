@@ -257,6 +257,8 @@ class QuantificationPanel(QWidget):
             self.matched_status.setText(str(error))
             return
         lines = [f"{values['eligible_nuclei']} eligible nuclei · {values['effective_sampling_mm3']:.6g} mm³"]
+        reviewed, eligible = values["explicit_reviewed_nuclei"], values["eligible_nuclei"]
+        lines.append(f"Explicit review coverage {reviewed}/{eligible} · {matched_quantification.review_status(reviewed, eligible)}")
         for prefix, title, counts in (("automatic", "Automatic", values["automatic_counts"]),
                                       ("reviewed", "Manual review", values["manual_counts"])):
             density = values[prefix + "_matched_nuclei_per_mm3"]
@@ -264,6 +266,8 @@ class QuantificationPanel(QWidget):
             percent = "undefined (empty population)" if fraction is None else f"{fraction:.2%}"
             lines.extend([title + " · " + ", ".join(f"{k} {v}" for k,v in counts.items()),
                           f"Matched fraction {percent} · {density:.6g} matched nuclei/mm³",
+                          f"{values[prefix + '_matched_cytoplasmic_objects']} unique matched cytoplasmic masks · "
+                          f"{values[prefix + '_matched_cytoplasmic_objects_per_mm3']:.6g} masks/mm³",
                           f"Multiply associated cytoplasmic objects {values[prefix + '_multiple_objects']}"])
         self.matched_status.setText("\n".join(lines))
 

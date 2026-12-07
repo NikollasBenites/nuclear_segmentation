@@ -94,7 +94,7 @@ def test_optional_formats_fail_before_worker(scientific_export, tmp_path, monkey
     panel = window.context_panel.export_page
     monkeypatch.setattr(window.image_export, "_start", lambda *a: pytest.fail("worker started"))
     monkeypatch.setitem(sys.modules, "zarr", None)
-    for output, message in (("ngff", "nuclear-segmentation-app[zarr]"), ("syglass", "exact-ID")):
+    for output, message in (("ngff", "nuclear-segmentation-app[zarr]"), ("tiff_exchange", "exact-ID")):
         profile = export_profiles.capture(window)
         profile["outputs"] = [output]
         export_profiles.apply(window, profile)
@@ -124,3 +124,21 @@ def test_prepared_format_limits_before_worker(scientific_export, tmp_path, monke
         assert not window.image_export.export_scientific(tmp_path / fmt)
         assert message in panel.scientific_status.text()
         assert not (tmp_path / fmt).exists()
+
+
+def test_historical_exchange_keys_roundtrip(scientific_export):
+    window, measure = scientific_export
+    state, _ = measure()
+    window.open_project_export()
+    panel = window.context_panel.export_page.workspace
+    old = export_profiles.workspace_profile(panel)
+    old["selections"] = [["session", state.active_session_id, "syglass"]]
+    export_profiles.apply_workspace_profile(window, old)
+    current = export_profiles.workspace_profile(panel)
+    assert current["selections"] == [["session", state.active_session_id, "tiff_exchange"]]
+    assert export_profiles.migrate_workspace_profile(window, current) == current
+    legacy = export_profiles.capture(window)
+    legacy["outputs"] = ["syglass"]
+    assert export_profiles.migrate_workspace_profile(window, legacy)["selections"] == current["selections"]
+    export_profiles.apply(window, legacy)
+    assert export_profiles.capture(window)["outputs"] == ["tiff_exchange"]

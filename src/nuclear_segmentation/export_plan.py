@@ -12,10 +12,12 @@ from uuid import uuid4
 from .export_naming import canonical, validate_paths
 from .core import file_sha256, safe_filename, software_versions
 from .stages.export import _export_folder_error
+from .syglass_files import EXCHANGE_KEY, exchange_key
 
 CATEGORIES = ("Scientific Results", "Fluorescence Images", "Segmentation & Association Masks", "External Software Exchange")
+COMPACT = "Compact Scientific Export"
 PRESETS = ("Custom Export", "Scientific Analysis", "3D Proofreading", "Image Processing",
-           "Segmentation Masks", "Complete Scientific Archive")
+           "Segmentation Masks", "Complete Scientific Archive", COMPACT)
 
 
 def legacy_marker_key(name, identity):
@@ -70,6 +72,8 @@ class Plan:
     skip_empty: bool
     refresh: object = field(default=None, repr=False, compare=False)
 
+    compact_inventory: object = field(default=None, repr=False, compare=False)
+
     def signature(self):
         return (self.project, self.grid, self.simple, self.preset, self.skip_empty,
                 [(i.record(), i.omitted, i.option.reason, i.option.files, i.option.revision) for i in self.items])
@@ -77,20 +81,34 @@ class Plan:
 
 def plan(catalog, keys, project, grid, *, simple=False, preset=PRESETS[0], skip_empty=False):
     items = []
-    for key in sorted(set(keys)):
-        o = catalog.get(key)
+    keys = {(kind, owner, exchange_key(output) if kind == "session" else output)
+            for kind, owner, output in keys}
+    compact = getattr(catalog, "inventory", None) if preset == COMPACT else None
+    if preset == COMPACT:
+        if compact is None:
+            raise ValueError("Compact export requires the project source inventory.")
+        from .compact_export import options
+        choices = options(compact, keys)
+        simple = False
+    else:
+        choices = catalog
+    for key in sorted(keys):
+        o = choices.get(key)
         if o is None:
             o = Option(key, "Unavailable " + key[0], "", "Previously selected output", "", Path(), "", "The selected source or output is unavailable.",
                        {}, (), None)
         relative = o.folder / o.name
-        if simple:
+        if simple and key[-1] != EXCHANGE_KEY:
             relative = Path(o.name)
             if o.classification:
                 relative = Path(o.folder.name) / o.name
         omitted = "Empty classification" if skip_empty and o.classification and o.metadata["object_count"] == 0 else ""
         items.append(Item(replace(o, metadata=deepcopy(o.metadata)), relative, omitted))
+    if compact is not None:
+        from .compact_export import add_package_documents
+        items = add_package_documents(items)
     validate_paths(items)
-    return Plan(project, grid, items, simple, preset, skip_empty, getattr(catalog, "refresh", None))
+    return Plan(project, grid, items, simple, preset, skip_empty, getattr(catalog, "refresh", None), compact)
 
 
 def capture(plan, destination, *, ready_only=False):
@@ -106,12 +124,17 @@ def capture(plan, destination, *, ready_only=False):
         raise ValueError(error or "Choose an existing parent directory.")
     if any(canonical(p.name) == canonical(destination.name) for p in destination.parent.iterdir()):
         raise ValueError("The export package name already exists in the destination.")
+    blocked = next((i.option for i in plan.items if i.option.reason), None)
+    if blocked is not None and not ready_only:
+        raise ValueError(f"{blocked.owner} · {blocked.title}: {blocked.reason}")
+    compact = None
+    if plan.compact_inventory is not None:
+        from .compact_export import CapturedPackage
+        compact = CapturedPackage(plan.compact_inventory, plan.items)
     jobs, skipped = [], []
     groups = defaultdict(list)
     for item in plan.items:
         o = item.option
-        if o.reason and not ready_only:
-            raise ValueError(f"{o.owner} · {o.title}: {o.reason}")
         if o.reason or item.omitted:
             skipped.append(dict(item.record(), reason=o.reason or item.omitted))
             continue
@@ -125,15 +148,18 @@ def capture(plan, destination, *, ready_only=False):
         else:
             members = None if o.bundle and not o.files else (
                 [item.path / f for f in o.files] if o.bundle else [item.path, *(item.path.parent / f for f in o.files)])
-            jobs.append((item.path, [item.record()], o.bind(), members))
+            jobs.append((item.path, [item.record()], compact.bind(item) if compact else o.bind(), members))
     for folder, items in groups.items():
         classes = tuple(i.option.classification for i in items)
         jobs.append((folder, [i.record() for i in items], items[0].option.bind(classes),
                      [folder / "association_class_masks.json", *(i.path for i in items)]))
+    if compact is not None:
+        compact.finish_capture()
+        jobs.sort(key=lambda job: job[1][0]["source"][0] == "project")
     if not jobs and (not skipped or any(i.option.reason for i in plan.items)):
         raise ValueError("Select at least one ready output.")
     return ExportJob(destination, plan.project, plan.grid, plan.simple, plan.preset,
-                     [i.record() for i in plan.items], jobs, skipped)
+                     [i.record() for i in plan.items], jobs, skipped, compact.metadata if compact else None)
 
 
 @dataclass
@@ -146,6 +172,7 @@ class ExportJob:
     requested: list
     jobs: list
     skipped: list
+    compact_metadata: dict | None = None
 
     def write(self, progress=lambda message: None):
         root = self.destination
@@ -157,6 +184,8 @@ class ExportJob:
                       organization="simple" if self.simple else "organized", preset=self.preset,
                       requested=self.requested, skipped=self.skipped, completed=[], failed=[],
                       status="incomplete", checksum_policy="SHA-256 per file including Zarr metadata and chunks.")
+        if self.compact_metadata is not None:
+            record["compact_science"] = self.compact_metadata
         try:
             record["software"]["NuCytoSeg"] = version("nuclear-segmentation-app")
         except PackageNotFoundError:

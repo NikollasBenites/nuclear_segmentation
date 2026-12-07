@@ -9,7 +9,7 @@ from matplotlib.figure import Figure
 from . import multi_plots
 
 
-def write_package(destination, result, graph, options):
+def write_package(destination, result, graph, options, *, figures=None, metadata=None, canonical_pairs=()):
     destination.mkdir()
     try:
         context = dict(association_id=result.identity, reference_session_id=result.reference)
@@ -25,9 +25,12 @@ def write_package(destination, result, graph, options):
                     writer.writerow(context | data)
 
         def save(name, data):
-            (destination / name).write_text(
-                json.dumps(data, indent=2, allow_nan=False, default=lambda v: v.tolist()), encoding="utf8"
-            )
+            if metadata is None:
+                (destination / (name + ".json")).write_text(
+                    json.dumps(data, indent=2, allow_nan=False, default=lambda v: v.tolist()), encoding="utf8"
+                )
+            else:
+                metadata[name] = data
 
         fields = (
             "automatic",
@@ -94,18 +97,18 @@ def write_package(destination, result, graph, options):
         from .association_checkpoint import scientific_record
 
         for target, sparse in result.evidence.items():
-            if sparse is not None:
-                info = result.provenance["targets"][target]
-                save(
-                    "pair_" + info["association_id"] + ".json",
-                    dict(
-                        target_session_id=target,
-                        validity=info["validity"],
-                        evidence=scientific_record(sparse) if hasattr(sparse, "statistics") else sparse,
-                    ),
-                )
+            if sparse is None:
+                continue
+            info = result.provenance["targets"][target]
+            identity = info["association_id"]
+            if identity in canonical_pairs:
+                save("pair_" + identity, dict(target_session_id=target, validity=info["validity"],
+                                             evidence_source=canonical_pairs[identity]))
+            else:
+                save("pair_" + identity, dict(target_session_id=target, validity=info["validity"],
+                     evidence=scientific_record(sparse) if hasattr(sparse, "statistics") else sparse))
         save(
-            "provenance.json",
+            "provenance",
             result.provenance
             | dict(
                 target_order=result.targets,
@@ -115,7 +118,7 @@ def write_package(destination, result, graph, options):
             ),
         )
         summaries = {view: result.summary(view) for view in ("automatic", "reviewed")}
-        save("population_summaries.json", summaries)
+        save("population_summaries", summaries)
         numbers = ["count", "denominator", "fraction", "eligible_density_per_mm3"]
         table(
             "observed_combinations.csv",
@@ -132,14 +135,22 @@ def write_package(destination, result, graph, options):
             ),
             ["view", "target_session_id", "outcome", *numbers],
         )
-        figure = Figure(figsize=(9, 5), layout="constrained")
-        multi_plots.draw(figure, result, graph, **options)
-        for suffix in ("png", "svg"):
-            figure.savefig(
-                destination / f"multi_marker_{result.identity}_{graph.lower().replace(' ', '_')}.{suffix}",
-                dpi=300,
-            )
+        def save_figure(stem, figure):
+            if figures is None:
+                for suffix in ("png", "svg"):
+                    figure.savefig(destination / f"{stem}.{suffix}", dpi=300)
+            else:
+                figures(stem, figure)
+
+        draw_package_figure(result, graph, options, save_figure)
     except Exception:
         rmtree(destination)
         raise
     return destination
+
+
+def draw_package_figure(result, graph, options, save_figure):
+    figure = Figure(figsize=(9, 5), layout="constrained")
+    multi_plots.draw(figure, result, graph, **options)
+    stem = f"multi_marker_{result.identity}_{graph.lower().replace(' ', '_')}"
+    save_figure(stem, figure)

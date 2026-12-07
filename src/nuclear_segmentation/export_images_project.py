@@ -5,7 +5,8 @@ from functools import partial
 
 import numpy as np
 
-from . import ngff_export, syglass_files
+from . import ngff_export
+from .syglass_files import validate_exchange_labels, write_exchange
 from .core import require_ome_zarr_packages
 from .export_profiles import _write_exact_tiff
 from .image_export import export_images, validate_tiff_layout
@@ -110,12 +111,12 @@ def image_writer(inputs, record, fmt, dtype, labels=None):
 
 def exchange_writer(inputs, labels, record, source):
     arrays, names, reports, _ = inputs
-    syglass_files.validate_exchange_labels(labels)
+    validate_exchange_labels(labels)
     _validate_intensities(arrays, "uint16")
     validate_tiff_layout(arrays, names, "ome", "uint16")
     def write(path):
         path.mkdir()
-        syglass_files.write_exchange(path, arrays, labels, dict(record, channels=names),
-                                    fluorescence_source=source, provenance=reports)
+        write_exchange(path, arrays, labels, dict(record, channels=names),
+                       fluorescence_source=source, provenance=reports)
         return sorted(path.iterdir())
     return write

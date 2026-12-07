@@ -768,8 +768,8 @@ class DesktopWindow(QMainWindow):
         tools_menu.addAction("Preferences…", self.interface.preferences)
         tools_menu.addAction("Restore Default Appearance", self.restore_default_appearance)
         from . import processing_presets, export_profiles, syglass_files
-        tools_menu.addAction("Compare Returned syGlass Mask…", partial(syglass_files.choose_comparison, self))
-        tools_menu.addAction("Open External syGlass Project…", partial(syglass_files.launch, self))
+        tools_menu.addAction("Compare Returned Mask…", partial(syglass_files.choose_comparison, self))
+        tools_menu.addAction("Open External Project…", partial(syglass_files.launch_external_project, self))
         tools_menu.addAction("Save Scientific Export Profile…", partial(export_profiles.dialog, self, True))
         tools_menu.addAction("Preview Scientific Export Profile…", partial(export_profiles.dialog, self, False))
         tools_menu.addAction("Save Scientific Processing Preset…", partial(processing_presets.dialog, self, True))
@@ -1148,11 +1148,14 @@ class DesktopWindow(QMainWindow):
         workspace = self.context_panel.export_page.workspace
         workspace.refresh()
         if key:
-            option = workspace.inventory.options.get(key)
+            option = workspace.current_options().get(key)
             if option:
                 category = option.category
             workspace.selected.add(key)
-            workspace.preset.setCurrentIndex(0)
+            if option:
+                workspace.update_custom_preset()
+            else:
+                workspace.preset.setCurrentIndex(0)
         workspace.set_category(category, key[:2] if key else None, key[2] if key else None)
 
     def _export_marker_intensities(self):
@@ -1325,7 +1328,7 @@ class DesktopWindow(QMainWindow):
             notice = QMessageBox(self)
             notice.setWindowTitle("Returned mask comparison")
             notice.setText(f"{result['changed_voxels']:,} changed voxels · {len(result['added_ids'])} added IDs · "
-                           f"{len(result['removed_ids'])} removed IDs. Confirm orientation and calibration in syGlass.")
+                           f"{len(result['removed_ids'])} removed IDs. Confirm orientation and calibration in the external viewer.")
             notice.setDetailedText(f"Added IDs: {result['added_ids']}\nRemoved IDs: {result['removed_ids']}")
             notice.exec()
             return

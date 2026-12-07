@@ -93,9 +93,9 @@ def test_prepared_exchange_reorders_pixels_and_preserves_reference(inputs, tmp_p
             return True
     prep = Preparation()
     inv = Inventory(state, prep, ImageSettings(source="prepared", order=(1, 0)))
-    key = ("session", owner.session_id, "syglass")
+    key = ("session", owner.session_id, "tiff_exchange")
     folder = capture(select(inv, [key]), tmp_path / "syg").write()
-    exchange = next(folder.rglob("syglass_exchange.json"))
+    exchange = next(folder.rglob("exchange_manifest.json"))
     record = json.loads(exchange.read_text())
     assert record["fluorescence_source"] == "prepared"
     assert [r["channel_index"] for r in record["processing"]] == [1, 0]
@@ -171,10 +171,10 @@ def test_label_width_and_dependency_specific_readiness(inputs, tmp_path, monkeyp
     state.set_segmentation_result(dict(owner.segmentation_result, masks=raw))
     from test_matching_pair import filter_labels
     filter_labels(state, (2**63 + 19,))
-    inv = Inventory(state, settings=ImageSettings(mask_version="raw"), selected=[("session", owner.session_id, "syglass")])
+    inv = Inventory(state, settings=ImageSettings(mask_version="raw"), selected=[("session", owner.session_id, "tiff_exchange")])
     wide = ("session", owner.session_id, "retained")
     assert not inv.options[wide].reason
-    assert "exact-ID" in inv.options["session", owner.session_id, "syglass"].reason
+    assert "exact-ID" in inv.options["session", owner.session_id, "tiff_exchange"].reason
     folder = capture(select(inv, [wide]), tmp_path / "wide").write()
     result = tifffile.imread(next(folder.rglob("*.tif")))
     assert result.dtype == np.uint64 and int(result.max()) == 2**63 + 19
@@ -273,7 +273,7 @@ def test_applied_z_export_uses_saved_correction_after_reopen(project, tmp_path):
 
     owner = state.nuclear_session
     publish(state, owner, window=window)
-    exchange_key = ("session", owner.session_id, "syglass")
+    exchange_key = ("session", owner.session_id, "tiff_exchange")
     window.open_project_export(exchange_key)
     export.representation.setCurrentIndex(export.representation.findData("corrected"))
     assert export.channel_list.count() == 1
@@ -281,7 +281,7 @@ def test_applied_z_export_uses_saved_correction_after_reopen(project, tmp_path):
     assert export.export.isEnabled()
     export.export.click()
     _wait(app, lambda: not window.image_export.busy)
-    manifest = next((tmp_path / "Corrected_syGlass").rglob("syglass_exchange.json"))
+    manifest = next((tmp_path / "Corrected_syGlass").rglob("exchange_manifest.json"))
     exchange = json.loads(manifest.read_text())
     assert exchange["fluorescence_source"] == "corrected"
     assert exchange["processing"][0]["correction"]["gain"] == applied_gain

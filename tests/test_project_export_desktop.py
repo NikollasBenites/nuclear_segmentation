@@ -171,7 +171,7 @@ def test_full_project_package(qapp, tmp_path, monkeypatch):
         choose(workspace.mask_version, "raw")
         choose(workspace.mask_version, "retained")
         choose_source(workspace.sources, ("session", cyto.session_id))
-        click(workspace.output_rows["session", cyto.session_id, "syglass"].check)
+        click(workspace.output_rows["session", cyto.session_id, "tiff_exchange"].check)
         click(workspace.category_buttons[CATEGORIES[1]])
         choose(workspace.image_source, "prepared")
         choose(workspace.dtype, "float32")
@@ -184,7 +184,7 @@ def test_full_project_package(qapp, tmp_path, monkeypatch):
         workspace.selected.update({
             *(("session", ref.session_id, k) for k in ("csv", "pdf", "png", "raw", "edited", "retained", "excluded", "roi")),
             ("session", marker.session_id, "raw"), ("session", cyto.session_id, "measurements"),
-            ("session", cyto.session_id, "syglass"), ("session", other_cyto.session_id, "raw"), ("image", "original", "image"), ("image", "prepared", "image"),
+            ("session", cyto.session_id, "tiff_exchange"), ("session", other_cyto.session_id, "raw"), ("image", "original", "image"), ("image", "prepared", "image"),
             ("association", nn.association_id, "results"), ("association", cyt_pair.association_id, "results"),
             ("association", cyt_pair.association_id, "occupancy"), ("integrated", integrated.association_id, "results"),
             ("association", nn.association_id, "automatic/reference/Matched"),

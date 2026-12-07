@@ -13,7 +13,7 @@ from .core import safe_filename
 from .display_names import participants, role_label
 from .export_controls import CategoryButton, OutputRow
 from .export_images_project import ImageSettings, channels
-from .export_plan import CATEGORIES, PRESETS, capture, plan
+from .export_plan import CATEGORIES, COMPACT, PRESETS, capture, plan
 from .export_sources import Inventory
 from .visual_components import action, note
 
@@ -170,11 +170,11 @@ class ProjectExportPanel(QWidget):
         image_form.addRow(self.prepare)
         outer.addWidget(self.image_controls)
 
-        self.exchange_heading = section_title("syGlass TIFF Exchange")
+        self.exchange_heading = section_title("3D Proofreading TIFF Exchange")
         self.exchange_help = note("Export calibrated fluorescence images and integer segmentation masks for external 3D "
                                   "visualization and proofreading. The package contains visualization Uint16 fluorescence, "
                                   "a Uint16 reference mask on the same calibrated grid, and a manifest. Tools → "
-                                  "Compare Returned syGlass Mask reports differences. Committed geometry is edited "
+                                  "Compare Returned Mask reports differences. Committed geometry is edited "
                                   "through the NuCytoSeg proofreading workflow.")
         outer.addWidget(self.exchange_heading)
         outer.addWidget(self.exchange_help)
@@ -324,7 +324,7 @@ class ProjectExportPanel(QWidget):
         self.orders.pop(source, None)
         self.formats.pop(source, None)
         if confirmed.exports:
-            self.preset.setCurrentIndex(0)
+            self.update_custom_preset()
         self.refresh()
         if confirmed.exports:
             self.message.setText(f"Removed {len(confirmed.exports)} export selections tied to “{confirmed.name}”.")
@@ -465,8 +465,14 @@ class ProjectExportPanel(QWidget):
     def source_scope(self):
         return self.category, self.mask_groups.currentRow() if self.category == MASKS else None
 
+    def current_options(self):
+        if self.preset.currentText() == COMPACT:
+            from .compact_export import options
+            return options(self.inventory, self.selected)
+        return self.inventory.options
+
     def category_options(self):
-        options = [o for o in self.inventory.options.values() if o.category == self.category]
+        options = [o for o in self.current_options().values() if o.category == self.category]
         if self.category != MASKS:
             return options
         group = self.mask_groups.currentRow()
@@ -600,22 +606,33 @@ class ProjectExportPanel(QWidget):
         self.empty_outputs.setText("No outputs are listed for this source and configuration.")
         self.empty_outputs.setVisible(not keys)
 
+    def update_custom_preset(self):
+        if self.preset.currentText() != COMPACT:
+            self.preset.setCurrentIndex(0)
+
     def toggle(self, key, checked):
         (self.selected.add if checked else self.selected.discard)(key)
-        self.preset.setCurrentIndex(0)
+        self.update_custom_preset()
         self.refresh()
 
     def bulk_select(self, select):
         if select:
-            self.selected.update(key for key in self.output_rows if not self.inventory.options[key].reason)
+            options = self.current_options()
+            self.selected.update(key for key in self.output_rows if not options[key].reason)
         else:
             self.selected.difference_update(self.output_rows)
-        self.preset.setCurrentIndex(0)
+        self.update_custom_preset()
         self.refresh()
 
     def use_preset(self, *args):
         preset = self.preset.currentText()
-        if preset == PRESETS[0]:
+        if preset == PRESETS[0] or self.inventory is None:
+            self.refresh()
+            return
+        if preset == COMPACT:
+            from .compact_export import preset_keys
+            self.selected = preset_keys(self.inventory)
+            self.refresh()
             return
         categories = {PRESETS[1]: CATEGORIES[:1], PRESETS[2]: CATEGORIES[3:], PRESETS[3]: CATEGORIES[1:2],
                       PRESETS[4]: CATEGORIES[2:3], PRESETS[5]: CATEGORIES}[preset]
@@ -627,13 +644,16 @@ class ProjectExportPanel(QWidget):
 
     def remove_unavailable(self):
         self.selected.difference_update(i.option.key for i in self.preview.items if i.option.reason)
-        self.preset.setCurrentIndex(0)
+        self.update_custom_preset()
         self.refresh()
 
     def update_preview(self, *args):
         if self.inventory is None:
             return
         inv = self.inventory
+        compact = self.preset.currentText() == COMPACT
+        self.simple.setEnabled(not compact)
+        self.simple.setToolTip("Compact Scientific Export uses its own folder layout." if compact else "")
         try:
             self.preview = plan(inv.options, self.selected, inv.project, inv.record, simple=self.simple.isChecked(),
                                 preset=self.preset.currentText(), skip_empty=self.skip_empty.isChecked())
@@ -646,7 +666,8 @@ class ProjectExportPanel(QWidget):
             self.remove.hide()
             return
         pending = sum(bool(i.option.reason) for i in self.preview.items)
-        sources = {i.option.key[:2]: i.option.owner for i in self.preview.items}
+        selections = [i for i in self.preview.items if i.option.key[0] != "project"]
+        sources = {i.option.key[:2]: i.option.owner for i in selections}
         self.tree.clear()
         nodes = {}
         def node(path):
@@ -701,7 +722,7 @@ class ProjectExportPanel(QWidget):
         count = f"at least {len(paths)}" if dynamic else str(len(paths))
         self.summary.setText(f"{len(self.selected)} outputs · {len(sources)} sources · {pending} pending"
                              f" · {count} planned files\n{destination.name}")
-        breakdown = Counter(i.option.category for i in self.preview.items)
+        breakdown = Counter(i.option.category for i in selections)
         for category, button in self.category_buttons.items():
             button.set_count(breakdown[category])
         self.summary.setToolTip("\n".join([str(destination), *(f"{c}: {breakdown[c]} outputs"
@@ -756,7 +777,7 @@ class ProjectExportPanel(QWidget):
         from .image_export_workspace import ImageExportWorker
         worker = ImageExportWorker(lambda: job.write(worker.progress.emit))
         worker.progress.connect(self.message.setText)
-        rows = [row for _, items, _, _ in job.jobs for row in items]
+        rows = [row for _, items, _, _ in job.jobs for row in items if row["source"][0] != "project"]
         w.image_export._start(worker, {"project_export": True, "sources": len({tuple(r["source"]) for r in rows}),
                                      "outputs": len(rows), "skipped": len(job.skipped)})
         self.setEnabled(False)

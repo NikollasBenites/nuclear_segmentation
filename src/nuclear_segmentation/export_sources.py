@@ -19,6 +19,7 @@ from .filtering import calculate_perinuclear_filter_keep
 from .geometry_edit import effective_masks, retained_geometry
 from .matching_pair import check_population, matching_grid, validate_retained_labels
 from .normalization import mask_digest
+from .syglass_files import EXCHANGE_KEY, EXCHANGE_TITLE, FILES as EXCHANGE_FILES, exchange_key
 
 RESULTS, IMAGES, MASKS, EXCHANGE = CATEGORIES
 SCI, FLUO, SEG, ASSOC, ROI, QC, REPORT, EXTERNAL = map(Path, (
@@ -69,20 +70,26 @@ def _measurements(owner):
 
 
 def _scientific(state, owner, outputs, filtering):
-    from .image_export_workspace import scientific_namespace, _write_scientific_package, _validate_scientific_tiffs
+    from .image_export_workspace import _write_scientific_package, _validate_scientific_tiffs
+    namespace = _scientific_inputs(state, owner, outputs, filtering)
+    _validate_scientific_tiffs(namespace)
+    def write(path):
+        namespace["desktop_export"]["destination"] = path
+        _write_scientific_package(namespace, planned=True)
+        return sorted(path.iterdir())
+    return write
+
+
+def _scientific_inputs(state, owner, outputs, filtering):
+    from .image_export_workspace import scientific_namespace
     if filtering is not None and state.active_session is owner:
         filtering.validate_roi_layer()
         if (filtering.panel.filter_settings() != owner.filtering_result["settings"] or
                 not np.array_equal(owner.scientific_roi, np.asarray(filtering.roi_layer.data) > 0)):
             raise ValueError("Apply the current filters and review the scientific ROI.")
     namespace = scientific_namespace(state, owner, None, outputs)
-    _validate_scientific_tiffs(namespace)
     namespace["mntb_roi"] = namespace["mntb_roi"].copy()
-    def write(path):
-        namespace["desktop_export"]["destination"] = path
-        _write_scientific_package(namespace, planned=True)
-        return sorted(path.iterdir())
-    return write
+    return namespace
 
 
 def _compartments(state, owner, target=None):
@@ -129,12 +136,14 @@ class Inventory:
         self.filtering = filtering
         self.orders = orders or {}
         self.formats = formats or {}
-        self.selected = set(selected)
+        self.selected = {(kind, owner, exchange_key(output) if kind == "session" else output)
+                         for kind, owner, output in selected}
         self.grid = matching_grid(state)
         self.project = str(state.session_revision().project_id)
         self.record = {}
         self.options = OutputCatalog()
         self.options.refresh = self.refresh_plan
+        self.options.inventory = self
         self.representations = ["original", "prepared", "corrected"]
         if self.grid is None:
             return
@@ -168,9 +177,10 @@ class Inventory:
             self.integrated(selection)
 
     def refresh_plan(self, confirmed):
+        selected = [i.option.key for i in confirmed.items if i.option.key[0] != "project"]
         latest = Inventory(self.state, self.prep, self.settings, filtering=self.filtering,
-                           orders=self.orders, formats=self.formats, selected=[i.option.key for i in confirmed.items])
-        return plan(latest.options, [i.option.key for i in confirmed.items], latest.project, latest.record,
+                           orders=self.orders, formats=self.formats, selected=selected)
+        return plan(latest.options, selected, latest.project, latest.record,
                     simple=confirmed.simple, preset=confirmed.preset, skip_empty=confirmed.skip_empty)
 
     def add(self, key, *args, **kwargs):
@@ -378,15 +388,14 @@ class Inventory:
                 record = dict(self.record, source=self.grid.source_path, series=self.grid.series_index, time=self.grid.time_index,
                               label_sources={owner.scientific_role: data})
                 bind = partial(exchange_writer, inputs, array, record, source)
-                if ("session", owner.session_id, "syglass") in self.selected:
+                if ("session", owner.session_id, EXCHANGE_KEY) in self.selected:
                     bind()
         except (ValueError, KeyError) as error:
             reason = reason or str(error)
-        self.add(("session", owner.session_id, "syglass"), session_label(self.state, owner), EXCHANGE, "syGlass TIFF exchange",
+        self.add(("session", owner.session_id, EXCHANGE_KEY), session_label(self.state, owner), EXCHANGE, EXCHANGE_TITLE,
                  "Export calibrated fluorescence and integer segmentation masks for external 3D visualization and proofreading.",
-                 EXTERNAL / "syGlass", name + "_syglass", reason, data, revision, bind,
-                 recovery, recovery_owner=recovery_owner, files=("syglass_fluorescence.ome.tif",
-                 "syglass_fluorescence.ome.tif.json", "syglass_reference_mask.tif", "syglass_exchange.json"), bundle=True)
+                 EXTERNAL / "TIFF_Exchange", name, reason, data, revision, bind,
+                 recovery, recovery_owner=recovery_owner, files=EXCHANGE_FILES, bundle=True)
 
     def association(self, pair, modality):
         state = self.state

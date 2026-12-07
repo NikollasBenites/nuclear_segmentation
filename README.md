@@ -29,8 +29,8 @@ In **Segmentation → Cellpose Model**, type part of a model name to search, ope
 - Restore the tools, results or context panel with its arrow below the viewer. Each panel has one on-screen arrow. The View menu and keyboard shortcuts operate the same controls. Collapsing the Layers section keeps its header aligned with the other viewer tools and preserves each layer’s visibility. Focus Mode restores the preceding workspace. [Compact sidebar and project controls](docs/phase-3/compact-viewer-tools.png)
 - In **Quantification**, accept the nuclear counting ROI in **Mask Review → ROI & Counting**, then open **Inspect counting volume**. Navigate three calibrated sections or enable the 3D overview. Inspect compartment measurements for retained nuclear marker intensities and, after selecting a compatible measured pair, cytoplasmic volume fraction.
 - Under **Tools**, save a processing preset or export profile as JSON. Preview the changes before applying them. The processing preset supplies pending controls for an explicitly executed analysis.
-- Use **File → Save Portable Project Copy** to copy the acquisition and checkpoint together. Move the entire new folder. Scientific Export can write exact-ID masks, original and prepared fluorescence, reviewed association/quantification outputs and NGFF 0.4 pyramids. Install the existing `zarr` extra for NGFF. Use **syGlass TIFF exchange** and **Tools → Compare Returned syGlass Mask** to inspect an external proofreading result.
-- Cytoplasmic object density and marker-positive fraction await agreed scientific definitions. Pyramids serve as read-only references during full-resolution proofreading. The syGlass workflow exchanges files with a separately installed application.
+- Use **File → Save Portable Project Copy** to copy the acquisition and checkpoint together. Move the entire new folder. Scientific Export can write exact-ID masks, original and prepared fluorescence, reviewed association/quantification outputs and NGFF 0.4 pyramids. Install the existing `zarr` extra for NGFF. Use **3D Proofreading TIFF Exchange** and **Tools → Compare Returned Mask** to inspect an external proofreading result.
+- Choose **Compact Scientific Export** in the Project Export Workspace for a density overview, per-session scientific tables and masks, a combined PDF and an offline index. Matched-object density counts distinct accepted cytoplasmic masks per reference sampling volume. [Project export guide](docs/project-export.md#compact-scientific-export)
 
 [Phase 3 completion report and screenshots](PHASE_3_INTEGRATION.md) · [Consolidated macOS and Windows checklists](PHASE_3_NATIVE_VALIDATION.md) · [Phase 3A implementation](PHASE_3A_IMPLEMENTATION.md) · [Phase 3 roadmap](PHASE_3_UX_ROADMAP.md)
 
@@ -343,7 +343,7 @@ Exports include `manual_mask_review.csv` (one row per original mask, decision,
 reason, automatic criteria, boundary exclusions, and final retained state).
 `all_mask_properties.csv` includes the review fields, and
 `analysis_config.json` stores decisions plus a fingerprint of raw label geometry.
-`filtered_masks_syglass.tif` reflects the final reviewed selection without
+`retained_masks.tif` reflects the final reviewed selection without
 renumbering IDs. Raw masks remain unchanged. Morphology and intensity failure
 columns report automatic criteria even when a manual Keep overrides them.
 

@@ -3,6 +3,9 @@ from datetime import datetime
 from pathlib import Path
 import textwrap
 
+import numpy as np
+import pandas as pd
+
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
@@ -15,6 +18,72 @@ SCIENTIFIC_OUTPUTS = {
 }
 
 # Export-folder review patch: only the folder name changes; sample metadata is preserved.
+def object_results(filter_properties, final_keep, settings, individual_marker_keep, combined_perinuclear_keep):
+    """Add the legacy scientific exclusion and threshold columns to published measurements."""
+    from nuclear_segmentation.core import safe_key
+
+    mask_results = filter_properties.copy()
+    mask_results["retained"] = final_keep.astype(bool)
+    mask_results["excluded_by_final_filter"] = (~final_keep).astype(bool)
+    mask_results["fails_volume_filter"] = (
+        mask_results["volume_um3"] < settings["minimum_volume_um3"]
+    )
+    mask_results["fails_sphericity_filter"] = (
+        mask_results["sphericity"] < settings["minimum_sphericity"]
+    ) | mask_results["sphericity"].isna()
+    for marker_name, marker_keep in individual_marker_keep.items():
+        mask_results[
+            f"fails_perinuclear_{safe_key(marker_name).lower()}"
+        ] = (~marker_keep).astype(bool)
+    mask_results["fails_perinuclear_combination"] = (
+        ~combined_perinuclear_keep
+    ).astype(bool)
+
+    reason_columns = {
+        "excluded_manually": "manual exclusion",
+        "excluded_by_sampling_roi": "outside sampling ROI or Z range",
+        "fails_volume_filter": "physical volume",
+        "fails_sphericity_filter": "sphericity",
+        "fails_perinuclear_combination": "perinuclear marker association",
+        "excluded_by_z_guard": "physical Z guard",
+    }
+    for name, intensity_filter in settings["intensity_filters"].items():
+        reason_column = f"fails_intensity_filter_{safe_key(name)}"
+        mask_results[reason_column] = ~mask_results[
+            intensity_filter["column"]
+        ].between(
+            intensity_filter["minimum"],
+            intensity_filter["maximum"],
+            inclusive="both",
+        )
+        reason_columns[reason_column] = f"{name} nuclear intensity"
+
+
+    def describe_exclusion(row):
+        if bool(row["retained"]):
+            return "retained"
+        reasons = [
+            description
+            for column, description in reason_columns.items()
+            if bool(row.get(column, False))
+        ]
+        return "; ".join(reasons) if reasons else "excluded by combined rule"
+
+
+    mask_results["exclusion_reasons"] = pd.Series(
+        (describe_exclusion(row) for _, row in mask_results.iterrows()), index=mask_results.index, dtype=str
+    )
+    return mask_results, reason_columns
+
+
+def sampling_by_z(roi_plane_counts, spacing, effective_planes):
+    return pd.DataFrame({
+        "z_index": np.arange(len(roi_plane_counts)), "roi_voxels": roi_plane_counts,
+        "area_um2": np.asarray(roi_plane_counts) * spacing[1] * spacing[2],
+        "included_in_density": effective_planes,
+    })
+
+
 def _report_value(value, unit=""):
     return "N/A" if value is None else f"{value:,.6g}{unit}"
 
@@ -225,7 +294,9 @@ def _choose_export_destination(parent_window, sample, file_dialog=None):
 _reviewed_export_destination = None
 desktop_export = globals().get("desktop_export")
 if desktop_export is not None:
-    sample_name = safe_filename(CUSTOM_SAMPLE_NAME or DEFAULT_INPUT.stem)
+    sample_name = CUSTOM_SAMPLE_NAME or DEFAULT_INPUT.stem
+    if not desktop_export.get("compact_report"):
+        sample_name = safe_filename(sample_name)
     _reviewed_export_destination = desktop_export["destination"]
     settings = desktop_export["settings"]
     final_keep = current_keep
@@ -258,15 +329,17 @@ if _reviewed_export_destination is not None:
     output_parent = sample_export_directory.parent
     selected_output_folder = str(output_parent)
     # Create only after live-state validation; never overwrite an existing folder.
-    sample_export_directory.mkdir(parents=False, exist_ok=False)
-    export_directory_created = True
+    compact_report = desktop_export.get("compact_report") if desktop_export is not None else None
+    if compact_report is None:
+        sample_export_directory.mkdir(parents=False, exist_ok=False)
+        export_directory_created = True
 
     combined_perinuclear_keep = calculate_perinuclear_filter_keep(settings)
     raw_mask_path = sample_export_directory / "cellpose_raw_masks.tif"
     combined_marker_mask_path = (
         sample_export_directory / "perinuclear_marker_associated_dapi_nuclei.tif"
     )
-    filtered_mask_path = sample_export_directory / "filtered_masks_syglass.tif"
+    filtered_mask_path = sample_export_directory / "retained_masks.tif"
     all_masks_csv_path = sample_export_directory / "all_mask_properties.csv"
     retained_csv_path = sample_export_directory / "retained_mask_properties.csv"
     excluded_csv_path = sample_export_directory / "excluded_mask_properties.csv"
@@ -307,55 +380,9 @@ if _reviewed_export_destination is not None:
             marker_path = sample_export_directory / f"{safe_filename(marker_name)}_associated_dapi_nuclei.tif"
             calibrated_label_tiff(marker_path, marker_masks, VOXEL_SPACING_UM, require_uint16=True)
 
-    mask_results = filter_properties.copy()
-    mask_results["retained"] = final_keep.astype(bool)
-    mask_results["excluded_by_final_filter"] = (~final_keep).astype(bool)
-    mask_results["fails_volume_filter"] = (
-        mask_results["volume_um3"] < settings["minimum_volume_um3"]
+    mask_results, reason_columns = object_results(
+        filter_properties, final_keep, settings, individual_marker_keep, combined_perinuclear_keep
     )
-    mask_results["fails_sphericity_filter"] = (
-        mask_results["sphericity"] < settings["minimum_sphericity"]
-    ) | mask_results["sphericity"].isna()
-    for marker_name, marker_keep in individual_marker_keep.items():
-        mask_results[
-            f"fails_perinuclear_{safe_key(marker_name).lower()}"
-        ] = (~marker_keep).astype(bool)
-    mask_results["fails_perinuclear_combination"] = (
-        ~combined_perinuclear_keep
-    ).astype(bool)
-
-    reason_columns = {
-        "excluded_manually": "manual exclusion",
-        "excluded_by_sampling_roi": "outside sampling ROI or Z range",
-        "fails_volume_filter": "physical volume",
-        "fails_sphericity_filter": "sphericity",
-        "fails_perinuclear_combination": "perinuclear marker association",
-        "excluded_by_z_guard": "physical Z guard",
-    }
-    for name, intensity_filter in settings["intensity_filters"].items():
-        reason_column = f"fails_intensity_filter_{safe_key(name)}"
-        mask_results[reason_column] = ~mask_results[
-            intensity_filter["column"]
-        ].between(
-            intensity_filter["minimum"],
-            intensity_filter["maximum"],
-            inclusive="both",
-        )
-        reason_columns[reason_column] = f"{name} nuclear intensity"
-
-
-    def describe_exclusion(row):
-        if bool(row["retained"]):
-            return "retained"
-        reasons = [
-            description
-            for column, description in reason_columns.items()
-            if bool(row[column])
-        ]
-        return "; ".join(reasons) if reasons else "excluded by combined rule"
-
-
-    mask_results["exclusion_reasons"] = mask_results.apply(describe_exclusion, axis=1)
     retained_results = mask_results.loc[mask_results["retained"]].copy()
     excluded_results = mask_results.loc[~mask_results["retained"]].copy()
     guard_results = mask_results.loc[mask_results["excluded_by_z_guard"]].copy()
@@ -516,7 +543,8 @@ if _reviewed_export_destination is not None:
             "With no active marker filters, combined_marker_associated_nuclei in analysis_summary.csv "
             "retains the legacy count of masks passing the empty filter. Marker association is unavailable."
         )
-    config_json_path.write_text(json.dumps(configuration, indent=2), encoding="utf-8")
+    if compact_report is None:
+        config_json_path.write_text(json.dumps(configuration, indent=2), encoding="utf-8")
 
     if "csv" in outputs:
         mask_results.reset_index().to_csv(all_masks_csv_path, index=False)
@@ -599,11 +627,9 @@ if _reviewed_export_destination is not None:
         pd.DataFrame([{**density_summary, "roi_source": roi_source}]).to_csv(
             sample_export_directory / "mntb_density_summary.csv", index=False
         )
-        pd.DataFrame({
-            "z_index": np.arange(masks.shape[0]), "roi_voxels": roi_plane_counts,
-            "area_um2": roi_plane_counts * VOXEL_SPACING_UM[1] * VOXEL_SPACING_UM[2],
-            "included_in_density": effective_planes,
-        }).to_csv(sample_export_directory / "mntb_roi_by_z.csv", index=False)
+        sampling_by_z(roi_plane_counts, VOXEL_SPACING_UM, effective_planes).to_csv(
+            sample_export_directory / "mntb_roi_by_z.csv", index=False
+        )
         (sample_export_directory / "mntb_density_summary.txt").write_text(
             "\n".join(f"{key}: {value}" for key, value in density_summary.items()), encoding="utf-8"
         )
@@ -720,7 +746,14 @@ if _reviewed_export_destination is not None:
         if "png" in outputs:
             for figure, path in figures:
                 figure.savefig(path, dpi=300, bbox_inches="tight")
-        if "pdf" in outputs:
+        if compact_report is not None:
+            pdf, session_name, provenance = compact_report
+            provenance.update(analysis_config=configuration, analysis_summary=summary,
+                              filter_settings_rows=filter_rows, report_sections=report_sections)
+            _write_summary_pages(pdf, [(session_name, []), *report_sections])
+            for figure, _ in figures:
+                pdf.savefig(figure, bbox_inches="tight")
+        elif "pdf" in outputs:
             with PdfPages(report_path) as pdf:
                 metadata = pdf.infodict()
                 metadata["Title"] = "NuCytoSeg scientific analysis report"

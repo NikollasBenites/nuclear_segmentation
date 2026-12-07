@@ -276,7 +276,7 @@ class ImageExportPanel(QWidget):
         self.format_combo.addItem("OME-TIFF", "ome")
         self.format_combo.addItem("ImageJ TIFF", "imagej")
         self.pixel_type_combo = QComboBox()
-        self.pixel_type_combo.addItem("Uint16 — SyGlass/proofreading", "uint16")
+        self.pixel_type_combo.addItem("Uint16 — 3D proofreading", "uint16")
         self.pixel_type_combo.addItem("Float32 — prepared intensity scale", "float32")
         fit_combo_text(self.format_combo)
         fit_combo_text(self.pixel_type_combo)

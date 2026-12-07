@@ -8,6 +8,9 @@ Select the **nuclear session used for Matching**, accept its scientific ROI, and
 | Automatic matched | Nuclei classified MATCH with an accepted cytoplasmic target. AMBIGUOUS and NO_MATCH are reported separately. |
 | Reviewed matched | Nuclei with an explicit, compatible Matched decision. Unmatched, Uncertain, Not Reviewed and Requires Review each have their own count. |
 | Matched fraction | Matched nuclei in the indicated analysis divided by all eligible nuclei. An empty denominator yields an undefined fraction. |
+| Unique matched cytoplasmic masks | Distinct accepted cytoplasmic target IDs per evidence view. The reviewed view uses current explicit Matched decisions. |
+| Matched cytoplasmic mask density | Distinct matched target IDs divided by the same measured reference volume, in masks/mm³. |
+| Review coverage | Eligible nuclei with current explicit decisions divided by all eligible reference nuclei. |
 | Matched density | Matched nuclei in the indicated analysis divided by the published positive effective nuclear sampling volume in mm³. An empty eligible population yields zero density. |
 | Multiple associations | Distinct retained cytoplasmic objects with two or more accepted automatic links, or two or more compatible manual Matched links, counted separately. Each matched nucleus contributes once to its corresponding density. |
 

@@ -23,6 +23,8 @@ def test_independent_metrics_with_large_ids_and_partial_review():
     values = matched.metrics(result, iter(outcomes), 0.25)
     assert values["reviewed_matched_nuclei_per_mm3"] == 8
     assert values["reviewed_multiple_objects"] == 1
+    assert values["reviewed_matched_cytoplasmic_objects_per_mm3"] == 4
+    assert values["explicit_reviewed_nuclei"] == 2
     assert values["eligible_nuclei"] == 6 and values["reviewed_matched_fraction"] == 2 / 6
     assert values["manual_counts"]["Requires Review"] == 4
 
@@ -113,6 +115,8 @@ def test_empty_eligible_population_preserves_density_units():
     assert (
         totals["reviewed_matched_nuclei_per_mm3"] == 0
         and totals["automatic_matched_nuclei_per_mm3"] == 0
+        and totals["automatic_matched_cytoplasmic_objects_per_mm3"] == 0
+        and totals["reviewed_matched_cytoplasmic_objects_per_mm3"] == 0
     )
     with pytest.raises(ValueError):
         matched.metrics(result, [], 0)

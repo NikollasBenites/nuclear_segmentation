@@ -23,7 +23,7 @@ def scientific_files(kind, state, session):
     elif kind == "pdf":
         files.append("analysis_report.pdf")
     elif kind == "tiff":
-        files.extend(("cellpose_raw_masks.tif", "filtered_masks_syglass.tif", "mntb_roi.tif"))
+        files.extend(("cellpose_raw_masks.tif", "retained_masks.tif", "mntb_roi.tif"))
         if markers:
             files.append("perinuclear_marker_associated_dapi_nuclei.tif")
             files.extend(safe_filename(m) + "_associated_dapi_nuclei.tif" for m in markers)
