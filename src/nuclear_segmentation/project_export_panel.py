@@ -384,7 +384,11 @@ class ProjectExportPanel(QWidget):
         self.inventory = Inventory(state, w.image_preparation, settings, filtering=w.filtering, orders=self.orders, formats=self.formats, selected=self.selected)
         self.fill_representations(self.image_source, image)
         self.fill_representations(self.representation, exchange)
-        available = channels(state, w.image_preparation, source) if self.inventory.grid else {}
+        try:
+            available = channels(state, w.image_preparation, source) if self.inventory.grid else {}
+        except ValueError:
+            # The inventory already carries the specific validation message.
+            available = {}
         order = self.orders.get(source, list(available))
         channel = self.channel_list.currentItem()
         current_index = channel.data(USER) if channel else None
@@ -403,7 +407,8 @@ class ProjectExportPanel(QWidget):
                     self.channel_list.setCurrentItem(item)
         option = self.inventory.options.get(("image", source, "image"))
         if option:
-            readiness = ("Channels available on the working grid" if available else "No current channels")
+            readiness = ("Channels available on the working grid" if available
+                         else option.reason or "No current channels")
             if self.category == IMAGES:
                 readiness = option.reason or "Ready with the selected channels"
             self.image_details.setText(f"{option.description}\n{readiness}")

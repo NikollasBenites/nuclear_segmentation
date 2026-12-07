@@ -717,29 +717,29 @@ class ProjectState(QObject):
         return None
 
     def published_z_volumes(self):
-        """Applied channel arrays already in memory, without reconstructing checkpoint gains."""
-        return {i: a for i, a in self._measurement_volumes.items() if i in self.z_correction_applied}
+        """Return applied fluorescence on the working grid, including restored corrections."""
+        return {channel.index: self._applied_z_volume(channel) for channel in self.channels
+                if channel.index in self.z_correction_applied}
+
+    def _applied_z_volume(self, channel):
+        index = channel.index
+        if index not in self._measurement_volumes:
+            source = self.working_dataset.data_czyx[index]
+            gains = np.asarray(self.z_correction_reports[index].get("gain"), dtype=np.float32)
+            if gains.shape != (len(source),) or not np.isfinite(gains).all() or (gains <= 0).any():
+                raise ValueError(f"Missing or invalid saved Z gains for {channel.name}.")
+            pixels = source.astype(np.float32, copy=True)
+            pixels *= gains[:, None, None]
+            if not np.isfinite(pixels).all():
+                raise ValueError(f"Invalid corrected intensities for {channel.name}.")
+            pixels.setflags(write=False)
+            self._measurement_volumes[index] = pixels
+        return self._measurement_volumes[index]
 
     def corrected_measurement_volumes(self):
         """Reuse applied scientific pixels. Older checkpoints can carry just the plane gains."""
-        volumes = {}
-        for channel in self.channels:
-            index = channel.index
-            if index not in self.z_correction_applied or not self.z_correction_options[index]["measurement"]:
-                continue
-            if index not in self._measurement_volumes:
-                source = self.working_dataset.data_czyx[index]
-                gains = np.asarray(self.z_correction_reports[index].get("gain"), dtype=np.float32)
-                if gains.shape != (len(source),) or not np.isfinite(gains).all() or (gains <= 0).any():
-                    raise ValueError(f"Missing or invalid saved Z gains for {channel.name}.")
-                pixels = source.astype(np.float32, copy=True)
-                pixels *= gains[:, None, None]
-                if not np.isfinite(pixels).all():
-                    raise ValueError(f"Invalid corrected intensities for {channel.name}.")
-                pixels.setflags(write=False)
-                self._measurement_volumes[index] = pixels
-            volumes[channel.name] = self._measurement_volumes[index]
-        return volumes
+        return {channel.name: self._applied_z_volume(channel) for channel in self.channels
+                if channel.index in self.z_correction_applied and self.z_correction_options[channel.index]["measurement"]}
 
     def apply_z_corrections(self, channel_indexes) -> None:
         indexes = {int(index) for index in channel_indexes}

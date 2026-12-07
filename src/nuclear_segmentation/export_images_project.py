@@ -47,6 +47,8 @@ def channels(state, prep, representation):
 
 def image_inputs(state, prep, source, order, grid):
     available = channels(state, prep, source)
+    if source == "corrected" and not available:
+        raise ValueError("Apply a Z correction in Preprocessing to export corrected channels.")
     indexes = tuple(available) if order is None else order
     if not indexes or len(set(indexes)) != len(indexes) or any(i not in available for i in indexes):
         raise ValueError("Select available channels or prepare the requested fluorescence.")

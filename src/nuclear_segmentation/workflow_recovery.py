@@ -5,7 +5,7 @@ from qtpy.QtCore import QSignalBlocker, Qt
 from qtpy.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from . import matched_quantification
-from .analysis_objectives import ASSOCIATION_ANALYSIS
+from .association_management import find as find_association
 from .display_names import association_label, participants, role_label, session_label
 from .collapsible_section import CollapsibleSection
 from .matching_navigation import SpatialView
@@ -57,15 +57,15 @@ class Origin:
 def reveal(widget):
     """Expand nested disclosures before scrolling and focusing the actual control."""
     parent = widget.parentWidget()
-    scroll = None
+    scroll_areas = []
     while parent is not None:
         if isinstance(parent, CollapsibleSection):
             parent.set_expanded(True)
-        if isinstance(parent, QScrollArea) and scroll is None:
-            scroll = parent
+        if isinstance(parent, QScrollArea):
+            scroll_areas.append(parent)
         parent = parent.parentWidget()
     widget.setFocus(Qt.FocusReason.OtherFocusReason)
-    if scroll:
+    for scroll in scroll_areas:
         scroll.ensureWidgetVisible(widget, 4, 8)
 
 
@@ -210,8 +210,9 @@ class WorkflowRecovery:
 
     def action_label(self, item):
         if item.action == "pair":
-            multi = (item.export_source[0] == "integrated" if item.export_source else self.state.multi.modality)
-            if multi:
+            if item.export_source and item.export_source[0] in {"association", "integrated"}:
+                return "Open Automatic Matching"
+            if self.state.multi.modality:
                 return "Open Association Setup"
         return LABELS[item.action]
 
@@ -499,9 +500,7 @@ class WorkflowRecovery:
         elif s.matching_pair.selected_pair_ids != owners or self.selection()[2] != origin.association:
             return
         self.origin = None
-        s.nuclear_pairs.modality, s.multi.modality = mode == 1, mode == 2
-        w.interface.set_mode(ASSOCIATION_ANALYSIS)
-        w.set_workflow(origin.stage, transfer_inspection=False)
+        w.show_association_stage(mode, origin.stage)
         if origin.subpage:
             w.navigation.set_subpage(origin.subpage, emit=True)
         self.pending_selection = origin
@@ -583,6 +582,19 @@ class WorkflowRecovery:
             controller = self.window.nuclear_panel if self.state.nuclear_pairs.modality else self.window.matching_display
             controller.execution.start()
 
+    def reveal_matching_action(self, mode):
+        w = self.window
+        w.toggle_context_action.setChecked(True)
+        if mode == 2:
+            reveal(w.multi_panel.run)
+        elif mode == 1:
+            panel = w.nuclear_panel
+            reveal(panel.run if panel.run.isEnabled() else panel.selectors["target"])
+        else:
+            panel = w.context_panel.matching_page
+            _, field, _ = panel.threshold_input()
+            reveal(field or panel.run)
+
     def execute(self, scope, item):
         if not self.available() or scope != self.scope() or item not in self.requirements():
             return
@@ -595,41 +607,51 @@ class WorkflowRecovery:
             if (w.navigation.current_workflow == "export" and w.navigation.current_subpage == "scientific_results"
                     and action != "outputs"):
                 self.export_origin = (s.session_revision().project_id, s.active_session_id, w.interface.mode, self.selection())
-                if item.export_source and action == "pair":
-                    kind, identity = item.export_source
-                    if kind == "integrated":
-                        record = next((r for r in s.multi.records.values() if r.association_id == identity), None)
-                        if record is None:
-                            return
+                if item.export_source and item.export_source[0] in {"association", "integrated"} and action == "pair":
+                    try:
+                        mode, _, record = find_association(s, item.export_source[1])
+                    except ValueError:
+                        return
+                    if mode == 2:
                         s.multi.select(record.reference, record.targets)
-                        mode = 2
                     else:
-                        pairs = (*s.nuclear_pairs.records.values(), *s.multi.cytoplasmic.values())
-                        record = next((r for r in pairs if r.association_id == identity), None)
-                        if record is None or any(k not in s.sessions for k in record.sessions):
+                        if any(k not in s.sessions for k in record.sessions):
                             return
-                        mode = s.multi.open_component(*record.sessions)
-                    s.multi.modality, s.nuclear_pairs.modality = mode == 2, mode == 1
+                        s.multi.open_component(*record.sessions)
+                    w.show_association_stage(mode, "matching")
+                    self.reveal_matching_action(mode)
+                    return
 
             if action in {"image", "project"}:
                 (w.open_image_dialog if action == "image" else w.open_project)()
                 return
             if action == "component_settings":
-                w.set_workflow("matching")
                 w.multi_panel.open_pair("matching", target=item.owner)
+                self.reveal_matching_action(0)
                 return
             if action == "match_settings":
                 w.set_workflow("matching")
-                w.context_panel.matching_page.sections["automatic"].set_expanded(True)
+                self.reveal_matching_action(0)
                 return
             if action == "outputs":
                 workspace = w.context_panel.export_page.workspace
+                w.toggle_context_action.setChecked(True)
                 reveal(workspace.category_buttons[workspace.category])
                 return
             if action in {"pair", "review", "components", "match"}:
+                w.toggle_context_action.setChecked(True)
                 w.set_workflow({"pair": "pair_selection", "review": "association_review"}.get(action, "matching"))
                 if action in {"match", "components"}:
                     self.run_association(action)
+                elif action == "pair":
+                    mode, owners, _ = self.selection()
+                    if mode == 2:
+                        setup = w.multi_panel.setup
+                        reveal(setup.open_mode if setup.open_mode.isChecked() else setup.new_mode)
+                    else:
+                        selectors = w.nuclear_panel.selectors if mode else w.context_panel.matching_page.selectors
+                        side = next((i for i, owner in enumerate(owners) if not owner or owner == item.owner), 1)
+                        reveal(tuple(selectors.values())[side])
                 return
             view = SpatialView.capture(w.embedding.viewer)
             if action not in {"activate", "prepare"}:
@@ -677,7 +699,15 @@ class WorkflowRecovery:
             elif action == "normalize":
                 reveal(w.context_panel.preprocessing_page.normalization_calculate_button)
             elif action == "z":
-                reveal(w.context_panel.preprocessing_page.z_correction_panel.calculate_button)
+                panel = w.context_panel.preprocessing_page.z_correction_panel
+                apply_ready = item.export_source and panel.apply_button.isEnabled()
+                reveal(panel.apply_button if apply_ready else panel.calculate_button)
+            elif action == "segment":
+                reveal(w.context_panel.segmentation_page.execute_button)
+            elif action == "segmentation_inputs":
+                section = w.context_panel.segmentation_page.input_section
+                section.set_expanded(True)
+                reveal(section.header)
             elif action == "measure":
                 w.filtering.calculate()
             view.restore(w.embedding.viewer)

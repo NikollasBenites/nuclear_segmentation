@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .display_names import session_label, session_details
+from math import isfinite
 from weakref import ref
 
 import numpy as np
@@ -165,6 +166,15 @@ class MatchingPanel(QWidget):
         self.custom_advanced.setText("Custom advanced settings active")
         self.custom_advanced.setToolTip("Expand Scientific matching thresholds to inspect the next run settings.")
         self.custom_advanced.hide()
+        automatic = self._section(root, "automatic", "Scientific matching thresholds")
+        self.total_minimum = self._fraction(automatic, "Minimum total overlap fraction")
+        self.minimum = self._fraction(automatic, "Minimum best overlap fraction")
+        self.maximum = self._fraction(automatic, "Maximum second-best overlap fraction")
+        self.threshold_warning = StatusIndicator()
+        self.threshold_warning.hide()
+        automatic.addWidget(self.threshold_warning)
+        self.defaults = action("Restore Defaults", "restore")
+        automatic.addWidget(self.defaults)
         self.run = action("Run Automatic Matching", "link", "primary")
         root.addWidget(self.run)
         self.progress = QProgressBar()
@@ -196,12 +206,6 @@ class MatchingPanel(QWidget):
         results.addWidget(self.table)
         self.graphs = action("View Matching Graphs", "bars")
         results.addWidget(self.graphs)
-        automatic = self._section(root, "automatic", "Scientific matching thresholds")
-        self.total_minimum = self._fraction(automatic, "Minimum total overlap fraction")
-        self.minimum = self._fraction(automatic, "Minimum best overlap fraction")
-        self.maximum = self._fraction(automatic, "Maximum second-best overlap fraction")
-        self.defaults = action("Restore Defaults", "restore")
-        automatic.addWidget(self.defaults)
         associations = self._section(root, "associations", "Association Explorer")
         self.explorer = AssociationExplorer()
         self.explorer_mode = QComboBox()
@@ -274,6 +278,24 @@ class MatchingPanel(QWidget):
         self.total_minimum.setText(str(settings.minimum_total_overlap_fraction))
         self.minimum.setText(str(settings.match_min))
         self.maximum.setText(str(settings.second_max))
+
+    def threshold_input(self):
+        """Return the next-run settings or identify the input that needs attention."""
+        values = []
+        for field in (self.total_minimum, self.minimum, self.maximum):
+            try:
+                value = float(field.text())
+            except ValueError:
+                return None, field, f"{field.accessibleName()} must be a number between 0 and 1."
+            if not isfinite(value) or not 0 <= value <= 1:
+                return None, field, f"{field.accessibleName()} must be a finite number between 0 and 1."
+            values.append(value)
+        total, best, second = values
+        if best == 0:
+            return None, self.minimum, "Minimum best overlap fraction must be greater than zero."
+        if total > best:
+            return None, self.total_minimum, "Minimum total overlap fraction must be at most the minimum best overlap fraction."
+        return MatchingSettings(best, second, total), None, ""
 
     def sync_thresholds(self, settings):
         with QSignalBlocker(self.total_minimum), QSignalBlocker(self.minimum), QSignalBlocker(self.maximum):
@@ -386,6 +408,7 @@ class MatchingDisplay(QObject):
         self.session_display = session_display
         self.layers = {}
         self._pair = state.matching_pair
+        self._threshold_context = None
         self._displayed = None
         self._default_preferences = ExplorerPreferences.capture(panel)
         self.appearance_defaults = panel.appearance_options()
@@ -875,12 +898,17 @@ class MatchingDisplay(QObject):
         self.panel.progress.setFormat("Classifying overlaps…" if percent == 100 else "Counting voxels · %p%")
 
     def _settings_changed(self):
-        try:
-            settings = MatchingSettings(float(self.panel.minimum.text()), float(self.panel.maximum.text()),
-                                        float(self.panel.total_minimum.text()))
-        except ValueError:
-            settings = None
+        settings, _, _ = self.panel.threshold_input()
+        # Preserve drafts as typed, including edits that remain invalid.
+        self._threshold_context = self._pair, self._pair.selected_pair_ids, settings
         self._pair.set_settings(settings)
+        self._show_threshold_warning(settings is None)
+
+    def _show_threshold_warning(self, invalid):
+        warning = self.panel.threshold_warning
+        _, _, message = self.panel.threshold_input() if invalid else (None, None, "")
+        warning.show_status("Outdated", message)
+        warning.setVisible(bool(message))
 
     def _toggle_colors(self, enabled):
         self.refresh(request_visualization=enabled)
@@ -909,7 +937,6 @@ class MatchingDisplay(QObject):
         pair.select(role, session_id)
         if multi.records and pair.selected_pair_ids in multi.cytoplasmic:
             multi.open_component(*pair.selected_pair_ids)
-            self.panel.sync_thresholds(pair.pending_settings)
 
     def _session_summary(self, session):
         segmentation = ("current" if session.segmentation_is_current else
@@ -984,10 +1011,14 @@ class MatchingDisplay(QObject):
             self._requested = False
             with QSignalBlocker(self.panel.display_controls):
                 self.panel.apply_appearance_options(self.appearance_defaults)
-            self.panel.sync_thresholds(MatchingSettings())
             self.panel.table_model.show_result(None)
             self.panel.summary.clear()
             self.panel.result_status.clear()
+        threshold_context = self._pair, self._pair.selected_pair_ids, self._pair.pending_settings
+        if threshold_context != self._threshold_context:
+            self._threshold_context = threshold_context
+            self.panel.sync_thresholds(self._pair.pending_settings)
+        self._show_threshold_warning(self._pair.pending_settings is None)
         if not self._active:
             candidates = self.panel.candidate_explorer
             if candidates.result is not None and candidates.result is not self._pair.current_result:
@@ -1080,8 +1111,7 @@ class MatchingDisplay(QObject):
         if context.job is not None:
             status = "Running automatic matching…"
         elif context.pending_settings is None:
-            status = ("Enter finite fractions in [0, 1]. Best must be positive. "
-                      "Minimum total overlap must be at most the minimum best overlap.")
+            status = "Run automatic matching after correcting the thresholds."
         elif context.error is not None:
             status = f"Calculation failed. {context.error} Run automatic matching to retry."
         elif result is not None:
@@ -1102,7 +1132,8 @@ class MatchingDisplay(QObject):
                              f"total ≥ {pending.minimum_total_overlap_fraction}")
         if self.execution.busy and context.job is None and result is None:
             status += " Waiting for the previous worker to finish."
-        kind = ("Current" if result is not None else "Failed" if context.error is not None
+        kind = ("Current" if result is not None else "Pending" if context.pending_settings is None
+                else "Failed" if context.error is not None
                 else "Running" if context.job is not None else "Outdated" if context.attempted_for_selected_pair
                 else "Pending")
         panel.result_status.show_status(kind, status)

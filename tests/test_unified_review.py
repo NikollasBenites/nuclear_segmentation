@@ -50,8 +50,9 @@ def test_explicit_modes_and_readonly_handoff(window_pair, qapp):
     assert w.geometry_panel.reference_layer is not None and not w.geometry_panel.reference_layer.editable
     w.geometry_panel.start()
     try:
-        w.set_workflow("matching")
+        w.navigation._buttons["segmentation"].click()
         assert w.navigation.current_workflow == "proofreading" and w.geometry_panel.busy
+        assert w.navigation._buttons["proofreading"].isChecked()
     finally:
         w.geometry_panel.discard()
     w.set_workflow("matching")

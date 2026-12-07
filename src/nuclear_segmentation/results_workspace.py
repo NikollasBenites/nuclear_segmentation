@@ -214,7 +214,6 @@ class ResultsWorkspace(QTabWidget):
         header.addWidget(self.graph_detach)
         graph_controls.addLayout(header)
         self._graph_restore_sizes = None
-        self._matching_graphs_opened = False
         self.graph_pair = QScrollArea()
         self.graph_pair.setFrameShape(QFrame.Shape.NoFrame)
         self.graph_pair.setWidgetResizable(True)
@@ -525,13 +524,12 @@ class ResultsWorkspace(QTabWidget):
             self.graph_expand.show()
 
     def show_graphs(self, _checked=False, *, matching=False):
+        if matching:
+            for plot in (self.graphs, self.comparison_graphs):
+                plot.category.setCurrentText("Matching")
         if self.graph_content.parentWidget() is self.window.graph_window:
             self.detach_graph()
             return
-        if matching and not self._matching_graphs_opened:
-            self._matching_graphs_opened = True
-            for plot in (self.graphs, self.comparison_graphs):
-                plot.category.setCurrentText("Matching")
         self.setCurrentWidget(self.graph_page)
         self.window.toggle_results_action.setChecked(True)
         for plot in (self.graphs, self.comparison_graphs):

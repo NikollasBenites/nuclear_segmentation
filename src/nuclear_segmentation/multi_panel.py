@@ -551,8 +551,7 @@ class MultiPanel(QWidget):
         self.origin = None
         selection.display.update(selected_target=target, view=view, conditions=conditions)
         self.state.multi.select(selection.reference, selection.targets)
-        self.window.association_modality.setCurrentIndex(2)
-        self.window.set_workflow(stage)
+        self.window.show_association_stage(2, stage)
         if self.state.session_revision(selection.reference) == revision:
             self.pending_reference = (selection.association_id, revision, reference)
             if self.result and scope is not None:
@@ -568,10 +567,7 @@ class MultiPanel(QWidget):
                        self.state.session_revision(selection.reference),
                        frozenset(self.scope) if self.scope is not None else None, self.view.currentText(), dict(self.criteria))
         modality = self.state.multi.open_component(selection.reference, t)
-        if not modality:
-            self.window.context_panel.matching_page.sync_thresholds(self.state.matching_pair.pending_settings)
-        self.window.association_modality.setCurrentIndex(modality)
-        self.window.set_workflow(stage)
+        self.window.show_association_stage(modality, stage)
         if label is not None:
             if modality:
                 ex = self.window.nuclear_panel.explorer

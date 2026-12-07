@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from qtpy.QtWidgets import QLabel
 
+from nuclear_segmentation.automatic_matching import MatchingSettings
 from nuclear_segmentation.geometry_edit import GeometryEdit
 from nuclear_segmentation.nuclear_dashboard import NuclearDashboard
 from nuclear_segmentation.nuclear_matching import NuclearSettings, match
@@ -457,3 +458,87 @@ def test_preprocessing_and_export_destinations(project):
     assert notice.current().action == "outputs"
     notice.go.click()
     assert not export.selected_scientific_outputs()
+
+
+@pytest.mark.parametrize("integrated", [False, True])
+def test_invalid_threshold_recovery_focuses_the_owning_control(project, integrated):
+    window, app, *_ = project
+    state = window.project_state
+    ref = state.nuclear_session
+    cyto = state.create_session("Cytoplasm", scientific_role="cytoplasmic", channel_index=1)
+    for session in (ref, cyto):
+        publish(state, session, window=window)
+    pair = select_pair(state, ref, cyto)
+    window.show()
+    window.show_association_stage(0, "matching")
+    panel = window.context_panel.matching_page
+    panel.minimum.setText("0.4")
+    panel.maximum.setText("0.5")
+    panel.total_minimum.setText("0.5")
+    assert panel.layout().indexOf(panel.sections["automatic"]) < panel.layout().indexOf(panel.sections["results"])
+    assert panel.sections["automatic"].isAncestorOf(panel.threshold_warning)
+    assert "at most the minimum best" in panel.threshold_warning.text()
+    assert not panel.run.isEnabled()
+
+    mode, action = 0, "match_settings"
+    if integrated:
+        state.multi.select(ref.session_id, (cyto.session_id,))
+        mode, action = 2, "component_settings"
+    window.show_association_stage(mode, "quantification")
+    panel.sections["automatic"].set_expanded(False)
+    window.hide_context_panel()
+    app.processEvents()
+
+    notice = window.recovery_notice
+    assert notice.current().action == action
+    notice.go.click()
+    app.processEvents()
+    assert window.navigation.current_workflow == "matching"
+    assert window.association_modality.currentIndex() == 0 and window.context_container.isVisible()
+    assert panel.sections["automatic"].expanded and panel.total_minimum.hasFocus()
+    assert panel.minimum.text() == "0.4" and panel.maximum.text() == "0.5"
+    panel.total_minimum.setText("0.25")
+    assert pair.pending_settings == MatchingSettings(0.4, 0.5, 0.25)
+    assert panel.threshold_warning.isHidden() and panel.run.isEnabled() and not pair.job
+    if integrated:
+        window.return_to_multi.click()
+        assert window.association_modality.currentIndex() == 2
+        assert window.navigation.current_workflow == "quantification"
+
+
+@pytest.mark.parametrize("mode", [0, 1, 2])
+def test_export_recovery_opens_matching_for_the_requested_record(project, mode):
+    window, _, *_ = project
+    state = window.project_state
+    ref = state.nuclear_session
+    cyto = state.create_session("Cytoplasm", scientific_role="cytoplasmic", channel_index=1)
+    alternative = state.create_session("Other cytoplasm", scientific_role="cytoplasmic", channel_index=1)
+    nuclear = state.create_session("Nuclear marker", channel_index=1)
+    for session in (ref, cyto, alternative, nuclear):
+        publish(state, session, window=window)
+    ids = ref.session_id, cyto.session_id
+    original = select_pair(state, ref, alternative)
+    original_settings = MatchingSettings(.7, .3, .1)
+    original.set_settings(original_settings)
+    integrated = state.multi.select(ref.session_id, (nuclear.session_id, cyto.session_id))
+    pair = state.multi.cytoplasmic[ids]
+    pair.settings = MatchingSettings(.8, .25, .2)
+    state.multi.select(ref.session_id, (alternative.session_id,))
+    pair_to_export = (pair, state.nuclear_pairs.records[ref.session_id, nuclear.session_id], integrated)[mode]
+    export_key = ("integrated" if mode == 2 else "association", pair_to_export.association_id, "results")
+    window.show_association_stage(0, "matching")
+    window.open_project_export(export_key)
+    notice = window.recovery_notice
+    assert notice.current().export_source == export_key[:2]
+    assert notice.go.text() == "Open Automatic Matching"
+    notice.go.click()
+    assert window.navigation.current_workflow == "matching"
+    assert window.recovery.selection()[0::2] == (mode, pair_to_export.association_id)
+    assert not state.matching_pair.job and not state.nuclear_pairs.job and not window.multi_panel.queue
+    panel = window.context_panel.matching_page
+    if mode == 0:
+        assert panel.threshold_input()[0] == pair.settings
+    window.return_to_association.click()
+    assert window.navigation.current_workflow == "export"
+    assert window.navigation.current_subpage == "scientific_results"
+    assert original.pending_settings == original_settings

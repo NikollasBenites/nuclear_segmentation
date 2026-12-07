@@ -72,9 +72,7 @@ class AssociationManager(QDialog):
         else:
             self.state.multi.open_component(*record.sessions)
         self.accept()
-        self.shell.set_workflow("pair_selection")
-        self.shell.association_modality.setCurrentIndex(mode)
-        self.shell.set_workflow("pair_selection")
+        self.shell.show_association_stage(mode, "pair_selection")
         if mode == 2:
             self.shell.multi_panel.setup.show_opened(record)
 

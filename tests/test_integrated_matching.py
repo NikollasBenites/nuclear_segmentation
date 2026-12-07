@@ -216,7 +216,8 @@ def test_async_reclassification_failure_and_read_only_colors(window_pair, qapp, 
     assert not window.project_state.owns_mask_layer(layer)
     original_stats = context.current_result.statistics
     panel.minimum.setText("nan")
-    assert not panel.run.isEnabled() and "finite fractions" in panel.result_status.text()
+    assert not panel.run.isEnabled() and "finite number" in panel.threshold_warning.text()
+    assert "finite number" not in panel.result_status.text()
     panel.minimum.setText("1e-25")
     assert not panel.run.isEnabled()  # Total minimum still exceeds best.
     panel.total_minimum.setText("0")

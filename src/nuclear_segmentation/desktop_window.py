@@ -1428,7 +1428,6 @@ class DesktopWindow(QMainWindow):
             association_checkpoint.install(state, restored.get("association_state"))
             multi_checkpoint.install(state, restored.get("multi_associations"))
             matching = self.context_panel.matching_page
-            matching.sync_thresholds(state.matching_pair.pending_settings)
             matching.display_controls.restore_checkpoint_filters(state.matching_pair.current_result,
                                                                  payload.get("association_display"))
             self.set_workflow("project")
@@ -2123,9 +2122,19 @@ class DesktopWindow(QMainWindow):
             self.results.setCurrentWidget(self.results.pages["candidates"])
 
     def _set_association_modality(self, index):
+        self.show_association_stage(index, self.navigation.current_workflow)
+
+    def show_association_stage(self, index, stage):
+        """Switch modality and stage together before presenting the destination."""
+        if self.geometry_panel.busy:
+            state = self.project_state
+            with QSignalBlocker(self.association_modality):
+                self.association_modality.setCurrentIndex(2 if state.multi.modality else int(state.nuclear_pairs.modality))
+            return
         self.project_state.nuclear_pairs.modality = index == 1
         self.project_state.multi.modality = index == 2
-        self.set_workflow(self.navigation.current_workflow, transfer_inspection=False)
+        self.interface.set_mode(ASSOCIATION_ANALYSIS)
+        self.set_workflow(stage, transfer_inspection=False)
         self._mark_project_dirty()
 
     def set_analysis_mode(self, mode):
@@ -2145,6 +2154,8 @@ class DesktopWindow(QMainWindow):
         if key == "proofreading" and manual:
             key = "association_review"
         if self.geometry_panel.busy and key != "proofreading":
+            self.navigation.set_workflow(self.navigation.current_workflow)
+            self.statusBar().showMessage("Save or discard the geometry preview before changing workflow.", 5000)
             return
         previous = self.navigation.current_workflow
         if previous != key:

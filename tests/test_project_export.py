@@ -11,6 +11,7 @@ from nuclear_segmentation.export_sources import Inventory
 from nuclear_segmentation.syglass_files import compare
 from test_nuclear_pairs import populations, calculate
 from test_matching_pair import inputs, publish
+from test_native_project import project
 
 
 def select(inv, keys, **options):
@@ -214,6 +215,78 @@ def test_scoped_normalization_and_z_correction(inputs, tmp_path):
     a.normalization_is_current = False
     assert Inventory(state).options[keys[0]].reason
     assert not Inventory(state).options[keys[1]].reason
+
+
+def test_applied_z_export_uses_saved_correction_after_reopen(project, tmp_path):
+    from test_native_project import _wait, open_saved, save
+    from test_session_isolation import _z_preview
+
+    window, app, source, _, warnings = project
+    state = window.project_state
+    key = ("image", "corrected", "image")
+    z = _z_preview(window, app, 1, segmentation=True, measurement=False)
+    window.open_project_export(key)
+    export = window.context_panel.export_page.workspace
+    assert export.channel_list.count() == 0
+    assert "Apply a Z correction" in export.image_details.text()
+    assert not export.export.isEnabled()
+    window.recovery_notice.go.click()
+    assert window.navigation.current_subpage == "z_correction"
+    z.apply_button.click()
+    assert state.z_correction_applied == {1}
+    expected = window.z_correction.preview_layers[1].data.copy()
+    applied_gain = state.z_correction_reports[1]["gain"]
+    assert not state.corrected_measurement_volumes()
+
+    _z_preview(window, app, 0, segmentation=False, measurement=True)
+    _z_preview(window, app, 1, segmentation=True, measurement=False, percentile=61)
+    assert 1 in state.z_correction_pending
+    assert not np.array_equal(window.z_correction.preview_layers[1].data, expected)
+
+    def export_corrected(package):
+        window.open_project_export(category=1)
+        export.image_source.setCurrentIndex(export.image_source.findData("corrected"))
+        assert export.channel_list.count() == 1
+        if key not in export.selected:
+            export.output_rows[key].check.click()
+        export.parent_path.setText(str(tmp_path))
+        export.package.setText(package)
+        assert export.export.isEnabled()
+        export.export.click()
+        _wait(app, lambda: not window.image_export.busy)
+        folder = tmp_path / package
+        output = read_manifest(folder)["completed"][0]["outputs"][0]
+        assert output["channels"] == [1]
+        assert output["processing"][0]["correction"]["gain"] == applied_gain
+        np.testing.assert_array_equal(tifffile.imread(folder / output["path"]), expected)
+
+    export_corrected("Before_reopen")
+    checkpoint = tmp_path / "corrected_project"
+    save(window, app, checkpoint)
+    assert window.close_project(confirm=False)
+    relocated = source.with_name("relocated.ome.tif")
+    source.rename(relocated)
+    open_saved(window, app, checkpoint, replacement=relocated)
+    assert state.z_correction_applied == {1} and 1 in state.z_correction_pending
+    assert not state.corrected_measurement_volumes() and not warnings
+    export_corrected("After_reopen")
+
+    owner = state.nuclear_session
+    publish(state, owner, window=window)
+    exchange_key = ("session", owner.session_id, "syglass")
+    window.open_project_export(exchange_key)
+    export.representation.setCurrentIndex(export.representation.findData("corrected"))
+    assert export.channel_list.count() == 1
+    export.package.setText("Corrected_syGlass")
+    assert export.export.isEnabled()
+    export.export.click()
+    _wait(app, lambda: not window.image_export.busy)
+    manifest = next((tmp_path / "Corrected_syGlass").rglob("syglass_exchange.json"))
+    exchange = json.loads(manifest.read_text())
+    assert exchange["fluorescence_source"] == "corrected"
+    assert exchange["processing"][0]["correction"]["gain"] == applied_gain
+    pixels = tifffile.imread(manifest.parent / exchange["fluorescence"])
+    np.testing.assert_array_equal(pixels, np.rint((expected.astype(float) / expected.max()) * 65535).astype("uint16"))
 
 
 def test_ready_only_and_preparation_recovery(window_pair, qapp, tmp_path):
