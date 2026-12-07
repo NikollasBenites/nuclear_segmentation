@@ -1,0 +1,53 @@
+Compact/
+├── 01_Scientific_Results/
+│   ├── Cytoplasm/
+│   │   ├── marker_intensities.csv
+│   │   └── object_measurements.csv
+│   ├── Marker_&_nuclei/
+│   │   ├── marker_intensities.csv
+│   │   ├── object_measurements.csv
+│   │   └── sampling_by_z.csv
+│   ├── Nuclear/
+│   │   ├── marker_intensities.csv
+│   │   ├── object_measurements.csv
+│   │   └── sampling_by_z.csv
+│   └── density_summary.csv
+├── 03_Segmentation_Masks/
+│   ├── Cytoplasm/
+│   │   └── retained.tif
+│   ├── Marker_&_nuclei/
+│   │   └── retained.tif
+│   └── Nuclear/
+│       └── retained.tif
+├── 04_Associations/
+│   ├── Multi_Marker/
+│   │   └── Nuclear_to_Marker_&_nuclei_and_Cytoplasm/
+│   │       └── results/
+│   │           ├── component_relationships.csv
+│   │           ├── intensity_measurements.csv
+│   │           ├── master_reference_objects.csv
+│   │           ├── observed_combinations.csv
+│   │           └── target_outcome_counts.csv
+│   ├── Nuclear_Cytoplasmic/
+│   │   └── Nuclear_to_Cytoplasm/
+│   │       ├── Nuclear_to_Cytoplasm_occupancy/
+│   │       │   └── compartment_metrics.json
+│   │       └── results/
+│   │           ├── assignments.csv
+│   │           └── association_intersections.csv
+│   └── Nuclear_Nuclear/
+│       └── Nuclear_to_Marker_&_nuclei/
+│           └── results/
+│               ├── nuclear_nuclear_candidates.csv
+│               ├── nuclear_nuclear_graph_observations.csv
+│               ├── nuclear_nuclear_reference_objects.csv
+│               └── nuclear_nuclear_target_objects.csv
+├── 05_Scientific_ROIs/
+│   ├── Marker_&_nuclei/
+│   │   └── counting_region.tif
+│   └── Nuclear/
+│       └── counting_region.tif
+├── 07_Reports/
+│   └── scientific_report.pdf
+├── START_HERE.html
+└── export_manifest.json
