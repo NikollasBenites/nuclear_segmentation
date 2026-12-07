@@ -754,7 +754,7 @@ def calibrated_label_tiff(path, labels, voxel_spacing, require_uint16=False, *, 
     elif require_uint16:
         raise ValueError(
             "The mask contains more than 65,535 label IDs and cannot be "
-            "saved as a uint16 SyGlass-compatible label TIFF."
+            "saved as a uint16 proofreading label TIFF."
         )
     else:
         output_dtype = np.uint32

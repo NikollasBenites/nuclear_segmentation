@@ -9,6 +9,8 @@ Select the **nuclear session used for Matching**, accept its scientific ROI, and
 | Reviewed matched | Nuclei with an explicit, compatible Matched decision. Unmatched, Uncertain, Not Reviewed and Requires Review each have their own count. |
 | Matched fraction | Matched nuclei in the indicated analysis divided by all eligible nuclei. An empty denominator yields an undefined fraction. |
 | Matched density | Matched nuclei in the indicated analysis divided by the published positive effective nuclear sampling volume in mm³. An empty eligible population yields zero density. |
+| Unique matched cytoplasmic mask density | Distinct accepted automatic targets or distinct final targets from current explicit Matched decisions, divided by the same effective nuclear sampling volume. |
+| Review coverage | Eligible nuclei with a current explicit Matched, Unmatched or Uncertain decision, divided by all eligible nuclei. |
 | Multiple associations | Distinct retained cytoplasmic objects with two or more accepted automatic links, or two or more compatible manual Matched links, counted separately. Each matched nucleus contributes once to its corresponding density. |
 
 The established directional counting, XY ROI membership, counting planes, Z guards and effective-volume calculation supply the sampling population and volume. These descriptive densities use the measured volume before any optional nominal-thickness adjustment. A missing link alone cannot establish absence of biological marker expression.

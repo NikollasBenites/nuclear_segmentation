@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from . import association_management
 from .project_state import SessionRevision
+from .syglass_files import EXCHANGE_KEY
 
 
 def restriction(state, identity):
@@ -22,7 +23,7 @@ def owned_export_keys(selected, identity, associations, exchange_source):
         key[:2] == ("session", identity)
         or key[:2] == ("image", normalized)
         or key[0] in ("association", "integrated") and key[1] in association_ids
-        or key[0] == "session" and key[2] == "syglass" and exchange_source == normalized
+        or key[0] == "session" and key[2] == EXCHANGE_KEY and exchange_source == normalized
     )))
 
 

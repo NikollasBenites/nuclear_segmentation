@@ -1,4 +1,5 @@
 # Derived from the synchronized M3 v5.5 workflow. Executed in a session namespace.
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 import textwrap
@@ -111,16 +112,16 @@ def _report_sections(config, summary, density, settings, effective_planes, failu
     return [*sections, ("Source and Filter Details", details)]
 
 
-def _write_summary_pages(pdf, sections):
+def _write_summary_pages(pdf, sections, title="Scientific Analysis Report"):
     """Lay out wrapped text inside fixed A4 page margins."""
     height = 11.69 * 72
 
     def new_page(title):
         figure = Figure(figsize=(8.27, 11.69))
-        figure.text(.077, 1 - 50 / height, title, fontsize=17, weight="bold", va="top")
+        figure.text(.077, 1 - 50 / height, title, fontsize=17, weight="bold", va="top", parse_math=False)
         return figure, height - 77
 
-    figure, y = new_page("Scientific Analysis Report")
+    figure, y = new_page(title)
     for heading, lines in sections:
         wrapped_lines = [
             wrapped for line in lines
@@ -129,19 +130,74 @@ def _write_summary_pages(pdf, sections):
         section_height = 26 + 13 * len(wrapped_lines)
         if y < 75 or y - 49 < section_height <= height - 126:
             pdf.savefig(figure)
-            figure, y = new_page("Scientific Analysis Report · continued")
-        figure.text(.077, y / height, heading, fontsize=11, weight="bold", va="top")
+            figure, y = new_page(title + " · continued")
+        figure.text(.077, y / height, heading, fontsize=11, weight="bold", va="top", parse_math=False)
         y -= 17
         for wrapped in wrapped_lines:
             if y < 49:
                 pdf.savefig(figure)
-                figure, y = new_page("Scientific Analysis Report · continued")
+                figure, y = new_page(title + " · continued")
             figure.text(
                 .077, y / height, wrapped, fontsize=9, family="monospace", va="top", parse_math=False,
             )
             y -= 13
         y -= 9
     pdf.savefig(figure)
+
+
+def export_filter_details(filter_properties, final_keep, settings, individual_marker_keep,
+                          combined_perinuclear_keep, safe_key, *, role="nuclear"):
+    """Build the published object table and per-rule exclusion annotations."""
+    mask_results = filter_properties.copy()
+    mask_results["retained"] = final_keep.astype(bool)
+    mask_results["excluded_by_final_filter"] = (~final_keep).astype(bool)
+    mask_results["fails_volume_filter"] = (
+        mask_results["volume_um3"] < settings["minimum_volume_um3"]
+    )
+    mask_results["fails_sphericity_filter"] = (
+        mask_results["sphericity"] < settings["minimum_sphericity"]
+    ) | mask_results["sphericity"].isna()
+    for marker_name, marker_keep in individual_marker_keep.items():
+        mask_results[
+            f"fails_perinuclear_{safe_key(marker_name).lower()}"
+        ] = (~marker_keep).astype(bool)
+    mask_results["fails_perinuclear_combination"] = (
+        ~combined_perinuclear_keep
+    ).astype(bool)
+
+    reason_columns = {
+        "excluded_manually": "manual exclusion",
+        "excluded_by_sampling_roi": "outside sampling ROI or Z range",
+        "fails_volume_filter": "physical volume",
+        "fails_sphericity_filter": "sphericity",
+        "fails_perinuclear_combination": "perinuclear marker association",
+        "excluded_by_z_guard": "physical Z guard",
+    }
+    for name, intensity_filter in settings["intensity_filters"].items():
+        reason_column = f"fails_intensity_filter_{safe_key(name)}"
+        mask_results[reason_column] = ~mask_results[
+            intensity_filter["column"]
+        ].between(
+            intensity_filter["minimum"],
+            intensity_filter["maximum"],
+            inclusive="both",
+        )
+        reason_columns[reason_column] = f"{name} {role} intensity"
+
+
+    def describe_exclusion(row):
+        if bool(row["retained"]):
+            return "retained"
+        reasons = [
+            description
+            for column, description in reason_columns.items()
+            if column in row and bool(row[column])
+        ]
+        return "; ".join(reasons) if reasons else "excluded by combined rule"
+
+
+    mask_results["exclusion_reasons"] = mask_results.apply(describe_exclusion, axis=1)
+    return mask_results, reason_columns
 
 
 def _export_folder_error(parent, name, *, check_length=True):
@@ -254,19 +310,21 @@ elif "roi_reviewed" in globals():
 if _reviewed_export_destination is not None:
     sample_export_directory = _reviewed_export_destination
     outputs = desktop_export["outputs"] if desktop_export is not None else SCIENTIFIC_OUTPUTS
+    compact = desktop_export.get("compact") if desktop_export is not None else None
     marker_filters = settings["perinuclear_filters"]
     output_parent = sample_export_directory.parent
     selected_output_folder = str(output_parent)
     # Create only after live-state validation; never overwrite an existing folder.
-    sample_export_directory.mkdir(parents=False, exist_ok=False)
-    export_directory_created = True
+    if compact is None:
+        sample_export_directory.mkdir(parents=False, exist_ok=False)
+        export_directory_created = True
 
     combined_perinuclear_keep = calculate_perinuclear_filter_keep(settings)
     raw_mask_path = sample_export_directory / "cellpose_raw_masks.tif"
     combined_marker_mask_path = (
         sample_export_directory / "perinuclear_marker_associated_dapi_nuclei.tif"
     )
-    filtered_mask_path = sample_export_directory / "filtered_masks_syglass.tif"
+    filtered_mask_path = sample_export_directory / "retained_masks.tif"
     all_masks_csv_path = sample_export_directory / "all_mask_properties.csv"
     retained_csv_path = sample_export_directory / "retained_mask_properties.csv"
     excluded_csv_path = sample_export_directory / "excluded_mask_properties.csv"
@@ -307,55 +365,9 @@ if _reviewed_export_destination is not None:
             marker_path = sample_export_directory / f"{safe_filename(marker_name)}_associated_dapi_nuclei.tif"
             calibrated_label_tiff(marker_path, marker_masks, VOXEL_SPACING_UM, require_uint16=True)
 
-    mask_results = filter_properties.copy()
-    mask_results["retained"] = final_keep.astype(bool)
-    mask_results["excluded_by_final_filter"] = (~final_keep).astype(bool)
-    mask_results["fails_volume_filter"] = (
-        mask_results["volume_um3"] < settings["minimum_volume_um3"]
+    mask_results, reason_columns = export_filter_details(
+        filter_properties, final_keep, settings, individual_marker_keep, combined_perinuclear_keep, safe_key
     )
-    mask_results["fails_sphericity_filter"] = (
-        mask_results["sphericity"] < settings["minimum_sphericity"]
-    ) | mask_results["sphericity"].isna()
-    for marker_name, marker_keep in individual_marker_keep.items():
-        mask_results[
-            f"fails_perinuclear_{safe_key(marker_name).lower()}"
-        ] = (~marker_keep).astype(bool)
-    mask_results["fails_perinuclear_combination"] = (
-        ~combined_perinuclear_keep
-    ).astype(bool)
-
-    reason_columns = {
-        "excluded_manually": "manual exclusion",
-        "excluded_by_sampling_roi": "outside sampling ROI or Z range",
-        "fails_volume_filter": "physical volume",
-        "fails_sphericity_filter": "sphericity",
-        "fails_perinuclear_combination": "perinuclear marker association",
-        "excluded_by_z_guard": "physical Z guard",
-    }
-    for name, intensity_filter in settings["intensity_filters"].items():
-        reason_column = f"fails_intensity_filter_{safe_key(name)}"
-        mask_results[reason_column] = ~mask_results[
-            intensity_filter["column"]
-        ].between(
-            intensity_filter["minimum"],
-            intensity_filter["maximum"],
-            inclusive="both",
-        )
-        reason_columns[reason_column] = f"{name} nuclear intensity"
-
-
-    def describe_exclusion(row):
-        if bool(row["retained"]):
-            return "retained"
-        reasons = [
-            description
-            for column, description in reason_columns.items()
-            if bool(row[column])
-        ]
-        return "; ".join(reasons) if reasons else "excluded by combined rule"
-
-
-    mask_results["exclusion_reasons"] = mask_results.apply(describe_exclusion, axis=1)
     retained_results = mask_results.loc[mask_results["retained"]].copy()
     excluded_results = mask_results.loc[~mask_results["retained"]].copy()
     guard_results = mask_results.loc[mask_results["excluded_by_z_guard"]].copy()
@@ -516,7 +528,8 @@ if _reviewed_export_destination is not None:
             "With no active marker filters, combined_marker_associated_nuclei in analysis_summary.csv "
             "retains the legacy count of masks passing the empty filter. Marker association is unavailable."
         )
-    config_json_path.write_text(json.dumps(configuration, indent=2), encoding="utf-8")
+    if compact is None:
+        config_json_path.write_text(json.dumps(configuration, indent=2), encoding="utf-8")
 
     if "csv" in outputs:
         mask_results.reset_index().to_csv(all_masks_csv_path, index=False)
@@ -594,6 +607,9 @@ if _reviewed_export_destination is not None:
         effective_planes = desktop_export["effective_planes"]
     summary.update(density_summary)
     summary["roi_source"] = roi_source
+    if compact is not None:
+        compact["record"].update(analysis_config=configuration, analysis_summary=summary,
+                                 filter_table=filter_rows, z_correction_reports=globals().get("z_correction_reports", {}))
     if "csv" in outputs:
         pd.DataFrame([summary]).to_csv(summary_csv_path, index=False)
         pd.DataFrame([{**density_summary, "roi_source": roi_source}]).to_csv(
@@ -721,12 +737,14 @@ if _reviewed_export_destination is not None:
             for figure, path in figures:
                 figure.savefig(path, dpi=300, bbox_inches="tight")
         if "pdf" in outputs:
-            with PdfPages(report_path) as pdf:
-                metadata = pdf.infodict()
-                metadata["Title"] = "NuCytoSeg scientific analysis report"
-                metadata["Author"] = PDF_AUTHOR
-                metadata["Subject"] = "3D nuclear segmentation, filtering, and quantification"
-                _write_summary_pages(pdf, report_sections)
+            with (PdfPages(report_path) if compact is None else nullcontext(compact["pdf"])) as pdf:
+                if compact is None:
+                    metadata = pdf.infodict()
+                    metadata["Title"] = "NuCytoSeg scientific analysis report"
+                    metadata["Author"] = PDF_AUTHOR
+                    metadata["Subject"] = "3D nuclear segmentation, filtering, and quantification"
+                _write_summary_pages(pdf, report_sections,
+                                     compact["title"] if compact is not None else "Scientific Analysis Report")
                 for figure, _ in figures:
                     pdf.savefig(figure, bbox_inches="tight")
         for figure, _ in figures:

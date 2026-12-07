@@ -1,6 +1,6 @@
 """Project-owned output inventory. Provider bindings run on the desktop thread."""
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 
@@ -12,13 +12,14 @@ from . import nuclear_quantification as nuclear
 from .export_images_project import ImageSettings, exchange_writer, image_inputs, image_writer
 from .display_names import association_label, session_label
 from .export_naming import allocate
-from .export_plan import CATEGORIES, Option, legacy_marker_key, plan
+from .export_plan import CATEGORIES, COMPACT_PRESET, Option, legacy_marker_key, plan
 from . import export_members
 from .export_profiles import _write_exact_tiff
 from .filtering import calculate_perinuclear_filter_keep
 from .geometry_edit import effective_masks, retained_geometry
 from .matching_pair import check_population, matching_grid, validate_retained_labels
 from .normalization import mask_digest
+from .syglass_files import EXCHANGE_FILES, EXCHANGE_KEY, EXCHANGE_TITLE, FORMAT as EXCHANGE_FORMAT
 
 RESULTS, IMAGES, MASKS, EXCHANGE = CATEGORIES
 SCI, FLUO, SEG, ASSOC, ROI, QC, REPORT, EXTERNAL = map(Path, (
@@ -124,17 +125,20 @@ class OutputCatalog(dict):
 
 
 class Inventory:
-    def __init__(self, state, preparation=None, settings=ImageSettings(), *, filtering=None, orders=None, formats=None, selected=()):
+    def __init__(self, state, preparation=None, settings=ImageSettings(), *, filtering=None,
+                 orders=None, formats=None, selected=(), compact=False):
         self.state, self.prep, self.settings = state, preparation, settings
         self.filtering = filtering
         self.orders = orders or {}
         self.formats = formats or {}
         self.selected = set(selected)
+        self.compact = compact
         self.grid = matching_grid(state)
         self.project = str(state.session_revision().project_id)
         self.record = {}
         self.options = OutputCatalog()
         self.options.refresh = self.refresh_plan
+        self.options.compact = self.compact_items
         self.representations = ["original", "prepared", "corrected"]
         if self.grid is None:
             return
@@ -166,12 +170,34 @@ class Inventory:
                 self.association(pair, modality)
         for selection in state.multi.records.values():
             self.integrated(selection)
+        if compact:
+            from .compact_export import figure_members
+            for key, option in tuple(self.options.items()):
+                if key[0] not in ("association", "integrated") or key[2] != "results":
+                    continue
+                figures = figure_members(option)
+                if figures:
+                    self.add((*key[:2], "figures"), option.owner, RESULTS, "Standalone association figures",
+                             "Save the figures as separate files alongside selected association evidence.",
+                             QC / self.names[key[:2]], "figures", option.reason, option.metadata,
+                             option.revision, None, option.recovery, files=figures, bundle=True)
 
     def refresh_plan(self, confirmed):
         latest = Inventory(self.state, self.prep, self.settings, filtering=self.filtering,
-                           orders=self.orders, formats=self.formats, selected=[i.option.key for i in confirmed.items])
-        return plan(latest.options, [i.option.key for i in confirmed.items], latest.project, latest.record,
+                           orders=self.orders, formats=self.formats, selected=confirmed.selection,
+                           compact=confirmed.preset == COMPACT_PRESET)
+        return plan(latest.options, confirmed.selection, latest.project, latest.record,
                     simple=confirmed.simple, preset=confirmed.preset, skip_empty=confirmed.skip_empty)
+
+    def compact_items(self, items):
+        from .compact_export import build_items
+        if self.compact:
+            return build_items(self, items)
+        # A programmatic caller can request the preset from the ordinary catalog.
+        latest = Inventory(self.state, self.prep, self.settings, filtering=self.filtering,
+                           orders=self.orders, formats=self.formats, selected=self.selected, compact=True)
+        return build_items(latest, [replace(item, option=latest.options.get(item.option.key, item.option))
+                                    for item in items])
 
     def add(self, key, *args, **kwargs):
         self.options[key] = Option(key, *args, **kwargs)
@@ -339,6 +365,15 @@ class Inventory:
             add("intensity", RESULTS, "Marker intensities", "Executed compartment measurements of eligible nuclei.",
                 SCI / name, name + "_intensity", density or ("" if f.get("intensity_definitions") else
                 "No executed marker intensity definitions."), partial(_compartments, state, owner), files=("compartment_metrics.json", "marker_intensities.csv"), bundle=True)
+        if self.compact:
+            key = ("session", sid, "intensity")
+            intensity_reason = measured or ("" if f.get("intensity_definitions") else "No executed marker intensity definitions.")
+            if key in self.options:
+                self.options[key] = replace(self.options[key], reason=intensity_reason, recovery="measure",
+                                            description="Executed compartment measurements of retained nuclei.")
+            else:
+                add("intensity", RESULTS, "Marker intensities", "Executed compartment measurements of retained objects.",
+                    SCI / name, name + "_intensity", intensity_reason, None)
         def ngff():
             return image_writer(self.inputs("original"), dict(self.record, label_sources={owner.scientific_role: meta}),
                                 "zarr", "native", {owner.scientific_role: f["filtered_masks"]})
@@ -357,7 +392,7 @@ class Inventory:
         array = {"raw": raw, "edited": effective, "retained": retained}[s.mask_version]
         reason = measured if s.mask_version == "retained" else geometry
         source = s.source
-        data = dict(meta, representation=source, mask_version=s.mask_version,
+        data = dict(meta, format=EXCHANGE_FORMAT, representation=source, mask_version=s.mask_version,
                     intensity_conversion="per_channel_zero_to_volume_max", fluorescence_dtype="uint16",
                     mask_dtype="uint16", mask_axes="ZYX", mask_shape=list(self.grid.shape_zyx))
         recovery_owner = owner.session_id
@@ -378,15 +413,14 @@ class Inventory:
                 record = dict(self.record, source=self.grid.source_path, series=self.grid.series_index, time=self.grid.time_index,
                               label_sources={owner.scientific_role: data})
                 bind = partial(exchange_writer, inputs, array, record, source)
-                if ("session", owner.session_id, "syglass") in self.selected:
+                if ("session", owner.session_id, EXCHANGE_KEY) in self.selected:
                     bind()
         except (ValueError, KeyError) as error:
             reason = reason or str(error)
-        self.add(("session", owner.session_id, "syglass"), session_label(self.state, owner), EXCHANGE, "syGlass TIFF exchange",
+        self.add(("session", owner.session_id, EXCHANGE_KEY), session_label(self.state, owner), EXCHANGE, EXCHANGE_TITLE,
                  "Export calibrated fluorescence and integer segmentation masks for external 3D visualization and proofreading.",
-                 EXTERNAL / "syGlass", name + "_syglass", reason, data, revision, bind,
-                 recovery, recovery_owner=recovery_owner, files=("syglass_fluorescence.ome.tif",
-                 "syglass_fluorescence.ome.tif.json", "syglass_reference_mask.tif", "syglass_exchange.json"), bundle=True)
+                 EXTERNAL / "TIFF_Exchange", name, reason, data, revision, bind,
+                 recovery, recovery_owner=recovery_owner, files=EXCHANGE_FILES, bundle=True)
 
     def association(self, pair, modality):
         state = self.state
@@ -412,7 +446,7 @@ class Inventory:
             def bind():
                 return _bundle(nuclear.write_package, (nuclear.export_snapshot(state, pair),))
         else:
-            if current:
+            if current and not self.compact:
                 try:
                     matched_quantification._counting_inputs(owners[0], pair.result)
                 except ValueError as error:
@@ -500,12 +534,11 @@ class Inventory:
         if reason:
             if selection.reference in state.sessions and all(k in state.sessions for k in selection.targets) and state.multi.source(selection.reference):
                 original = self.options[("integrated", selection.association_id, "results")]
-                from dataclasses import replace
                 key = ("integrated", selection.association_id, "partial_results")
                 self.options[key] = replace(original, key=key, title="Partial multi-marker evidence",
                     description="Published reference with incomplete component evidence. Tables identify unavailable and outdated components.",
                     name=name + "_partial_results", reason="", recovery="",
-                    files=(), metadata=dict(original.metadata, validity="Partial component evidence"))
+                    files=original.files if self.compact else (), metadata=dict(original.metadata, validity="Partial component evidence"))
             return
         inputs = multi_quantification.capture(state, selection)
         by_view = {view: {label: [] for label in inputs.source.retained_ids} for view in ("automatic", "reviewed")}

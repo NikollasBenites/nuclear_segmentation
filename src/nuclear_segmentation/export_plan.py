@@ -14,8 +14,9 @@ from .core import file_sha256, safe_filename, software_versions
 from .stages.export import _export_folder_error
 
 CATEGORIES = ("Scientific Results", "Fluorescence Images", "Segmentation & Association Masks", "External Software Exchange")
+COMPACT_PRESET = "Compact Scientific Export"
 PRESETS = ("Custom Export", "Scientific Analysis", "3D Proofreading", "Image Processing",
-           "Segmentation Masks", "Complete Scientific Archive")
+           "Segmentation Masks", "Complete Scientific Archive", COMPACT_PRESET)
 
 
 def legacy_marker_key(name, identity):
@@ -69,15 +70,21 @@ class Plan:
     preset: str
     skip_empty: bool
     refresh: object = field(default=None, repr=False, compare=False)
+    selection: tuple = ()
+    compact_manifest: dict = field(default_factory=dict)
 
     def signature(self):
-        return (self.project, self.grid, self.simple, self.preset, self.skip_empty,
+        return (self.project, self.grid, self.simple, self.preset, self.skip_empty, self.selection, self.compact_manifest,
                 [(i.record(), i.omitted, i.option.reason, i.option.files, i.option.revision) for i in self.items])
 
 
 def plan(catalog, keys, project, grid, *, simple=False, preset=PRESETS[0], skip_empty=False):
     items = []
-    for key in sorted(set(keys)):
+    selection = tuple(sorted(set(keys)))
+    compact = preset == COMPACT_PRESET
+    if compact:
+        simple = False
+    for key in selection:
         o = catalog.get(key)
         if o is None:
             o = Option(key, "Unavailable " + key[0], "", "Previously selected output", "", Path(), "", "The selected source or output is unavailable.",
@@ -89,8 +96,12 @@ def plan(catalog, keys, project, grid, *, simple=False, preset=PRESETS[0], skip_
                 relative = Path(o.folder.name) / o.name
         omitted = "Empty classification" if skip_empty and o.classification and o.metadata["object_count"] == 0 else ""
         items.append(Item(replace(o, metadata=deepcopy(o.metadata)), relative, omitted))
+    compact_manifest = {}
+    if compact and items:
+        items, compact_manifest = catalog.compact(items)
     validate_paths(items)
-    return Plan(project, grid, items, simple, preset, skip_empty, getattr(catalog, "refresh", None))
+    return Plan(project, grid, items, simple, preset, skip_empty, getattr(catalog, "refresh", None),
+                selection, compact_manifest)
 
 
 def capture(plan, destination, *, ready_only=False):
@@ -133,7 +144,7 @@ def capture(plan, destination, *, ready_only=False):
     if not jobs and (not skipped or any(i.option.reason for i in plan.items)):
         raise ValueError("Select at least one ready output.")
     return ExportJob(destination, plan.project, plan.grid, plan.simple, plan.preset,
-                     [i.record() for i in plan.items], jobs, skipped)
+                     [i.record() for i in plan.items], jobs, skipped, plan.compact_manifest)
 
 
 @dataclass
@@ -146,6 +157,7 @@ class ExportJob:
     requested: list
     jobs: list
     skipped: list
+    compact_manifest: dict = field(default_factory=dict)
 
     def write(self, progress=lambda message: None):
         root = self.destination
@@ -154,9 +166,10 @@ class ExportJob:
         record = dict(format="NuCytoSeg project export", version=1, export_id=str(uuid4()),
                       captured_project=self.project, acquisition=self.grid, sample_name=self.grid.get("sample_name"),
                       created_utc=datetime.now(timezone.utc).isoformat(), software=software_versions(),
-                      organization="simple" if self.simple else "organized", preset=self.preset,
+                      organization="compact" if self.preset == COMPACT_PRESET else "simple" if self.simple else "organized",
+                      preset=self.preset,
                       requested=self.requested, skipped=self.skipped, completed=[], failed=[],
-                      status="incomplete", checksum_policy="SHA-256 per file including Zarr metadata and chunks.")
+                      status="incomplete", checksum_policy="SHA-256 per file including Zarr metadata and chunks.", **self.compact_manifest)
         try:
             record["software"]["NuCytoSeg"] = version("nuclear-segmentation-app")
         except PackageNotFoundError:

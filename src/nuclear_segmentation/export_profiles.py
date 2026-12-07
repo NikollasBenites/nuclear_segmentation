@@ -8,11 +8,15 @@ import tifffile
 
 from .core import EXACT_TIFF_FORMAT, require_ome_zarr_packages
 from .image_export import export_images, validate_tiff_layout
-from .syglass_files import validate_exchange_labels
+from .syglass_files import EXCHANGE_KEY, EXCHANGE_TITLE, LEGACY_EXCHANGE_KEY, validate_exchange_labels
 from .settings_documents import transfer
 
-ASSETS = {"syglass": "syGlass TIFF exchange", "ngff": "OME-Zarr image and label pyramids", "original": "Original working fluorescence", "prepared": "Prepared fluorescence",
+ASSETS = {EXCHANGE_KEY: EXCHANGE_TITLE, "ngff": "OME-Zarr image and label pyramids", "original": "Original working fluorescence", "prepared": "Prepared fluorescence",
           "nuclear_labels": "Exact-ID retained nuclear mask", "cytoplasmic_labels": "Exact-ID retained cytoplasmic mask"}
+
+
+def exchange_key(key):
+    return EXCHANGE_KEY if key == LEGACY_EXCHANGE_KEY else key
 
 
 def capture(window):
@@ -30,6 +34,8 @@ def validate(window, data):
             or data["pixel_type"] not in {"float32", "uint16"}):
         raise ValueError("Unsupported scientific export profile.")
     outputs = data["outputs"]
+    if isinstance(outputs, list) and all(isinstance(k, str) for k in outputs):
+        outputs = [exchange_key(k) for k in outputs]
     known = set(panel.scientific_options) | set(panel.compartment_options) | set(panel.asset_options) | {"matched"}
     if not isinstance(outputs, list) or not outputs or len(set(outputs)) != len(outputs) or not set(outputs) <= known:
         raise ValueError("Select supported scientific outputs.")
@@ -44,7 +50,7 @@ def validate(window, data):
 def apply(window, data):
     validate(window, data)
     panel = window.context_panel.export_page
-    selected = data["outputs"]
+    selected = {exchange_key(k) for k in data["outputs"]}
     fields = panel.scientific_options | panel.compartment_options | panel.asset_options | {"matched": panel.matched}
     for key, field in fields.items():
         field.setChecked(key in selected)
@@ -72,6 +78,7 @@ def dialog(window, save):
 
 
 def assets(controller, selected):
+    selected = {exchange_key(k) for k in selected}
     state, panel = controller.project_state, controller.panel
     spacing = tuple(state.voxel_spacing_zyx_um)
     grid = state.matching_pair.grid()
@@ -81,7 +88,7 @@ def assets(controller, selected):
                   source=str(state.original_dataset.source_path), series=grid.series_index, time=grid.time_index,
                   channels=[c.name for c in state.channels])
     masks = {}
-    if {"nuclear_labels", "ngff", "syglass"}.intersection(selected):
+    if {"nuclear_labels", "ngff", EXCHANGE_KEY}.intersection(selected):
         masks["nuclear"] = state.filtering_result["filtered_masks"]
     if "cytoplasmic_labels" in selected:
         pair = state.matching_pair.capture()
@@ -104,14 +111,14 @@ def assets(controller, selected):
         prepared = ([prep.prepared_channels[i] for i in order], [names[i] for i in order],
                     [deepcopy(prep.provenance[i]) for i in order], panel.format_combo.currentData(),
                     panel.pixel_type_combo.currentData())
-    original = state.working_dataset.data_czyx if {"original", "ngff", "syglass"}.intersection(selected) else None
+    original = state.working_dataset.data_czyx if {"original", "ngff", EXCHANGE_KEY}.intersection(selected) else None
     if "ngff" in selected:
         try:
             require_ome_zarr_packages()
         except (ImportError, RuntimeError) as error:
             raise ValueError("OME-Zarr export requires the zarr extra. Install "
                              "nuclear-segmentation-app[zarr] and restart NuCytoSeg.") from error
-    if "syglass" in selected:
+    if EXCHANGE_KEY in selected:
         validate_exchange_labels(masks["nuclear"])
         validate_tiff_layout(original, record["channels"], "ome", "uint16")
     if prepared is not None:
@@ -158,7 +165,7 @@ def _write_exact_tiff(path, pixels, axes, record):
 def write_assets(destination, snapshot):
     record, original, masks, prepared, selected = snapshot
     spacing = record["spacing_zyx_um"]
-    if "syglass" in selected:
+    if {EXCHANGE_KEY, LEGACY_EXCHANGE_KEY}.intersection(selected):
         from .syglass_files import write_exchange
         write_exchange(destination, original, masks["nuclear"], record)
     if "ngff" in selected:
@@ -207,6 +214,7 @@ def migrate_workspace_profile(window, data):
             raise ValueError("Invalid legacy output list.")
         if owner.scientific_role != "nuclear" and set(outputs) - {"prepared", "original"}:
             raise ValueError("This legacy profile refers to the nuclear session in use when applied. Choose its owner first.")
+        outputs = [exchange_key(k) for k in outputs]
         source = owner.session_id
         ids = state.matching_pair.selected_pair_ids
         pair = state.multi.cytoplasmic.get(ids)
@@ -215,7 +223,7 @@ def migrate_workspace_profile(window, data):
         formats = {"original": ["ome", "native"], "prepared": [data["image_format"], data["pixel_type"]]}
         selected = []
         for k in outputs:
-            if k in ("csv", "pdf", "png", "tiff", "intensity", "syglass", "ngff"):
+            if k in ("csv", "pdf", "png", "tiff", "intensity", EXCHANGE_KEY, "ngff"):
                 key = ("session", source, k)
             elif k in ("matched", "occupancy", "cytoplasmic_labels"):
                 if ids[0] != source or ids[1] not in state.sessions:
@@ -277,7 +285,11 @@ def migrate_workspace_profile(window, data):
         if (not isinstance(rep, str) or not isinstance(choice, list) or len(choice) != 2
                 or choice[0] not in ("ome", "imagej", "zarr") or choice[1] not in ("native", "float32", "uint16")):
             raise ValueError("Invalid image format or intensity representation.")
-    return deepcopy(data)
+    data = deepcopy(data)
+    data["selections"] = [list(k) for k in dict.fromkeys(
+        (kind, source, exchange_key(key) if kind == "session" else key) for kind, source, key in keys
+    )]
+    return data
 
 
 def apply_workspace_profile(window, profile):

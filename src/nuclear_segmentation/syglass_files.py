@@ -1,4 +1,4 @@
-"""File exchange with an external syGlass installation."""
+"""Portable TIFF exchange and read-only comparison with the original reference."""
 import json
 from pathlib import Path
 
@@ -11,13 +11,20 @@ from qtpy.QtWidgets import QFileDialog, QMessageBox
 from .core import calibrated_label_tiff, file_sha256
 from .image_export import export_images
 
-MASK = "syglass_reference_mask.tif"
-MANIFEST = "syglass_exchange.json"
+EXCHANGE_KEY = "tiff_exchange"
+LEGACY_EXCHANGE_KEY = "syglass"
+EXCHANGE_TITLE = "3D Proofreading TIFF Exchange"
+FORMAT = "NuCytoSeg " + EXCHANGE_TITLE
+LEGACY_FORMAT = "NuCytoSeg syGlass TIFF exchange"
+FLUORESCENCE = "fluorescence.ome.tif"
+MASK = "reference_mask.tif"
+MANIFEST = "exchange_manifest.json"
+EXCHANGE_FILES = (FLUORESCENCE, FLUORESCENCE + ".json", MASK, MANIFEST)
 
 
 def validate_exchange_labels(labels):
     if labels.dtype.kind not in "ui" or int(labels.min()) < 0 or int(labels.max()) > 65535:
-        raise ValueError("The syGlass TIFF route requires IDs in 0…65535. Use exact-ID export for this mask.")
+        raise ValueError("The 3D Proofreading TIFF Exchange requires IDs in 0…65535. Use exact-ID export for this mask.")
 
 
 def write_exchange(folder, original, labels, grid, *, fluorescence_source="original working", provenance=None):
@@ -26,12 +33,12 @@ def write_exchange(folder, original, labels, grid, *, fluorescence_source="origi
     if len(original) != len(grid["channels"]) or any(a.shape != labels.shape for a in original):
         raise ValueError("The selected fluorescence and reference mask must share the working ZYX grid.")
     calibrated_label_tiff(folder / MASK, labels, spacing, require_uint16=True, origin=grid.get("translation_zyx_um"))
-    export_images(folder / "syglass_fluorescence", original, grid["channels"], spacing,
+    export_images(folder / "fluorescence", original, grid["channels"], spacing,
                   origin=grid.get("translation_zyx_um"), provenance=provenance, pixel_type="uint16", file_format="ome")
-    record = dict(format="NuCytoSeg syGlass TIFF exchange", version=1, grid=grid, shape_zyx=list(labels.shape),
+    record = dict(format=FORMAT, version=1, grid=grid, shape_zyx=list(labels.shape),
                   fluorescence_source=fluorescence_source, processing=provenance or [],
                   mask=MASK, mask_sha256=file_sha256(folder / MASK),
-                  fluorescence="syglass_fluorescence.ome.tif",
+                  fluorescence=FLUORESCENCE,
                   instructions="Import fluorescence and reference mask on the same XYZ grid. Preserve integer IDs "
                                "and export a full-resolution grayscale ZYX mask. Keep the originals for comparison.")
     with (folder / MANIFEST).open("x", encoding="utf-8") as stream:
@@ -41,10 +48,10 @@ def write_exchange(folder, original, labels, grid, *, fluorescence_source="origi
 def compare(manifest, returned):
     manifest = Path(manifest)
     record = json.loads(manifest.read_text(encoding="utf-8"))
-    if (record.get("format") != "NuCytoSeg syGlass TIFF exchange" or record.get("version") != 1
-            or record.get("mask") != MASK):
-        raise ValueError("Select the syGlass exchange manifest from the original export.")
-    reference = manifest.parent / MASK
+    expected_mask = {FORMAT: MASK, LEGACY_FORMAT: "syglass_reference_mask.tif"}.get(record.get("format"))
+    if expected_mask is None or record.get("version") != 1 or record.get("mask") != expected_mask:
+        raise ValueError("Select the exchange manifest from the original 3D Proofreading TIFF Exchange.")
+    reference = manifest.parent / expected_mask
     if file_sha256(reference) != record["mask_sha256"]:
         raise ValueError("The reference TIFF differs from the exported mask.")
     shape = tuple(record["shape_zyx"])
@@ -82,6 +89,6 @@ def choose_comparison(window):
 
 
 def launch(window):
-    path, _ = QFileDialog.getOpenFileName(window, "Open an existing syGlass project externally", "", "syGlass (*.syg)")
+    path, _ = QFileDialog.getOpenFileName(window, "Open an existing proofreading project externally", "", "All files (*)")
     if path and not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
-        QMessageBox.warning(window, "syGlass", "The OS could not open this project. Check the installed file association.")
+        QMessageBox.warning(window, "External Proofreading", "The OS could not open this project. Check the installed file association.")

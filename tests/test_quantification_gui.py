@@ -341,7 +341,7 @@ def test_scientific_package_preserves_schema_results_and_executed_provenance(
     panel.scientific_results.copy_results()
     assert qapp.clipboard().text() == results
     assert {item.name for item in path.iterdir()} == {
-        "cellpose_raw_masks.tif", "filtered_masks_syglass.tif", "mntb_roi.tif",
+        "cellpose_raw_masks.tif", "retained_masks.tif", "mntb_roi.tif",
         "perinuclear_marker_associated_dapi_nuclei.tif", "Marker_associated_dapi_nuclei.tif",
         "all_mask_properties.csv", "retained_mask_properties.csv", "excluded_mask_properties.csv",
         "z_guard_excluded_mask_properties.csv", "perinuclear_marker_metrics.csv",
@@ -372,7 +372,7 @@ def test_scientific_package_preserves_schema_results_and_executed_provenance(
         np.testing.assert_array_equal(raw.asarray(), masks)
     np.testing.assert_array_equal(tifffile.imread(path / "mntb_roi.tif"), state.scientific_roi)
     np.testing.assert_array_equal(
-        tifffile.imread(path / "filtered_masks_syglass.tif"), state.filtering_result["filtered_masks"],
+        tifffile.imread(path / "retained_masks.tif"), state.filtering_result["filtered_masks"],
     )
     np.testing.assert_array_equal(
         tifffile.imread(path / "Marker_associated_dapi_nuclei.tif"), masks,
@@ -438,7 +438,7 @@ def test_scientific_export_zero_retained_and_no_markers(scientific_export, qapp,
     assert density["density_status"] == "valid"
     assert density["retained_nuclei_per_mm3"] == 0
     assert density["nominal_corrected_nuclei_per_100um_cube"] == 0
-    assert not tifffile.imread(destination / "filtered_masks_syglass.tif").any()
+    assert not tifffile.imread(destination / "retained_masks.tif").any()
     assert pd.read_csv(destination / "retained_mask_properties.csv").empty
     assert pd.read_csv(destination / "perinuclear_marker_metrics.csv").columns.tolist() == ["label"]
     record = json.loads((destination / "analysis_config.json").read_text())
@@ -540,7 +540,7 @@ def test_selective_mask_export(scientific_export, qapp, tmp_path):
     assert window.image_export.export_scientific(destination)
     _wait(qapp, lambda: not window.image_export.busy)
     assert {file.name for file in destination.iterdir()} == {
-        "cellpose_raw_masks.tif", "filtered_masks_syglass.tif", "mntb_roi.tif", "analysis_config.json",
+        "cellpose_raw_masks.tif", "retained_masks.tif", "mntb_roi.tif", "analysis_config.json",
     }
     np.testing.assert_array_equal(tifffile.imread(destination / "cellpose_raw_masks.tif"), masks)
     np.testing.assert_array_equal(tifffile.imread(destination / "mntb_roi.tif"), state.scientific_roi)
@@ -693,7 +693,7 @@ def test_edited_export_preserves_raw_and_uses_committed_marker_geometry(scientif
     historical = window.mask_display.layers["before"]
     assert historical.visible and historical.data[removed_voxel] == 37
     assert state.filtering_result["filtered_masks"][removed_voxel] == 0
-    np.testing.assert_array_equal(tifffile.imread(destination / "filtered_masks_syglass.tif"),
+    np.testing.assert_array_equal(tifffile.imread(destination / "retained_masks.tif"),
                                   state.filtering_result["filtered_masks"])
     np.testing.assert_array_equal(tifffile.imread(destination / "cellpose_raw_masks.tif"), raw)
     np.testing.assert_array_equal(tifffile.imread(destination / "Marker_associated_dapi_nuclei.tif"),

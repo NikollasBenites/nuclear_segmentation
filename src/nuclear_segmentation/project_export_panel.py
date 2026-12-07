@@ -13,7 +13,7 @@ from .core import safe_filename
 from .display_names import participants, role_label
 from .export_controls import CategoryButton, OutputRow
 from .export_images_project import ImageSettings, channels
-from .export_plan import CATEGORIES, PRESETS, capture, plan
+from .export_plan import CATEGORIES, COMPACT_PRESET, PRESETS, capture, plan
 from .export_sources import Inventory
 from .visual_components import action, note
 
@@ -170,11 +170,11 @@ class ProjectExportPanel(QWidget):
         image_form.addRow(self.prepare)
         outer.addWidget(self.image_controls)
 
-        self.exchange_heading = section_title("syGlass TIFF Exchange")
+        self.exchange_heading = section_title("3D Proofreading TIFF Exchange")
         self.exchange_help = note("Export calibrated fluorescence images and integer segmentation masks for external 3D "
                                   "visualization and proofreading. The package contains visualization Uint16 fluorescence, "
                                   "a Uint16 reference mask on the same calibrated grid, and a manifest. Tools → "
-                                  "Compare Returned syGlass Mask reports differences. Committed geometry is edited "
+                                  "Compare Returned Mask reports differences. Committed geometry is edited "
                                   "through the NuCytoSeg proofreading workflow.")
         outer.addWidget(self.exchange_heading)
         outer.addWidget(self.exchange_help)
@@ -323,7 +323,7 @@ class ProjectExportPanel(QWidget):
         source = "normalized/" + confirmed.identity
         self.orders.pop(source, None)
         self.formats.pop(source, None)
-        if confirmed.exports:
+        if confirmed.exports and self.preset.currentText() != COMPACT_PRESET:
             self.preset.setCurrentIndex(0)
         self.refresh()
         if confirmed.exports:
@@ -381,7 +381,10 @@ class ProjectExportPanel(QWidget):
                                  mask_version=self.mask_version.currentData())
         if self.inventory is not None:
             self.inventory.options.clear()
-        self.inventory = Inventory(state, w.image_preparation, settings, filtering=w.filtering, orders=self.orders, formats=self.formats, selected=self.selected)
+        compact = self.preset.currentText() == COMPACT_PRESET
+        self.simple.setEnabled(not compact)
+        self.inventory = Inventory(state, w.image_preparation, settings, filtering=w.filtering, orders=self.orders,
+                                   formats=self.formats, selected=self.selected, compact=compact)
         self.fill_representations(self.image_source, image)
         self.fill_representations(self.representation, exchange)
         try:
@@ -602,7 +605,8 @@ class ProjectExportPanel(QWidget):
 
     def toggle(self, key, checked):
         (self.selected.add if checked else self.selected.discard)(key)
-        self.preset.setCurrentIndex(0)
+        if self.preset.currentText() != COMPACT_PRESET:
+            self.preset.setCurrentIndex(0)
         self.refresh()
 
     def bulk_select(self, select):
@@ -610,13 +614,25 @@ class ProjectExportPanel(QWidget):
             self.selected.update(key for key in self.output_rows if not self.inventory.options[key].reason)
         else:
             self.selected.difference_update(self.output_rows)
-        self.preset.setCurrentIndex(0)
+        if self.preset.currentText() != COMPACT_PRESET:
+            self.preset.setCurrentIndex(0)
         self.refresh()
 
     def use_preset(self, *args):
         preset = self.preset.currentText()
         if preset == PRESETS[0]:
+            self.refresh()
             return
+        if preset == COMPACT_PRESET:
+            from .compact_export import default_selection
+            with QSignalBlocker(self.simple):
+                self.simple.setChecked(False)
+            self.refresh()
+            self.selected = default_selection(self.inventory.options)
+            self.refresh()
+            return
+        if self.inventory.compact:
+            self.refresh()
         categories = {PRESETS[1]: CATEGORIES[:1], PRESETS[2]: CATEGORIES[3:], PRESETS[3]: CATEGORIES[1:2],
                       PRESETS[4]: CATEGORIES[2:3], PRESETS[5]: CATEGORIES}[preset]
         self.selected = {k for k, o in self.inventory.options.items() if not o.reason and o.category in categories
@@ -627,7 +643,8 @@ class ProjectExportPanel(QWidget):
 
     def remove_unavailable(self):
         self.selected.difference_update(i.option.key for i in self.preview.items if i.option.reason)
-        self.preset.setCurrentIndex(0)
+        if self.preset.currentText() != COMPACT_PRESET:
+            self.preset.setCurrentIndex(0)
         self.refresh()
 
     def update_preview(self, *args):
@@ -646,7 +663,7 @@ class ProjectExportPanel(QWidget):
             self.remove.hide()
             return
         pending = sum(bool(i.option.reason) for i in self.preview.items)
-        sources = {i.option.key[:2]: i.option.owner for i in self.preview.items}
+        sources = {i.option.key[:2] for i in self.preview.items if i.option.key[0] != "project"}
         self.tree.clear()
         nodes = {}
         def node(path):

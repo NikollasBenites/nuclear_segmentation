@@ -134,3 +134,33 @@ def test_exact_scientific_ids_in_export_files(tmp_path):
     assert by_id["15"]["accepted_cytoplasmic_id"] == ""
     with (tmp_path / "nuclear_association_measurements.csv").open() as stream:
         assert next(csv.DictReader(stream))["nuclear_id"] == str(BIG)
+
+
+def test_three_eligible_nuclei_share_one_automatic_cytoplasmic_mask():
+    from types import SimpleNamespace
+
+    from nuclear_segmentation.automatic_matching import OverlapStatistics, classify_population
+    from nuclear_segmentation.compact_export import density_row, matched_rows
+
+    target = 2**54 + 29
+    nuclear_ids = (7, 9, 2**54 + 3)
+    result = classify_population(
+        OverlapStatistics((), 1.0, dict.fromkeys(nuclear_ids, 5), {target: 21},
+                          {(7, target): 5, (9, target): 5}),
+        MatchingSettings(), (1, 2),
+    )
+    decisions = [(row, "Matched", target) if row.nuclear_id == 7 else (row, "Not Reviewed", None)
+                 for row in result.nuclei]
+    totals = matched.metrics(result, decisions, 0.002)
+    owner = SimpleNamespace(session_id="reference", display_name="Nuclei")
+    option = SimpleNamespace(owner="Nuclei → Cytoplasm", metadata={"association_id": "pair"})
+    q = dict(retained_nuclei_in_roi=3, roi_effective_volume_mm3=.002, counting_rule="Directional Z entry",
+             scientific_roi_sha256="reviewed-roi")
+    total = density_row(owner, q, population="Total eligible nuclei", evidence="Counting",
+                        count=3, density=3 / q["roi_effective_volume_mm3"])
+    rows = matched_rows(owner, q, option, totals)
+    assert [row["density"] for row in [total, *rows]] == [1500, 1000, 500, 500, 500]
+    assert [row["units"] for row in rows] == ["nuclei/mm³", "masks/mm³"] * 2
+    assert {row["review_coverage"] for row in rows} == {"1/3"}
+    assert {row["review_status"] for row in rows} == {"Partial"}
+    assert all(row["density"] is None for row in matched_rows(owner, None, option, totals))

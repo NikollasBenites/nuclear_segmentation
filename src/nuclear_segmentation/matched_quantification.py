@@ -29,42 +29,53 @@ def _counting_inputs(owner, result):
         or not owner.scientific_roi_reviewed
         or not q
         or q.get("density_status") != "valid"
+        or q.get("scientific_roi_provenance") != owner.scientific_roi_provenance
         or q.get("session_id") != owner.session_id
         or q.get("geometry_revision") != owner.geometry_revision
         or set(q.get("retained_mask_ids", ())) != result.statistics.nuclear_voxels.keys()
         or q.get("retained_nuclei_in_roi") != len(result.nuclei)
-        or q["filter_settings"] != owner.filtering_result["settings"]
+        or q.get("filter_settings") != owner.filtering_result["settings"]
         or q.get("source_identity") != owner.filtering_result["measurement_provenance"]
     ):
         raise ValueError(
             "Review the nuclear ROI and obtain current quantification for these retained nuclei."
         )
-    volume = q["roi_effective_volume_mm3"]
-    if not isfinite(volume) or volume <= 0:
+    volume = q.get("roi_effective_volume_mm3")
+    if volume is None or not isfinite(volume) or volume <= 0:
         raise ValueError("A positive calibrated effective sampling volume is required.")
     return result, q
 
 
 def metrics(result, outcomes, volume):
-    if not isfinite(volume) or volume <= 0:
+    if volume is not None and (not isfinite(volume) or volume <= 0):
         raise ValueError("Invalid effective sampling volume.")
     n = len(result.nuclei)
     counts, reviewed_links = Counter(), Counter()
     for _, status, target in outcomes:
         counts[status] += 1
-        if status == "Matched":
+        if status == "Matched" and target is not None:
             reviewed_links[target] += 1
-    automatic, reviewed = result.class_counts["MATCH"], counts["Matched"]
+    automatic_links = Counter(row.accepted_cytoplasmic_id for row in result.nuclei
+                              if row.auto_class == "MATCH" and row.accepted_cytoplasmic_id is not None)
+    automatic, reviewed = sum(automatic_links.values()), sum(reviewed_links.values())
+    reviewed_count = sum(counts[status] for status in ("Matched", "Unmatched", "Uncertain"))
     return dict(
         eligible_nuclei=n,
         effective_sampling_mm3=volume,
         automatic_counts=dict(result.class_counts),
         automatic_no_match_reasons=dict(result.no_match_reason_counts),
         manual_counts={s: counts[s] for s in (*STATES, "Requires Review")},
+        automatic_matched_nuclei=automatic,
+        reviewed_matched_nuclei=reviewed,
+        automatic_matched_cytoplasmic_masks=len(automatic_links),
+        reviewed_matched_cytoplasmic_masks=len(reviewed_links),
         automatic_matched_fraction=automatic / n if n else None,
         reviewed_matched_fraction=reviewed / n if n else None,
-        automatic_matched_nuclei_per_mm3=automatic / volume,
-        reviewed_matched_nuclei_per_mm3=reviewed / volume,
+        automatic_matched_nuclei_per_mm3=automatic / volume if volume else None,
+        reviewed_matched_nuclei_per_mm3=reviewed / volume if volume else None,
+        automatic_matched_cytoplasmic_masks_per_mm3=len(automatic_links) / volume if volume else None,
+        reviewed_matched_cytoplasmic_masks_per_mm3=len(reviewed_links) / volume if volume else None,
+        current_explicit_reviews=reviewed_count,
         retained_cytoplasmic_objects=len(result.associations),
         automatic_multiple_objects=result.multiple_objects,
         reviewed_multiple_objects=sum(count > 1 for count in reviewed_links.values()),
@@ -78,7 +89,7 @@ def summary(state):
     )
 
 
-def export_snapshot(state, record=None):
+def export_snapshot(state, record=None, *, require_counting=True, canonical_measurements=()):
     if record is None:
         result, q = current_inputs(state)
         owners = state.matching_pair.selected_pair_ids
@@ -86,7 +97,13 @@ def export_snapshot(state, record=None):
         if not state.multi.cyt_current(record):
             raise ValueError("Run current automatic matching for the selected association.")
         owners = record.sessions
-        result, q = _counting_inputs(state.sessions[owners[0]], record.result)
+        result = record.result
+        try:
+            _, q = _counting_inputs(state.sessions[owners[0]], result)
+        except ValueError:
+            if require_counting:
+                raise
+            q = {}
     sources = dict(zip(("nuclear", "cytoplasmic"), owners, strict=True))
     pair = state.matching_pair
     review = pair.review
@@ -105,6 +122,8 @@ def export_snapshot(state, record=None):
                 automatic_target=auto,
                 automatic_multiple=bool(auto is not None and result.associations[auto].multiple),
                 review_status=status,
+                review_decision=event["status"] if event else None,
+                reviewed_requested_target=event["cytoplasmic_id"] if event else None,
                 final_target=target,
                 reviewed_multiple=bool(target and counts[target] > 1),
                 final_intersection_voxels=overlap if target is not None else None,
@@ -122,6 +141,8 @@ def export_snapshot(state, record=None):
         ("cytoplasmic", result.statistics.cytoplasmic_voxels),
     ):
         session = state.sessions[sources[role]]
+        if sources[role] in canonical_measurements:
+            continue
         props = session.filtering_result["properties"]
         if not props.index.is_unique or not set(ids).issubset(props.index):
             raise ValueError(f"Retained {role} IDs are missing from the measurement table.")
@@ -149,17 +170,17 @@ def export_snapshot(state, record=None):
             for role in ("nuclear", "cytoplasmic")
         },
         eligible_counting_model="Retained nuclear IDs published by nuclear Quantification.",
-        counting_rule=q["counting_rule"],
-        roi_sha256=q["scientific_roi_sha256"],
-        effective_sampling_planes=list(map(bool, q["effective_sampling_planes"])),
+        counting_rule=q.get("counting_rule"),
+        roi_sha256=q.get("scientific_roi_sha256"),
+        effective_sampling_planes=list(map(bool, q.get("effective_sampling_planes", ()))),
         final_policy="Only current explicit Matched decisions supply final target IDs.",
         review_history=history,
         interpretation="Missing association does not establish absence of marker expression.",
     )
-    return result, records, tables, provenance, metrics(result, outcomes, q["roi_effective_volume_mm3"])
+    return result, records, tables, provenance, metrics(result, outcomes, q.get("roi_effective_volume_mm3"))
 
 
-def write_package(destination, snapshot):
+def write_package(destination, snapshot, *, compact=False):
     result, records, tables, provenance, totals = snapshot
 
     def table(name, columns, rows):
@@ -168,31 +189,26 @@ def write_package(destination, snapshot):
             writer.writeheader()
             writer.writerows(rows)
 
-    table(
-        "automatic_associations.csv",
-        [f.name for f in fields(NuclearOverlap)] + ["accepted_cytoplasmic_id", "minimum_total_overlap_fraction"],
-        (
-            dict(asdict(row), accepted_cytoplasmic_id=row.accepted_cytoplasmic_id,
-                 minimum_total_overlap_fraction=result.settings.minimum_total_overlap_fraction)
-            for row in result.nuclei
-        ),
+    automatic_columns = [f.name for f in fields(NuclearOverlap)] + [
+        "accepted_cytoplasmic_id", "minimum_total_overlap_fraction",
+    ]
+    def automatic(row):
+        return dict(asdict(row), accepted_cytoplasmic_id=row.accepted_cytoplasmic_id,
+                    minimum_total_overlap_fraction=result.settings.minimum_total_overlap_fraction)
+
+    final_columns = (
+        "nuclear_id", "automatic_class", "automatic_reason", "automatic_target", "automatic_multiple",
+        "review_status", "final_target", "reviewed_multiple", "final_intersection_voxels",
+        "final_fraction_of_nucleus", "comment", "decision_timestamp", "decision_origin",
     )
-    columns = (
-        "nuclear_id",
-        "automatic_class",
-        "automatic_reason",
-        "automatic_target",
-        "automatic_multiple",
-        "review_status",
-        "final_target",
-        "reviewed_multiple",
-        "final_intersection_voxels",
-        "final_fraction_of_nucleus",
-        "comment",
-        "decision_timestamp",
-        "decision_origin",
-    )
-    table("final_associations.csv", columns, records)
+    if compact:
+        reviewed = {row["nuclear_id"]: row for row in records}
+        table("assignments.csv", list(dict.fromkeys([*automatic_columns, *final_columns,
+                                                    "review_decision", "reviewed_requested_target"])),
+              (automatic(row) | reviewed[row.nuclear_id] for row in result.nuclei))
+    else:
+        table("automatic_associations.csv", automatic_columns, map(automatic, result.nuclei))
+        table("final_associations.csv", final_columns, ({k: row[k] for k in final_columns} for row in records))
     table(
         "association_intersections.csv",
         ("nuclear_id", "cytoplasmic_id", "intersection_voxels"),
@@ -203,5 +219,7 @@ def write_package(destination, snapshot):
     )
     for role, props in tables.items():
         props.to_csv(destination / f"{role}_association_measurements.csv", index_label=f"{role}_id")
+    if compact:
+        return
     with (destination / "matched_quantification.json").open("x", encoding="utf-8") as stream:
         json.dump(dict(summary=totals, provenance=provenance), stream, indent=2, allow_nan=False)

@@ -4,6 +4,7 @@ import csv
 from dataclasses import asdict
 import json
 from math import isfinite
+from pathlib import Path
 from shutil import rmtree
 
 import numpy as np
@@ -116,7 +117,7 @@ def eligible_counting_record(owner, reference_ids):
     return None
 
 
-def export_snapshot(state, pair):
+def export_snapshot(state, pair, *, canonical_measurements=()):
     if not state.nuclear_pairs.current(pair):
         raise ValueError("Run current nuclear matching before exporting.")
     from .nuclear_fluorescence_ratio import export_capture
@@ -142,17 +143,20 @@ def export_snapshot(state, pair):
                                             filter_settings=f["settings"], segmentation_input=f["input_segmentation_provenance"],
                                             measurement_input=f["measurement_provenance"])
         props = f.get("properties")
-        if props is not None:
+        if props is not None and owner_id not in canonical_measurements:
             tables[side] = props.loc[list(pair.result[side])].copy()
     ratio = export_capture(state, pair)
     return provenance, rows, list(pair.result["candidates"]), pack_reviews(pair.reviews), quantify(state, pair, rows), tables, ratio
 
 
-def write_package(destination, snapshot):
+def write_package(destination, snapshot, *, artifacts=None):
     provenance, rows, candidates, history, summary, tables, ratio = snapshot
     destination.mkdir()
     try:
         def save_json(name, value):
+            if artifacts is not None:
+                artifacts.metadata[Path(name).stem] = value
+                return
             with (destination / name).open("x", encoding="utf-8") as stream:
                 json.dump(value, stream, indent=2, allow_nan=False, default=lambda x: x.tolist())
 
@@ -190,10 +194,16 @@ def write_package(destination, snapshot):
         from .core import safe_filename
         names = [safe_filename(provenance["sessions"][side]["name"])[:40] for side in SIDES]
         stem = "_".join(("nuclear_nuclear", *names, "_".join(kind.lower().split())))
-        figure.savefig(destination / (stem + ".png"), dpi=300)
-        figure.savefig(destination / (stem + ".svg"))
+        if artifacts is None:
+            figure.savefig(destination / (stem + ".png"), dpi=300)
+            figure.savefig(destination / (stem + ".svg"))
+        else:
+            artifacts.figure(stem, kind, figure)
         plot_candidates(figure, candidates)
-        figure.savefig(destination / "nuclear_nuclear_candidate_qc.png")
+        if artifacts is None:
+            figure.savefig(destination / "nuclear_nuclear_candidate_qc.png")
+        else:
+            artifacts.figure("nuclear_nuclear_candidate_qc", "Candidate QC", figure, vector=False)
         if ratio:
             from .nuclear_fluorescence_ratio import FIELDS
             from .nuclear_ratio_plots import DISTRIBUTION, PLOTS as RATIO_PLOTS, draw
@@ -211,8 +221,11 @@ def write_package(destination, snapshot):
                          bins=options.get("bins", 25) if plot == DISTRIBUTION else 25,
                          identity=options.get("identity", False), unavailable=metadata["unavailable_reason"])
                     stem = "nuclear_nuclear_" + view.lower() + "_" + "_".join(plot.lower().split())
-                    figure.savefig(destination / (stem + ".png"), dpi=300)
-                    figure.savefig(destination / (stem + ".svg"))
+                    if artifacts is None:
+                        figure.savefig(destination / (stem + ".png"), dpi=300)
+                        figure.savefig(destination / (stem + ".svg"))
+                    else:
+                        artifacts.figure(stem, f"{view.title()} · {plot}", figure)
     except Exception:
         rmtree(destination)
         raise

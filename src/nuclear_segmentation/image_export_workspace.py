@@ -45,9 +45,10 @@ def _write_scientific_package(namespace, *, planned=False):
     masks = namespace["masks"]
     export = namespace["desktop_export"]
     destination = export["destination"]
-    error = _export_folder_error(destination.parent, destination.name, check_length=not planned)
-    if error:
-        raise ValueError(error)
+    if "compact" not in export:
+        error = _export_folder_error(destination.parent, destination.name, check_length=not planned)
+        if error:
+            raise ValueError(error)
     _validate_scientific_tiffs(namespace)
     properties = namespace["filter_properties"]
     saved = namespace.pop("saved_manual_review", None)

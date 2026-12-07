@@ -185,6 +185,9 @@ def pair_report(state, outcome_view, classification, quantification, recovery):
          if values.get("matched_fraction") is not None else "Unavailable"),
         ("Total nuclear density", number(values.get("density"), " nuclei/mm³")),
         ("Matched nuclear density", number(values.get("matched_density"), " nuclei/mm³")),
+        ("Unique matched cytoplasmic masks", number(values.get("matched_cytoplasmic_masks"))),
+        ("Unique matched cytoplasmic mask density", number(values.get("matched_cytoplasmic_density"), " masks/mm³")),
+        ("Explicit review coverage", values.get("review_coverage", "Unavailable")),
         ("Effective nuclear sampling volume", number(values.get("volume"), " mm³")),
     )
     detail = tuple((title.replace("_", " "), number(value)) for title, value in groups.items())
@@ -426,7 +429,10 @@ class QuantificationDashboard(QWidget):
             prefix = "automatic" if view == "Automatic" else "reviewed"
             quantification = dict(eligible_nuclei=source["eligible_nuclei"], volume=source["effective_sampling_mm3"],
                                   density=q["retained_nuclei_per_mm3"], matched_fraction=source[prefix + "_matched_fraction"],
-                                  matched_density=source[prefix + "_matched_nuclei_per_mm3"])
+                                  matched_density=source[prefix + "_matched_nuclei_per_mm3"],
+                                  matched_cytoplasmic_masks=source[prefix + "_matched_cytoplasmic_masks"],
+                                  matched_cytoplasmic_density=source[prefix + "_matched_cytoplasmic_masks_per_mm3"],
+                                  review_coverage=f"{source['current_explicit_reviews']}/{source['eligible_nuclei']}")
         return pair_report(state, view, self._classifications[view], quantification, self._pair_error)
 
     def refresh(self, *_, force=False):

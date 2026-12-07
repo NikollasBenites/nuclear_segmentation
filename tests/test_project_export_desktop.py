@@ -10,7 +10,7 @@ from qtpy.QtWidgets import QApplication, QDialogButtonBox, QFileDialog, QPushBut
 import tifffile
 
 from nuclear_segmentation.desktop_window import DesktopWindow
-from nuclear_segmentation.export_plan import CATEGORIES, capture, plan
+from nuclear_segmentation.export_plan import CATEGORIES, COMPACT_PRESET, capture, plan
 from nuclear_segmentation.export_profiles import apply_workspace_profile, workspace_profile
 from nuclear_segmentation.image_export_workspace import _write_scientific_package, scientific_namespace
 from test_cellpose_execution import _fake_result
@@ -171,7 +171,7 @@ def test_full_project_package(qapp, tmp_path, monkeypatch):
         choose(workspace.mask_version, "raw")
         choose(workspace.mask_version, "retained")
         choose_source(workspace.sources, ("session", cyto.session_id))
-        click(workspace.output_rows["session", cyto.session_id, "syglass"].check)
+        click(workspace.output_rows["session", cyto.session_id, "tiff_exchange"].check)
         click(workspace.category_buttons[CATEGORIES[1]])
         choose(workspace.image_source, "prepared")
         choose(workspace.dtype, "float32")
@@ -184,7 +184,7 @@ def test_full_project_package(qapp, tmp_path, monkeypatch):
         workspace.selected.update({
             *(("session", ref.session_id, k) for k in ("csv", "pdf", "png", "raw", "edited", "retained", "excluded", "roi")),
             ("session", marker.session_id, "raw"), ("session", cyto.session_id, "measurements"),
-            ("session", cyto.session_id, "syglass"), ("session", other_cyto.session_id, "raw"), ("image", "original", "image"), ("image", "prepared", "image"),
+            ("session", cyto.session_id, "tiff_exchange"), ("session", other_cyto.session_id, "raw"), ("image", "original", "image"), ("image", "prepared", "image"),
             ("association", nn.association_id, "results"), ("association", cyt_pair.association_id, "results"),
             ("association", cyt_pair.association_id, "occupancy"), ("integrated", integrated.association_id, "results"),
             ("association", nn.association_id, "automatic/reference/Matched"),
@@ -244,7 +244,7 @@ def test_full_project_package(qapp, tmp_path, monkeypatch):
             window.resize(1024, 680)
         workspace.scroll.ensureWidgetVisible(workspace.channel_list, 4, 20)
         qapp.processEvents()
-        screenshot(window, f"syglass-{round(100 * window.devicePixelRatioF())}.png")
+        screenshot(window, f"tiff-exchange-{round(100 * window.devicePixelRatioF())}.png")
         expected = set()
         for item in workspace.preview.items:
             o = item.option
@@ -287,6 +287,13 @@ def test_full_project_package(qapp, tmp_path, monkeypatch):
         assert workspace.execute(False)
         _wait(qapp, lambda: not window.image_export.busy)
         assert len(list((tmp_path / "Simple_Export").glob("*.tif"))) == 1
+        choose(workspace.preset, COMPACT_PRESET)
+        assert not workspace.simple.isEnabled()
+        assert ("session", marker.session_id, "measurements") in workspace.selected
+        assert any(item.path.name == "START_HERE.html" for item in workspace.preview.items)
+        workspace.tree_box.set_expanded(True)
+        workspace.scroll.ensureWidgetVisible(workspace.tree)
+        screenshot(window, "compact-preview.png")
     finally:
         _wait(qapp, lambda: not window.image_export.busy)
         window.close()

@@ -94,7 +94,7 @@ def test_optional_formats_fail_before_worker(scientific_export, tmp_path, monkey
     panel = window.context_panel.export_page
     monkeypatch.setattr(window.image_export, "_start", lambda *a: pytest.fail("worker started"))
     monkeypatch.setitem(sys.modules, "zarr", None)
-    for output, message in (("ngff", "nuclear-segmentation-app[zarr]"), ("syglass", "exact-ID")):
+    for output, message in (("ngff", "nuclear-segmentation-app[zarr]"), ("tiff_exchange", "exact-ID")):
         profile = export_profiles.capture(window)
         profile["outputs"] = [output]
         export_profiles.apply(window, profile)
