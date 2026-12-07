@@ -1,3 +1,4 @@
+import pytest
 from qtpy.QtTest import QTest
 
 from test_matching_pair import qapp, window_pair, choose_in_panel
@@ -57,3 +58,45 @@ def test_explicit_modes_and_readonly_handoff(window_pair, qapp):
         w.geometry_panel.discard()
     w.set_workflow("matching")
     assert result is pair.current_result and p.candidate_explorer.nucleus == 13
+
+
+@pytest.mark.parametrize("from_review", [False, True], ids=["matching", "manual-review"])
+@pytest.mark.parametrize(("role", "label"), [("nuclear", 13), ("cytoplasmic", 23)])
+def test_edit_geometry_opens_the_selected_masks_2d_slice(window_pair, qapp, from_review, role, label):
+    w, _ = window_pair
+    nuclear, cyto = inspection_pair(w)
+    owner, other = (nuclear, cyto) if role == "nuclear" else (cyto, nuclear)
+    w.project_state.select_session(other.session_id)
+    panel = choose_in_panel(w, nuclear, cyto)
+    run_job(w.project_state.matching_pair)
+    viewer = w.embedding.viewer
+    viewer.dims.set_point(0, 0)
+    w.matching_display.select_object("nuclear" if from_review else role, 13 if from_review else label)
+    edit = panel.edit_selected
+    if from_review:
+        panel.review_selected.click()
+        review = w.association_panel
+        assert review.nuclei.currentText() == "13"
+        review.follow.setChecked(False)
+        if role == "cytoplasmic":
+            review.targets.setCurrentText("99")
+            review.targets.setCurrentText("23")
+        edit = review.edit_geometry
+
+    viewer.dims.set_point(0, 0)
+    viewer.scene.camera.center = (0, 3, 3)
+    viewer.scene.camera.zoom = 2
+    assert edit.isEnabled()
+    edit.click()
+    qapp.processEvents()
+
+    assert w.navigation.current_workflow == "proofreading"
+    assert w.project_state.active_session is owner
+    layer = viewer.layers.selection.active
+    assert w.project_state.owns_mask_layer(layer)
+    assert w.mask_selection.selected_mask_id == label
+    assert viewer.dims.ndisplay == 2 and viewer.dims.current_step[0] == 2
+    world = (viewer.dims.point[0], *viewer.scene.camera.center[-2:])
+    voxel = tuple(round(v) for v in layer.world_to_data(world))
+    assert layer.data[voxel] == label
+    assert viewer.scene.camera.zoom == pytest.approx(2)

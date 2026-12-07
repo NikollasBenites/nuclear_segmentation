@@ -56,6 +56,7 @@ from . import association_checkpoint, multi_checkpoint, nuclear_checkpoint
 from .nuclear_panel import NuclearPanel
 from .multi_panel import MultiPanel
 from .association_panel import AssociationPanel
+from .matching_inspection import center_on_voxel, focus_voxel
 from .matching_panel import MatchingDisplay
 from .matching_navigation import SpatialView
 from .session_display import SessionMaskDisplay
@@ -2163,6 +2164,7 @@ class DesktopWindow(QMainWindow):
             self.mask_display.clear_population()
         review = self.association_panel
         target = None
+        target_layer = None
         view = None
         if key == "proofreading" and self.interface.presentation.association:
             self.recovery.remember()
@@ -2211,7 +2213,7 @@ class DesktopWindow(QMainWindow):
         if target:
             self._transferring_inspection = True
             try:
-                self.geometry_panel.inspect_handoff(*target)
+                target_layer = self.geometry_panel.inspect_handoff(*target)
             finally:
                 self._transferring_inspection = False
         self.interface.last_stage[self.interface.scope] = key
@@ -2229,8 +2231,13 @@ class DesktopWindow(QMainWindow):
             self.navigation.set_legend(key, None)
             self.results.section_window.close()
         if view is not None:
-            location = self.matching_display.location()
-            (location.view if target and location else view).restore(self.embedding.viewer)
+            viewer = self.embedding.viewer
+            view.restore(viewer)
+            if target_layer is not None and viewer.dims.ndisplay == 2:
+                properties = self.project_state.filtering_result.get("properties")
+                point = focus_voxel(target_layer.data, target[2], properties)
+                if point is not None:
+                    center_on_voxel(viewer, target_layer, point)
         association_display = matching_inspection or review.active
         self.pair_appearance.setVisible(association_display)
         self.context_panel.matching_page.show_inputs.setVisible(key == "matching")

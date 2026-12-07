@@ -232,6 +232,7 @@ class GeometryPanel(CollapsibleSection):
         self.viewer.layers.selection.active = layer
         self.window.viewer_toolbar.activate_tool("review")
         self.window.mask_selection.restore_selection(layer, label)
+        return layer
 
     def dispose(self):
         self.clear_handoff()
