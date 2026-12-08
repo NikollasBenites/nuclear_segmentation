@@ -35,6 +35,7 @@ def saved_mode(settings):
 class Presentation:
     mode: str
     role: str
+    advanced: bool = True
 
     @property
     def association(self):
@@ -53,6 +54,8 @@ class Presentation:
         return ASSOCIATION_STAGES if self.association else SESSION_STAGES
 
     def subpage_allowed(self, subpage):
+        if subpage == "normalization":
+            return self.advanced
         return subpage != "roi_counting" or self.nuclear
 
     def result_allowed(self, page):

@@ -386,8 +386,10 @@ def test_basic_normalization_uses_automatic_input_and_preserves_advanced_selecti
     panel = window.context_panel.preprocessing_page
     profiles = window.interface.selector
     combo = panel.normalization_input_combo
+    normalization_tab = window.navigation._subpage_buttons["preprocessing"]["normalization"]
     window.set_workflow("preprocessing")
     window.navigation.set_subpage("normalization", emit=True)
+    assert not normalization_tab.isHidden()
 
     def preview(source, description):
         assert panel.normalization_options()["input_source"] == source
@@ -398,10 +400,18 @@ def test_basic_normalization_uses_automatic_input_and_preserves_advanced_selecti
 
     profiles.setCurrentText("Basic")
     assert panel.normalization_input_label.isHidden() and combo.isHidden()
+    assert normalization_tab.isHidden()
+    assert window.navigation.current_subpage == "crop_roi"
+    assert window.context_panel.heading.text() != "Segmentation Input Normalization"
+    window.navigation.set_subpage("normalization", emit=True)
+    assert window.navigation.current_subpage == "crop_roi"
     preview("working_original", "Original working image")
     previous_layer = window.normalization.preview_layer
     profiles.setCurrentText("Advanced")
     assert not panel.normalization_input_label.isHidden() and not combo.isHidden()
+    assert not normalization_tab.isHidden()
+    normalization_tab.click()
+    assert window.context_panel.heading.text() == "Segmentation Input Normalization"
     assert window.normalization.preview_layer is previous_layer
 
     z_panel = panel.z_correction_panel
