@@ -402,6 +402,7 @@ def _validate_normalization_controls(normalization, indexes):
         normalization["channel_index"] not in indexes
         or normalization["mode"] not in {"cellpose_default", "disabled", "percentile", "roi_fixed"}
         or normalization["input_source"] not in {"working_original", "z_corrected"}
+        or normalization.get("input_source_override") not in (None, "working_original", "z_corrected")
         or type(normalization["norm3D"]) is not bool
         or not all(0 <= normalization[key] <= 100 for key in ("lower", "upper"))
     ):
@@ -809,9 +810,9 @@ def _validate_results(state):
         shape = segmentation["mask_shape"]
         ids = _label_ids(masks, shape)
         if (
-            not ids or type(segmentation["object_count"]) is not int
+            type(segmentation["object_count"]) is not int
             or segmentation["object_count"] != len(ids)
-            or segmentation["maximum_label_id"] != max(ids)
+            or segmentation["maximum_label_id"] != max(ids, default=0)
         ):
             raise ValueError("The raw label IDs do not match the segmentation record.")
         for key in ("edited_masks", "model_input_volume", "raw_3d_probs"):

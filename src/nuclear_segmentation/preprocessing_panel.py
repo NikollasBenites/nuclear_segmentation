@@ -28,6 +28,7 @@ class PreprocessingPanel(QWidget):
     normalization_apply_requested = Signal()
     normalization_reset_requested = Signal()
     normalization_settings_changed = Signal()
+    normalization_effective_input_changed = Signal()
     normalization_roi_draw_requested = Signal()
     normalization_roi_edit_requested = Signal()
     normalization_roi_clear_requested = Signal()
@@ -47,7 +48,10 @@ class PreprocessingPanel(QWidget):
         super().__init__(parent)
         self.project_state = project_state
         self._normalization_input_channel = None
-        self._normalization_corrected_available = False
+        self._normalization_source_override = None
+        self._normalization_automatic_source = "working_original"
+        self._normalization_effective_source = "working_original"
+        self._normalization_advanced = True
         normalization_page = QWidget()
         layout = QVBoxLayout(normalization_page)
         layout.setContentsMargins(0, 8, 0, 0)
@@ -58,6 +62,7 @@ class PreprocessingPanel(QWidget):
         normalization_form.setContentsMargins(10, 8, 10, 10)
         normalization_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         normalization_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.normalization_form = normalization_form
         self.normalization_channel_combo = QComboBox()
         self.normalization_input_combo = QComboBox()
         self.normalization_mode_combo = QComboBox()
@@ -71,12 +76,11 @@ class PreprocessingPanel(QWidget):
             "ROI-derived fixed limits", "roi_fixed"
         )
         self.normalization_mode_combo.addItem("Disabled normalization", "disabled")
-        for label, combo in (
-            ("Source channel", self.normalization_channel_combo),
-            ("Normalization preview input", self.normalization_input_combo),
-            ("Mode", self.normalization_mode_combo),
-        ):
-            add_stacked_combo_row(normalization_form, label, combo)
+        add_stacked_combo_row(normalization_form, "Source channel", self.normalization_channel_combo)
+        self.normalization_input_label = add_stacked_combo_row(
+            normalization_form, "Normalization preview input", self.normalization_input_combo
+        )
+        add_stacked_combo_row(normalization_form, "Mode", self.normalization_mode_combo)
         self.percentiles = {}
         for key, value in (("lower", 1.), ("upper", 99.)):
             control = SyncedNumericControl(0, 100, 3, label=f"{key.title()} percentile")
@@ -175,9 +179,9 @@ class PreprocessingPanel(QWidget):
         self.normalization_channel_combo.currentIndexChanged.connect(
             self.refresh_normalization_inputs
         )
+        self.normalization_input_combo.currentIndexChanged.connect(self._normalization_source_selected)
         for signal in (
             self.normalization_channel_combo.currentIndexChanged,
-            self.normalization_input_combo.currentIndexChanged,
             self.normalization_mode_combo.currentIndexChanged,
             self.normalization_lower.valueChanged,
             self.normalization_upper.valueChanged,
@@ -296,17 +300,18 @@ class PreprocessingPanel(QWidget):
             )
 
     def normalization_options(self) -> dict:
-        options = self.normalization_settings()
+        options = self.normalization_settings(include_override=False)
+        options["input_source"] = self._normalization_effective_source
         if not 0 <= options["lower"] < options["upper"] <= 100:
             raise ValueError("Percentiles must satisfy 0 <= lower < upper <= 100.")
         if options["channel_index"] is None:
             raise ValueError("Select a normalization source channel.")
         return options
 
-    def normalization_settings(self) -> dict:
+    def normalization_settings(self, *, include_override=True) -> dict:
         lower = float(self.normalization_lower.value())
         upper = float(self.normalization_upper.value())
-        return {
+        settings = {
             "channel_index": self.normalization_channel_combo.currentData(),
             "mode": str(self.normalization_mode_combo.currentData()),
             "lower": lower,
@@ -314,13 +319,15 @@ class PreprocessingPanel(QWidget):
             "norm3D": bool(self.normalization_norm3d.isChecked()),
             "input_source": str(self.normalization_input_combo.currentData()),
         }
+        if include_override:
+            settings["input_source_override"] = self._normalization_source_override
+        return settings
 
     def restore_normalization_settings(self, options):
         with ExitStack() as signals:
             fields = (
                 (self.normalization_channel_combo, "channel_index"),
                 (self.normalization_mode_combo, "mode"),
-                (self.normalization_input_combo, "input_source"),
             )
             for field in (*[field for field, _ in fields], self.normalization_lower,
                           self.normalization_upper, self.normalization_norm3d):
@@ -329,57 +336,70 @@ class PreprocessingPanel(QWidget):
                 index = field.findData(options[key])
                 if index >= 0:
                     field.setCurrentIndex(index)
-                if key == "channel_index":
-                    self.refresh_normalization_inputs()
+            self._normalization_input_channel = self.normalization_channel_combo.currentData()
+            self._normalization_source_override = options.get("input_source_override", options["input_source"])
+            self.refresh_normalization_inputs(notify=False)
             self.percentiles["lower"].setValue(options["lower"])
             self.percentiles["upper"].setValue(options["upper"])
             self.normalization_norm3d.setChecked(options["norm3D"])
 
-    def refresh_normalization_inputs(self, *args, prefer_effective=False) -> None:
-        previous = self.normalization_input_combo.currentData()
+    def set_normalization_advanced(self, advanced: bool) -> None:
+        self._normalization_advanced = advanced
+        self.normalization_form.setRowVisible(self.normalization_input_label, advanced)
+        self.normalization_form.setRowVisible(self.normalization_input_combo, advanced)
+        self._update_normalization_effective_input()
+
+    @property
+    def normalization_advanced(self) -> bool:
+        return self._normalization_advanced
+
+    def refresh_normalization_inputs(self, *args, notify=True) -> None:
         channel_index = self.normalization_channel_combo.currentData()
-        previous_channel = self._normalization_input_channel
-        previously_corrected = self._normalization_corrected_available
+        if channel_index != self._normalization_input_channel:
+            self._normalization_input_channel = channel_index
+            self._normalization_source_override = None
+        state = self.project_state
+        options = state.z_correction_options.get(channel_index)
         corrected = (
-            channel_index is not None
-            and int(channel_index) in self.project_state.z_correction_applied
-            and int(channel_index) in self.project_state.z_correction_options
-            and int(channel_index) in self.project_state.z_correction_reports
-            and self.project_state.z_correction_reports[int(channel_index)].get(
-                "options"
-            ) == self.project_state.z_correction_options[int(channel_index)]
+            channel_index in state.z_correction_applied and options is not None
+            and state.z_correction_reports.get(channel_index, {}).get("options") == options
         )
-        blocked = self.normalization_input_combo.blockSignals(True)
-        self.normalization_input_combo.clear()
-        self.normalization_input_combo.addItem(
-            "Original working image", "working_original"
+        self._normalization_automatic_source = (
+            "z_corrected" if corrected and channel_index == state.active_channel_index
+            and options.get("segmentation", True) else "working_original"
         )
-        if channel_index is not None:
-            label = "Z-corrected image (applied)" if corrected else "Z-corrected image (requires applied correction)"
-            self.normalization_input_combo.addItem(label, "z_corrected")
-        wanted = previous if previous_channel == channel_index else "working_original"
-        newly_effective = corrected and (
-            not previously_corrected or previous_channel != int(channel_index)
-        )
-        if (
-            corrected
-            and int(channel_index) == self.project_state.active_channel_index
-            and self.project_state.z_correction_options[int(channel_index)].get("segmentation", True)
-            and (newly_effective or prefer_effective and previous is None)
-        ):
-            wanted = "z_corrected"
-        position = self.normalization_input_combo.findData(wanted)
-        self.normalization_input_combo.setCurrentIndex(max(0, position))
-        self.normalization_input_combo.blockSignals(blocked)
-        self._normalization_input_channel = (
-            None if channel_index is None else int(channel_index)
-        )
-        self._normalization_corrected_available = bool(corrected)
-        if previous != self.normalization_input_combo.currentData():
+        combo = self.normalization_input_combo
+        with QSignalBlocker(combo):
+            combo.clear()
+            combo.addItem("Original working image", "working_original")
+            if channel_index is not None:
+                label = ("Z-corrected image (applied)" if corrected
+                         else "Z-corrected image (requires applied correction)")
+                combo.addItem(label, "z_corrected")
+            position = combo.findData(self._normalization_source_override)
+            combo.setCurrentIndex(position if position >= 0 else combo.findData(self._normalization_automatic_source))
+        self._update_normalization_effective_input(notify=notify)
+
+    def _update_normalization_effective_input(self, *, notify=True) -> None:
+        source = (self.normalization_input_combo.currentData() if self._normalization_advanced
+                  else self._normalization_automatic_source)
+        if source != self._normalization_effective_source:
+            self._normalization_effective_source = source
+            if notify:
+                self.normalization_effective_input_changed.emit()
+
+    def _normalization_source_selected(self, *args) -> None:
+        self._normalization_source_override = self.normalization_input_combo.currentData()
+        self._update_normalization_effective_input(notify=False)
+        if self._normalization_advanced:
             self._normalization_setting_changed()
 
     def _z_correction_changed(self, *args) -> None:
-        self.refresh_normalization_inputs(prefer_effective=True)
+        self.refresh_normalization_inputs()
+
+    def reset_normalization_input(self) -> None:
+        self._normalization_source_override = None
+        self.refresh_normalization_inputs(notify=False)
 
     def _request_normalization_calculation(self) -> None:
         try:

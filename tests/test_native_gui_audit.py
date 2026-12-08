@@ -74,6 +74,34 @@ def check_rows(combo):
     assert combo.width() == width
 
 
+def test_calibration_source_grows_with_wrapped_text(desktop):
+    w = desktop
+    w.set_workflow("project")
+    panel = w.context_panel.project_page
+    panel.sections["calibration"].set_expanded(True)
+    label = panel.calibration_source
+    spacing = (2.0, 0.4, 0.5)
+    w.resize(1280, 900)
+    QTest.qWait(80)
+    widths = []
+    heights = []
+    viewport = panel.parentWidget()
+    for width in (320, 500):
+        w.context_container.setFixedWidth(width)
+        QTest.qWait(80)
+        assert w.context_container.width() == width
+        for source in ("OME metadata", "Physical voxel calibration recorded in the original image metadata " * 3):
+            panel.set_calibration(spacing, source)
+            QTest.qWait(80)
+            assert label.isVisible() and label.text() == source
+            assert label.contentsRect().height() >= label.heightForWidth(label.width())
+            assert label.mapTo(viewport, label.rect().topRight()).x() <= viewport.rect().right()
+            assert [float(field.text()) for field in panel.spacing_fields] == list(spacing)
+        widths.append(label.width())
+        heights.append(label.height())
+    assert widths[0] < widths[1] and heights[0] > heights[1], (widths, heights)
+
+
 @pytest.mark.parametrize("size,theme", [((1024, 680), "Dark"), ((1280, 900), "Light")])
 def test_open_header_channel_and_dialog_popups(desktop, size, theme):
     w = desktop

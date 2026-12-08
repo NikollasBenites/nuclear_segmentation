@@ -467,5 +467,9 @@ class ZCorrectionPanel(QWidget):
             self.set_channel_state(int(index), "No correction")
         self._load_current_settings()
 
+    def restore_channel_controls(self, options_by_index) -> None:
+        self._settings.update({index: dict(options) for index, options in options_by_index.items()})
+        self._load_current_settings()
+
     def dispose(self) -> None:
         self.project_state.channels_changed.disconnect(self.set_channels)

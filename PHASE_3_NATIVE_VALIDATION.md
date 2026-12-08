@@ -60,6 +60,51 @@ Use both appearances and profiles at 1024 × 680 logical pixels and at the usual
 | Move the application between Retina and an external display, change scale, disconnect the display and restart. Check pane dimensions, visible focus and mouse picking. Record Intel/Apple Silicon and CPU/MPS result. | Pending |
 | Open a portable project produced on Windows. Compare acquisition digest, geometry, physical units, IDs and reviewed outcomes with the sender's record. | Pending |
 
+### Installation audit follow-up (INST-03 and INST-04)
+
+**INST-03 remains Blocked.** The audit used an M3 MacBook Pro at `99fbe19`. The fresh Python 3.12 `.venv-audit` passed `pip check`, then both NuCytoSeg and a standalone PyQt6 `QApplication` failed to load `cocoa`. `libqcocoa.dylib` was present and an explicit `QT_QPA_PLATFORM_PLUGIN_PATH` produced the same failure. The existing `.venv-nucytoseg` launched the same checkout and displayed a small stack. Use that environment for functional retesting while the fresh install is investigated.
+
+On that Mac, run the following from the audit checkout. Compare the output from both environments, including the plugin loader and dynamic linker errors.
+
+```sh
+sw_vers
+uname -m
+for env in .venv-audit .venv-nucytoseg; do
+    "$env/bin/python" -m pip check
+    "$env/bin/python" -m pip show PyQt6 PyQt6-Qt6 PyQt6-sip qtpy napari
+    QT_DEBUG_PLUGINS=1 "$env/bin/python" - <<'PY'
+import ctypes
+import platform
+import subprocess
+import sys
+from pathlib import Path
+
+from PyQt6.QtCore import PYQT_VERSION_STR, QLibraryInfo, QPluginLoader, qVersion
+
+print(sys.executable, sys.version, platform.machine(), platform.mac_ver())
+print("PyQt6", PYQT_VERSION_STR, "Qt runtime", qVersion())
+root = QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath)
+plugin = Path(root) / "platforms" / "libqcocoa.dylib"
+print("Qt plugin path", root, "Cocoa plugin", plugin, "exists", plugin.is_file())
+subprocess.run(["file", "-L", sys.executable, str(plugin)], check=False)
+subprocess.run(["otool", "-L", str(plugin)], check=False)
+try:
+    ctypes.CDLL(str(plugin))
+except OSError as error:
+    print("Dynamic linker", error)
+loader = QPluginLoader(str(plugin))
+if not loader.load():
+    print("Qt plugin loader", loader.errorString())
+PY
+    QT_DEBUG_PLUGINS=1 "$env/bin/python" -u -c \
+        'from PyQt6.QtWidgets import QApplication; print(QApplication([]).platformName())'
+done
+```
+
+Record any inherited `QT_*` and `DYLD_*` overrides and the Python executable architecture. Use the comparison to decide whether dependency constraints, installation instructions or launcher changes are justified. Confirm `pip check`, a standalone `QApplication` reporting `cocoa`, and a NuCytoSeg launch with successful stack import and display in a fresh native macOS environment before marking INST-03 Pass.
+
+**INST-04 remains pending.** Run the Windows clean-install and one-stack startup and import checks on native Windows. The post-fix macOS functional check also needs the audit TIFF metadata import, narrow and wide calibration panels, normalization sources, Z preview discard, and DAPI/MAP2 measurements and filtering. Repeat the zero-object and stop cases on the audited MPS path and record the device and elapsed time.
+
 ### macOS pre-validation audit checks
 
 Use disposable copies of the baseline specimens. Record the commit, reader versions, measured values, screenshots and checkpoint digests beside each result.

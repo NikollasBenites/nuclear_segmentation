@@ -270,6 +270,14 @@ def test_applied_z_export_uses_saved_correction_after_reopen(project, tmp_path):
     assert state.z_correction_applied == {1} and 1 in state.z_correction_pending
     assert not state.corrected_measurement_volumes() and not warnings
     export_corrected("After_reopen")
+    z.discard_preview_button.click()
+    assert 1 not in state.z_correction_pending
+    assert 0 in state.z_correction_reports and 0 not in state.z_correction_applied
+    export_corrected("After_discard")
+    _z_preview(window, app, 0, segmentation=False, measurement=True)
+    z.discard_preview_button.click()
+    assert 0 not in state.z_correction_reports and 0 not in window.z_correction.preview_layers
+    assert state.z_correction_applied == {1}
 
     owner = state.nuclear_session
     publish(state, owner, window=window)

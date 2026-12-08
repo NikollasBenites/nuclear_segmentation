@@ -18,10 +18,14 @@ from .config import defaults, validate_config
 from .model_selector import ModelSelector
 
 
+EMPTY_RESULT_MESSAGE = "Segmentation completed. No objects detected."
+
+
 class SegmentationPanel(QWidget):
     """Edit the existing scientific configuration without loading Cellpose."""
 
     run_requested = Signal()
+    stop_requested = Signal()
     configuration_changed = Signal()
     mask_review_requested = Signal()
 
@@ -29,6 +33,8 @@ class SegmentationPanel(QWidget):
         super().__init__(parent)
         self.project_state = project_state
         self._defaults = defaults()
+        self._advanced_visible = True
+        self._stopping = False
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 8, 0, 0)
 
@@ -104,7 +110,7 @@ class SegmentationPanel(QWidget):
         section = CollapsibleSection("cellpose_advanced", "Advanced Parameters", expanded=False)
         self.advanced_section = section
         self.custom_advanced = QLabel("Custom advanced settings active")
-        self.custom_advanced.setToolTip("Expand Advanced Parameters to inspect the settings used by the next run.")
+        self.custom_advanced.setToolTip("Switch to Advanced to inspect the settings used by the next run.")
         self.custom_advanced.setWordWrap(True)
         root.addWidget(self.custom_advanced)
         self.custom_advanced.hide()
@@ -169,6 +175,9 @@ class SegmentationPanel(QWidget):
         self.execute_button.setEnabled(False)
         self.execute_button.setToolTip("Run the existing Cellpose pipeline on the current working image.")
         content.addWidget(self.execute_button)
+        self.stop_button = QPushButton("Stop Segmentation")
+        self.stop_button.hide()
+        content.addWidget(self.stop_button)
         self.return_to_results_button = QPushButton("Return to Completed Results")
         self.return_to_results_button.hide()
         content.addWidget(self.return_to_results_button)
@@ -231,6 +240,7 @@ class SegmentationPanel(QWidget):
         project_state.sessions_changed.connect(self._refresh_result_summary)
         project_state.sessions_changed.connect(self.refresh)
         self.execute_button.clicked.connect(self.run_requested)
+        self.stop_button.clicked.connect(self.stop_requested)
         self.view_parameters_button.toggled.connect(
             self.executed_parameters.setVisible
         )
@@ -251,17 +261,21 @@ class SegmentationPanel(QWidget):
 
     def _show_configuration(self) -> None:
         for section in self._configuration_sections:
-            section.show()
+            section.setVisible(section is not self.advanced_section or self._advanced_visible)
         self.results_section.hide()
         has_result = bool(
             self.project_state.segmentation_result is not None
             and self.project_state.segmentation_is_current
         )
-        self.return_to_results_button.setVisible(has_result)
+        self.return_to_results_button.setVisible(has_result and not self._busy)
         if has_result and not self._busy:
             self.execution_summary.setText(
                 "These settings apply to the next execution. Existing masks remain available."
             )
+
+    def set_advanced_visible(self, visible: bool) -> None:
+        self._advanced_visible = visible
+        self.advanced_section.setVisible(visible and self.results_section.isHidden())
 
     def _show_completed_result(self) -> None:
         result = self.project_state.segmentation_result
@@ -297,7 +311,7 @@ class SegmentationPanel(QWidget):
             "Disabled" if normalize is False else "Custom Cellpose normalization"
         )
         return "\n".join((
-            "Status: Completed",
+            EMPTY_RESULT_MESSAGE if result.get("object_count") == 0 else "Status: Completed",
             f"Session: {self.project_state.active_session.display_name}",
             f"Segmentation type: {self.project_state.active_session.scientific_role.title()}",
             f"Model: {result.get('model_name', config.get('MODEL_NAME', '—'))}",
@@ -495,7 +509,9 @@ class SegmentationPanel(QWidget):
             missing.append(str(error))
             if isinstance(error, ZCorrectionInputError):
                 self.z_input_error = str(error)
-        if self._busy:
+        if self._stopping:
+            self.readiness.setText("Stop requested. Waiting for Cellpose to reach a safe stopping point.")
+        elif self._busy:
             self.readiness.setText("Cellpose segmentation is running. Project inputs are locked.")
         elif self._external_busy:
             self.readiness.setText("Wait for the active project operation to finish.")
@@ -516,6 +532,7 @@ class SegmentationPanel(QWidget):
 
     def set_execution_running(self, running: bool) -> None:
         self._busy = bool(running)
+        self._stopping = False
         for widget in (
             self.model_selector, self.device, self.mode, self.cellprob, self.min_size,
             self.stitch, self.batch_size, self.resample, self.rescale_enabled,
@@ -524,9 +541,22 @@ class SegmentationPanel(QWidget):
             widget.setEnabled(not running)
         self.execution_progress.setVisible(running)
         self.execution_log.setVisible(running or bool(self.execution_log.toPlainText()))
+        self.stop_button.setVisible(running)
+        self.stop_button.setEnabled(running)
+        self.stop_button.setText("Stop Segmentation")
         self.refresh()
         if running:
             self._show_configuration()
+        else:
+            self.return_to_results_button.setVisible(
+                self.results_section.isHidden() and self.project_state.segmentation_is_current
+            )
+
+    def set_execution_stopping(self) -> None:
+        self._stopping = True
+        self.stop_button.setEnabled(False)
+        self.stop_button.setText("Stopping Segmentation…")
+        self.refresh()
 
     def set_execution_status(self, message: str, *, append: bool = True) -> None:
         self.execution_summary.setText(str(message))
@@ -542,15 +572,19 @@ class SegmentationPanel(QWidget):
             self._show_configuration()
             self.execution_summary.setText("No segmentation has run.")
         elif current:
-            self.execution_summary.setText(
-                f"Completed — {result['object_count']:,} objects; "
-                f"mask shape {tuple(result['mask_shape'])}; device {result['device']}."
-            )
+            self.execution_summary.setText(self.completed_execution_summary(result))
             self._show_completed_result()
         else:
             self.execution_summary.setText(self.project_state.active_session.outdated_segmentation_status)
             self._show_configuration()
         self.refresh()
+
+    @staticmethod
+    def completed_execution_summary(result) -> str:
+        if result["object_count"] == 0:
+            return EMPTY_RESULT_MESSAGE
+        return (f"Completed — {result['object_count']:,} objects; "
+                f"mask shape {tuple(result['mask_shape'])}; device {result['device']}.")
 
     def dispose(self):
         self.model_selector.dispose()

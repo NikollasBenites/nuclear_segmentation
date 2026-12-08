@@ -27,7 +27,8 @@ def capture(window):
         raise ValueError("Correct the pending matching thresholds.")
     return dict(format="NuCytoSeg processing preset", version=1, role=state.active_session.scientific_role,
                 channels=[c.name for c in state.channels], segmentation={k: config[k] for k in INFERENCE},
-                next_analysis={k: config[k] for k in INITIAL}, normalization=prep.normalization_settings(),
+                next_analysis={k: config[k] for k in INITIAL},
+                normalization=prep.normalization_settings(include_override=False),
                 preparation=images.options(),
                 preparation_routes={str(i): route for i, route in images.selected_routes().items()},
                 z_correction=[prep.z_correction_panel.options_for(c.index) for c in state.channels],
