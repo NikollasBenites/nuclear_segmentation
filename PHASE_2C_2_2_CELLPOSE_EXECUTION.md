@@ -58,7 +58,7 @@ Import, model-loading, backend, memory, execution, and result-validation failure
 
 ## Known limitations
 
-- Cellpose does not expose a safe, general cancellation boundary for the existing `model.eval()` call, so cancellation is deliberately unavailable during inference.
+- The Qt6 shell now supports cooperative Stop during Cellpose inference. See the [SEG-01 execution trace, measurements and MPS limits](docs/segmentation-cancellation.md).
 - Progress is indeterminate because the existing stage does not provide reliable numerical completion information.
 - The Labels layer is read-only; full Mask Review integration is outside this phase.
 - Cloud tests mock Cellpose execution and do not validate native Apple MPS performance or OpenGL rendering.

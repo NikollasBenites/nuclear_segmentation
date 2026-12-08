@@ -146,7 +146,10 @@ else:
 
     model_start = perf_counter()
 
-    model = models.CellposeModel(
+    model_class = models.CellposeModel
+    if "wrap_cellpose_model" in globals():
+        model_class = wrap_cellpose_model(model_class, synchronize_selected_device)
+    model = model_class(
         device=DEVICE,
         pretrained_model=MODEL_NAME,
     )
@@ -232,12 +235,14 @@ else:
 
     evaluation_start = perf_counter()
 
-    masks, flows, styles = model.eval(
-        globals().get('model_input_volume', segmentation_volume).copy(),
-        **eval_parameters,
-    )
-
-    synchronize_selected_device()
+    try:
+        masks, flows, styles = model.eval(
+            globals().get('model_input_volume', segmentation_volume).copy(),
+            **eval_parameters,
+        )
+    finally:
+        # A forward hook can unwind eval while Metal/CUDA commands are in flight.
+        synchronize_selected_device()
 
     CELLPOSE_EVAL_SECONDS = float(
         perf_counter() - evaluation_start

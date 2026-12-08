@@ -19,6 +19,7 @@ from .model_selector import ModelSelector
 
 
 EMPTY_RESULT_MESSAGE = "Segmentation completed. No objects detected."
+STOPPING_MESSAGE = "Stopping segmentation. Waiting for the current operation and cleanup to finish…"
 
 
 class SegmentationPanel(QWidget):
@@ -510,7 +511,7 @@ class SegmentationPanel(QWidget):
             if isinstance(error, ZCorrectionInputError):
                 self.z_input_error = str(error)
         if self._stopping:
-            self.readiness.setText("Stop requested. Waiting for Cellpose to reach a safe stopping point.")
+            self.readiness.setText(STOPPING_MESSAGE)
         elif self._busy:
             self.readiness.setText("Cellpose segmentation is running. Project inputs are locked.")
         elif self._external_busy:

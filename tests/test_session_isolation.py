@@ -318,7 +318,7 @@ def test_stop_segmentation_discards_late_outcome_and_unlocks_desktop(isolated_de
         panel.stop_button.click()
         assert not window.segmentation.stop()
         assert "Stopping Segmentation" in panel.stop_button.text()
-        assert "safe stopping point" in panel.readiness.text()
+        assert "Stopping segmentation" in panel.readiness.text()
         assert not panel.execute_button.isEnabled()
         responsive = []
         QTimer.singleShot(0, lambda: responsive.append(True))
@@ -334,7 +334,7 @@ def test_stop_segmentation_discards_late_outcome_and_unlocks_desktop(isolated_de
 
     assert state.segmentation_result is previous and state.session_revision() == revision
     assert window.segmentation.result_layer is layer
-    assert panel.execution_summary.text() == "Segmentation stopped."
+    assert panel.execution_summary.text() == "Segmentation canceled."
     assert panel.stop_button.isHidden() and panel.execute_button.isEnabled()
     assert panel.return_to_results_button.isVisible()
     window.segmentation.runner = lambda scientific, progress: _fake_result(scientific)

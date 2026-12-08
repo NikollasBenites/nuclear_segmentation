@@ -13,7 +13,49 @@ from .cellpose_models import read_model_catalog
 from .geometry_edit import effective_masks, previous_reviewed_ids, retained_geometry
 from .runtime import execute_stage
 from .scientific_input import capture_scientific_input, prepare_captured_scientific_input
-from .segmentation_panel import EMPTY_RESULT_MESSAGE
+from .segmentation_panel import EMPTY_RESULT_MESSAGE, STOPPING_MESSAGE
+
+
+class _SegmentationInterrupted(Exception):
+    pass
+
+
+def _check_interruption(*_hook_args):
+    if QThread.currentThread().isInterruptionRequested():
+        raise _SegmentationInterrupted
+
+
+def _worker_model_class(cellpose_model, synchronize_device):
+    """Add checkpoints to this job's model without changing Cellpose globally."""
+    def batch_finished(*_hook_args):
+        # The forward has submitted its kernels. Cellpose next copies the output
+        # to the CPU. Observe Stop after the outstanding device work has drained.
+        synchronize_device()
+        _check_interruption()
+
+    class WorkerModel(cellpose_model):
+        def eval(self, *args, **kwargs):
+            _check_interruption()
+            return super().eval(*args, **kwargs)
+
+        def _run_net(self, *args, **kwargs):
+            _check_interruption()
+            # Cellpose 4 calls net(X) once per tile batch in all three orientations.
+            with (
+                self.net.register_forward_pre_hook(_check_interruption),
+                self.net.register_forward_hook(batch_finished),
+            ):
+                result = super()._run_net(*args, **kwargs)
+            _check_interruption()
+            return result
+
+        def _compute_masks(self, *args, **kwargs):
+            _check_interruption()
+            result = super()._compute_masks(*args, **kwargs)
+            _check_interruption()
+            return result
+
+    return WorkerModel
 
 
 def execute_cellpose_stage(scientific_input, progress=print):
@@ -38,19 +80,29 @@ def execute_cellpose_stage(scientific_input, progress=print):
         torch=torch,
         io=io,
         models=models,
+        wrap_cellpose_model=_worker_model_class,
         np=np,
         ALLOW_EMPTY_CELLPOSE_RESULT=True,
         perf_counter=perf_counter,
         print=lambda *args, **kwargs: progress(" ".join(str(item) for item in args)),
     )
     progress("Loading model and running the existing Cellpose segmentation stage…")
-    execute_stage(namespace, "segment")
-    progress("Validating segmentation results and finalizing application state…")
+    try:
+        execute_stage(namespace, "segment")
+        progress("Validating segmentation results and finalizing application state…")
+        return _stage_result(namespace, scientific_input)
+    finally:
+        # The executed stage defines functions whose globals point back here.
+        # Release the model and temporary volumes on success, failure and Stop.
+        namespace.clear()
+
+
+def _stage_result(namespace, scientific_input):
     masks = np.asarray(namespace["masks"])
     masks.setflags(write=False)
     model_input = np.asarray(namespace["model_input_volume"]).view()
     model_input.setflags(write=False)
-    result = {
+    return {
         "masks": masks,
         "mask_shape": tuple(int(value) for value in masks.shape),
         "object_count": int(len(namespace["detected_labels"])),
@@ -73,13 +125,6 @@ def execute_cellpose_stage(scientific_input, progress=print):
         # repeating Z correction. This is not a copy or display-adjusted data.
         "model_input_volume": model_input,
     }
-    for key in ("model", "flows", "styles"):
-        namespace.pop(key, None)
-    return result
-
-
-class _SegmentationInterrupted(Exception):
-    pass
 
 
 class SegmentationWorker(QObject):
@@ -93,12 +138,8 @@ class SegmentationWorker(QObject):
         self.job = job
         self.runner = runner
 
-    def _check_interruption(self):
-        if QThread.currentThread().isInterruptionRequested():
-            raise _SegmentationInterrupted
-
     def _progress(self, message):
-        self._check_interruption()
+        _check_interruption()
         self.progress.emit(self.job, message)
 
     @Slot()
@@ -106,7 +147,7 @@ class SegmentationWorker(QObject):
         try:
             self._progress("Validating and preparing the in-memory scientific input…")
             scientific_input = prepare_captured_scientific_input(self.job)
-            self._check_interruption()
+            _check_interruption()
             result = dict(
                 self.runner(scientific_input, self._progress),
                 scientific_config=self.job.config(),
@@ -117,7 +158,7 @@ class SegmentationWorker(QObject):
                 geometry_revision=self.job.owner.geometry_revision + 1,
                 normalization_provenance=self.job.normalization_report,
             )
-            self._check_interruption()
+            _check_interruption()
         except _SegmentationInterrupted:
             pass
         except Exception:
@@ -228,7 +269,7 @@ class SegmentationController(QObject):
         self._stop_requested = True
         self._thread.requestInterruption()
         self.panel.set_execution_stopping()
-        self._status("Stop requested. Waiting for Cellpose to reach a safe stopping point…")
+        self._status(STOPPING_MESSAGE)
         return True
 
     @Slot(object, str)
@@ -324,7 +365,7 @@ class SegmentationController(QObject):
         self._conflict_enabled = ()
         self.panel.set_execution_running(False)
         if stopped:
-            self._status("Segmentation stopped.")
+            self._status("Segmentation canceled.")
 
     def _update_elapsed(self) -> None:
         if self._started is not None:
