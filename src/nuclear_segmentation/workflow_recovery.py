@@ -675,6 +675,8 @@ class WorkflowRecovery:
                 "normalize": ("preprocessing", "normalization"), "z": ("preprocessing", "z_correction"),
             }[action]
             w.toggle_context_action.setChecked(True)
+            if action == "normalize":
+                w.interface.set_profile("Advanced")
             w.set_workflow(stage, transfer_inspection=False)
             if subpage:
                 w.navigation.set_subpage(subpage, emit=True)

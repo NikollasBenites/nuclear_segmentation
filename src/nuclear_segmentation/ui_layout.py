@@ -77,6 +77,7 @@ def add_stacked_combo_row(form, title, combo):
     label.setBuddy(combo)
     form.addRow(label)
     form.addRow(combo)
+    return label
 
 
 class _LabelHeight(QObject):
@@ -84,6 +85,8 @@ class _LabelHeight(QObject):
     def __init__(self, label):
         super().__init__(label)
         self.label = label
+        self.base_minimum = label.minimumHeight()
+        self.measured_at = None
         self.parent_widget = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -106,6 +109,8 @@ class _LabelHeight(QObject):
         kind = event.type()
         if obj is self.label and kind == QEvent.ParentChange:
             self.watch_parent()
+        if kind in (QEvent.FontChange, QEvent.StyleChange, QEvent.ParentChange):
+            self.measured_at = None
         if kind in (QEvent.Resize, QEvent.LayoutRequest, QEvent.Show,
                     QEvent.FontChange, QEvent.StyleChange, QEvent.ParentChange):
             self.timer.start(0)
@@ -113,11 +118,21 @@ class _LabelHeight(QObject):
 
     def update_height(self):
         label = self.label
-        if label.wordWrap() and label.width() > 1:
-            height = max(0, label.heightForWidth(max(1, label.width())))
-            if label.minimumHeight() != height:
-                label.setMinimumHeight(height)
-                label.updateGeometry()
+        width = label.width()
+        if not label.wordWrap() or width <= 1:
+            return
+        inputs = (width, label.text(), label.contentsMargins(), label.margin(), label.indent())
+        if inputs == self.measured_at:
+            return
+        self.measured_at = inputs
+        # QLabel includes its current minimum when reporting height for a width.
+        label.setMinimumHeight(self.base_minimum)
+        label.setMinimumHeight(max(self.base_minimum, label.heightForWidth(width)))
+
+
+def fit_wrapped_label(label):
+    if not hasattr(label, "_nuclear_height"):
+        label._nuclear_height = _LabelHeight(label)
 
 
 class _FormWrap(QObject):
@@ -205,8 +220,7 @@ def compact(widget):
             obj.setWordWrap(True)
             obj.setMinimumWidth(0)
             obj.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-            if not hasattr(obj, '_nuclear_height'):
-                obj._nuclear_height = _LabelHeight(obj)
+            fit_wrapped_label(obj)
     # Editors remain resizable; the outer scroll area controls minimum height.
     widget.setMinimumWidth(0)
 

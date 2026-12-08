@@ -287,6 +287,63 @@ def test_complete_workflow_keeps_inactive_session_exact(isolated_desktop, tmp_pa
     assert state.matching_pair.current_result is not None
 
 
+@pytest.mark.parametrize("late_error", [False, True])
+def test_stop_segmentation_discards_late_outcome_and_unlocks_desktop(isolated_desktop, late_error):
+    window, app, state = isolated_desktop
+    window.set_workflow("segmentation")
+    panel = window.context_panel.segmentation_page
+    _wait(app, panel.execute_button.isEnabled)
+    panel.execute_button.click()
+    _wait(app, lambda: not window.segmentation.busy)
+    previous = state.segmentation_result
+    layer = window.segmentation.result_layer
+    revision = state.session_revision()
+    cyto = state.create_session("Another session", scientific_role="cytoplasmic", channel_index=1)
+    entered, release = Event(), Event()
+
+    def blocked(scientific, progress):
+        entered.set()
+        if not release.wait(5):
+            raise TimeoutError("Test runner never released")
+        if late_error:
+            raise RuntimeError("Late model error")
+        return _fake_result(scientific)
+
+    window.segmentation.runner = blocked
+    panel.run_new_button.click()
+    panel.execute_button.click()
+    try:
+        _wait(app, entered.is_set)
+        assert panel.stop_button.isVisible() and panel.stop_button.isEnabled()
+        panel.stop_button.click()
+        assert not window.segmentation.stop()
+        assert "Stopping Segmentation" in panel.stop_button.text()
+        assert "safe stopping point" in panel.readiness.text()
+        assert not panel.execute_button.isEnabled()
+        responsive = []
+        QTimer.singleShot(0, lambda: responsive.append(True))
+        _wait(app, lambda: responsive)
+        assert not window.close_project(confirm=False)
+        assert not window.prepare_image_import(state.original_dataset.source_path)
+        window._select_session(cyto.session_id)
+        assert state.active_session_id == revision.session_id
+        assert state.segmentation_result is previous
+    finally:
+        release.set()
+        _wait(app, lambda: not window.segmentation.busy)
+
+    assert state.segmentation_result is previous and state.session_revision() == revision
+    assert window.segmentation.result_layer is layer
+    assert panel.execution_summary.text() == "Segmentation stopped."
+    assert panel.stop_button.isHidden() and panel.execute_button.isEnabled()
+    assert panel.return_to_results_button.isVisible()
+    window.segmentation.runner = lambda scientific, progress: _fake_result(scientific)
+    panel.execute_button.click()
+    _wait(app, lambda: not window.segmentation.busy)
+    assert state.segmentation_result is not previous and state.segmentation_is_current
+    assert panel.results_section.isVisible() and cyto.segmentation_result is None
+
+
 def test_replacement_preview_discard_and_idempotent_apply(isolated_desktop, tmp_path):
     window, app, state = isolated_desktop
     panel = _z_preview(window, app, 1, segmentation=False, measurement=True)
@@ -296,6 +353,19 @@ def test_replacement_preview_discard_and_idempotent_apply(isolated_desktop, tmp_
     before = deepcopy(_scientific_record(session))
     applied = state.z_correction_reports[1]
     pixels = state.corrected_measurement_volumes()["MAP2"].copy()
+
+    applied_layer = window.z_correction.preview_layers[1]
+    panel.fields["percentile"].setValue(85)
+    panel.segmentation.setChecked(True)
+    panel.measurement.setChecked(False)
+    assert panel._states[1] == "Outdated settings" and not state.z_correction_pending
+    panel.discard_preview_button.click()
+    assert panel.options_for(1) == applied["options"]
+    assert panel.fields["percentile"].value() == 99
+    assert not panel.segmentation.isChecked() and panel.measurement.isChecked()
+    assert panel._states[1] == "Applied" and applied_layer.metadata["z_correction_applied"]
+    assert window.z_correction.preview_layers[1] is applied_layer
+    _assert_equal(_scientific_record(session), before)
 
     panel = _z_preview(window, app, 1, segmentation=False, measurement=True, percentile=92)
     assert state.z_correction_reports[1] is applied
@@ -310,6 +380,11 @@ def test_replacement_preview_discard_and_idempotent_apply(isolated_desktop, tmp_
     assert state.z_correction_pending[1]["options"]["percentile"] == 92
     panel.discard_preview_button.click()
     assert not state.z_correction_pending
+    assert panel._states[1] == "Applied" and panel.options_for(1) == applied["options"]
+    assert "Applied configuration: yes" in panel.results.text.toPlainText()
+    restored_layer = window.z_correction.preview_layers[1]
+    assert restored_layer.metadata["z_correction_applied"]
+    np.testing.assert_array_equal(restored_layer.data, pixels)
     np.testing.assert_array_equal(state.corrected_measurement_volumes()["MAP2"], pixels)
     panel = _z_preview(window, app, 1, segmentation=False, measurement=True)
     panel.apply_button.click()

@@ -19,6 +19,7 @@ from nuclear_segmentation.lif_import import load_lif_dataset
 from nuclear_segmentation.manual_review import ManualReview
 from nuclear_segmentation.projection_crop import polygon_roi_mask
 from nuclear_segmentation.scientific_input import prepare_scientific_input
+from nuclear_segmentation.workflow_progress import statuses
 from test_cellpose_execution import _fake_result
 from test_desktop_normalization import FakeQtViewer, _wait, _window_with_tiff
 from test_lif_import import FakeBioImage
@@ -672,6 +673,51 @@ def test_project_actions_are_accessible_at_narrow_width_before_and_after_resume(
     open_saved(window, app, folder)
     assert window.project_state.segmentation_is_current
     assert_narrow_actions()
+
+
+def test_zero_object_rerun_replaces_old_result_and_reopens(project, tmp_path):
+    window, app, _, _, warnings = project
+    state = window.project_state
+    panel = window.context_panel.segmentation_page
+    _segment(window)
+    previous = state.segmentation_result
+    assert window.filtering.calculate()
+    _wait(app, lambda: not window.filtering.busy)
+    assert state.filtering_is_current
+
+    def empty(scientific, progress):
+        result = _fake_result(scientific)
+        result["masks"].fill(0)
+        return dict(result, object_count=0, maximum_label_id=0)
+
+    window.segmentation.runner = empty
+    panel.run_new_button.click()
+    _wait(app, panel.execute_button.isEnabled)
+    panel.execute_button.click()
+    _wait(app, lambda: not window.segmentation.busy)
+    result = state.segmentation_result
+    assert result is not previous and state.segmentation_is_current
+    assert state.filtering_result is None and not state.filtering_is_current
+    assert statuses(window)["segmentation"] == "Complete"
+    assert result["object_count"] == result["maximum_label_id"] == 0
+    assert not result["masks"].any() and not result["masks"].flags.writeable
+    assert window.segmentation.result_layer.data is result["masks"]
+    assert "Segmentation completed. No objects detected." in panel.result_summary.text()
+    assert not panel.run_new_button.isHidden()
+    assert window.filtering.calculate()
+    _wait(app, lambda: not window.filtering.busy)
+    assert state.filtering_is_current and state.filtering_result["properties"].empty
+    assert state.filtering_result["retained_count"] == 0
+
+    folder = tmp_path / "No objects"
+    save(window, app, folder)
+    assert window.close_project()
+    open_saved(window, app, folder)
+    assert not warnings and state.segmentation_is_current and state.filtering_is_current
+    assert state.segmentation_result["object_count"] == 0
+    assert state.segmentation_result["input_provenance"] == result["input_provenance"]
+    assert state.segmentation_result["scientific_config"] == result["scientific_config"]
+    assert "Segmentation completed. No objects detected." in panel.result_summary.text()
 
 
 def test_independent_cytoplasmic_execution_measurements_and_resume(project, tmp_path, monkeypatch):

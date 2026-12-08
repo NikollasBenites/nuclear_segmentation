@@ -380,6 +380,67 @@ def test_applied_z_preview_source_cellpose_default_and_invalidation(
     window.close()
 
 
+def test_basic_normalization_uses_automatic_input_and_preserves_advanced_selection(qapp, tmp_path):
+    window, _, _ = _window_with_tiff(qapp, tmp_path)
+    state = window.project_state
+    panel = window.context_panel.preprocessing_page
+    profiles = window.interface.selector
+    combo = panel.normalization_input_combo
+    normalization_tab = window.navigation._subpage_buttons["preprocessing"]["normalization"]
+    window.set_workflow("preprocessing")
+    window.navigation.set_subpage("normalization", emit=True)
+    assert not normalization_tab.isHidden()
+
+    def preview(source, description):
+        assert panel.normalization_options()["input_source"] == source
+        panel.normalization_calculate_button.click()
+        _wait(qapp, lambda: not window.normalization.busy)
+        assert state.normalization_preview["input_source"] == source
+        assert description in panel.normalization_results.text.toPlainText()
+
+    profiles.setCurrentText("Basic")
+    assert panel.normalization_input_label.isHidden() and combo.isHidden()
+    assert normalization_tab.isHidden()
+    assert window.navigation.current_subpage == "crop_roi"
+    assert window.context_panel.heading.text() != "Segmentation Input Normalization"
+    window.navigation.set_subpage("normalization", emit=True)
+    assert window.navigation.current_subpage == "crop_roi"
+    preview("working_original", "Original working image")
+    previous_layer = window.normalization.preview_layer
+    profiles.setCurrentText("Advanced")
+    assert not panel.normalization_input_label.isHidden() and not combo.isHidden()
+    assert not normalization_tab.isHidden()
+    normalization_tab.click()
+    assert window.context_panel.heading.text() == "Segmentation Input Normalization"
+    assert window.normalization.preview_layer is previous_layer
+
+    z_panel = panel.z_correction_panel
+    z_panel.channel_list.item(0).setSelected(True)
+    assert window.z_correction.calculate({0: z_panel.options_for(0)}, 0, True)
+    _wait(qapp, lambda: not window.z_correction.busy)
+    assert window.z_correction.apply([0])
+    assert window.normalization.preview_layer is None
+    assert combo.currentData() == "z_corrected"
+    combo.setCurrentIndex(combo.findData("working_original"))
+    preview("working_original", "Original working image")
+    assert window.normalization.apply()
+    applied = state.normalization_configuration
+
+    profiles.setCurrentText("Basic")
+    assert panel.normalization_input_label.isHidden() and combo.isHidden()
+    assert state.normalization_configuration is applied and state.normalization_is_current
+    assert window.normalization.preview_layer is None and not panel.normalization_apply_button.isEnabled()
+    z_panel.fields["percentile"].setValue(91.0)
+    preview("z_corrected", "Applied Z-corrected working image")
+    assert window.normalization.apply()
+    applied = state.normalization_configuration
+    profiles.setCurrentText("Advanced")
+    assert combo.currentData() == panel.normalization_options()["input_source"] == "working_original"
+    assert state.normalization_configuration is applied and state.normalization_is_current
+    assert window.normalization.preview_layer is None
+    window.close()
+
+
 def test_close_project_cancel_clear_reopen_and_preserve_layout(qapp, tmp_path, monkeypatch):
     window, source, _ = _window_with_tiff(qapp, tmp_path)
     geometry = bytes(window.saveGeometry())

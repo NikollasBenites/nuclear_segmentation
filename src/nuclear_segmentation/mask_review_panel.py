@@ -720,9 +720,11 @@ class MaskReviewPanel(QWidget):
                 f"Detected masks: {int(result.get('edited_object_count', result['object_count'])):,}"
             )
             self.review_status.setText(
+                "Segmentation completed. No objects detected." if result["object_count"] == 0
+                and not result.get("edit_history") else
                 ("Committed edits are ready for visual review. " if result.get("edit_history") else
-                 "Raw masks are ready for visual review. ") + "Use selection and visibility "
-                "controls to inspect individual masks."
+                 "Raw masks are ready for visual review. ")
+                + "Use selection and visibility controls to inspect individual masks."
             )
         else:
             self.segmentation_status.setText("Segmentation: outdated")

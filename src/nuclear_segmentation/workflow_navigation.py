@@ -215,7 +215,8 @@ class WorkflowNavigation(QWidget):
 
     def set_subpage(self, key: str, *, emit: bool = False) -> None:
         workflow = self.current_workflow
-        if key not in self._subpage_buttons.get(workflow, {}):
+        button = self._subpage_buttons.get(workflow, {}).get(key)
+        if button is None or button.isHidden():
             return
         if self.current_subpage == key:
             return

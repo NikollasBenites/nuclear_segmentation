@@ -4,6 +4,7 @@ from qtpy.QtWidgets import QFileDialog, QToolButton
 
 from nuclear_segmentation.desktop_window import DesktopWindow
 from nuclear_segmentation.analysis_objectives import ASSOCIATION_ANALYSIS, ASSOCIATION_STAGES, SESSION_ANALYSIS, SESSION_STAGES
+from test_cellpose_execution import _fake_result
 from test_desktop_shell import FakeQtViewer, qapp, settings
 from test_matching_pair import window_pair, choose_in_panel
 from test_matching_explorer import inspection_pair
@@ -108,6 +109,37 @@ def test_recent_project_opens_native_checkpoint(project, tmp_path):
     _wait(app, lambda: w._import_thread is None)
     assert not warnings and w.project_directory == folder
     assert w.project_state.active_session_id == current and w.screens.currentWidget() is w.workspace_page
+
+
+def test_advanced_parameters_stay_hidden_in_basic_for_independent_sessions(project):
+    w, app, _, _, _ = project
+    state = w.project_state
+    panel = w.context_panel.segmentation_page
+    w.set_workflow("segmentation")
+    w.segmentation.runner = lambda scientific, progress: _fake_result(scientific)
+    panel.batch_size.setValue(5)
+    panel.execute_button.click()
+    _wait(app, lambda: not w.segmentation.busy)
+    nuclear = state.active_session
+    executed = nuclear.segmentation_result["scientific_config"]
+    panel.run_new_button.click()
+    panel.batch_size.setValue(8)
+    panel.advanced_section.set_expanded(True)
+
+    w.interface.selector.setCurrentText("Basic")
+    assert panel.advanced_section.isHidden()
+    assert not panel.advanced_section.header.isVisible()
+    cyto = state.create_session("MAP2", scientific_role="cytoplasmic", channel_index=1)
+    w._select_session(cyto.session_id)
+    assert panel.advanced_section.isHidden()
+    panel.batch_size.setValue(11)
+    w.interface.selector.setCurrentText("Advanced")
+    assert not panel.advanced_section.isHidden() and panel.batch_size.value() == 11
+    w._select_session(nuclear.session_id)
+    panel.run_new_button.click()
+    assert panel.advanced_section.expanded and not panel.advanced_section.isHidden()
+    assert panel.batch_size.value() == 8
+    assert nuclear.segmentation_result["scientific_config"] is executed and executed["BATCH_SIZE"] == 5
 
 
 def test_all_objectives_change_navigation_only(window_pair):

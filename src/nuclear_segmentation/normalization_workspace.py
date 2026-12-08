@@ -353,6 +353,7 @@ class NormalizationController(QObject):
         panel.normalization_apply_requested.connect(self.apply)
         panel.normalization_reset_requested.connect(self.reset)
         panel.normalization_settings_changed.connect(self.invalidate)
+        panel.normalization_effective_input_changed.connect(self._preview_input_changed)
         panel.normalization_roi_draw_requested.connect(self.draw_roi)
         panel.normalization_roi_edit_requested.connect(self.edit_roi)
         panel.normalization_roi_clear_requested.connect(self.clear_roi)
@@ -664,11 +665,10 @@ class NormalizationController(QObject):
             return False
         try:
             normalization_fingerprint(self.project_state, options)
-            if options.get("input_source") == "z_corrected":
+            if self.panel.normalization_advanced and options.get("input_source") == "z_corrected":
                 index = options["channel_index"]
                 applied = self.project_state.z_correction_options[index]
-                pending = self.panel.z_correction_panel.options_for(index)
-                if applied != pending:
+                if applied != self.panel.z_correction_panel.options_for(index):
                     raise ValueError("Apply the selected Z-correction settings before using them for normalization. "
                                      "The previous correction remains applied.")
         except ValueError as error:
@@ -700,7 +700,7 @@ class NormalizationController(QObject):
             return
         try:
             current = normalization_fingerprint(
-                self.project_state, _options_from_report(report)
+                self.project_state, _options_from_report(report) if restoring else self.panel.normalization_options()
             )
         except ValueError as error:
             self._calculation_failed(str(error))
@@ -737,15 +737,12 @@ class NormalizationController(QObject):
         if not restoring:
             self.project_state.set_normalization_preview(report)
         full_low, full_high = report["full_lowhigh"]
+        source = ("Applied Z-corrected working image" if report["input_source"] == "z_corrected"
+                  else "Original working image")
         lines = [
             "Normalization Preview",
             f"Source channel: {report['channel_name']}",
-            "Preview input: "
-            + (
-                "Applied Z-corrected working image"
-                if report["input_source"] == "z_corrected"
-                else "Original working image"
-            ),
+            f"Preview input: {source}",
             f"Mode: {report['mode'].replace('_', ' ')}",
             f"Percentiles: {report['percentiles'][0]:g} → {report['percentiles'][1]:g}",
             (
@@ -774,6 +771,7 @@ class NormalizationController(QObject):
         detail = "\n".join(lines)
         self.panel.set_normalization_results(detail, (
             ("Normalization preview", "Ready"),
+            ("Preview input", source),
             ("Reference limits", f"{full_low:.6g}–{full_high:.6g}"),
             ("Relative gain", f"{gain:.6g}×" if gain is not None else "Unavailable"),
         ))
@@ -807,7 +805,7 @@ class NormalizationController(QObject):
             self._status(str(error))
             return False
         if current != self._fingerprint:
-            self.invalidate()
+            self._preview_input_changed()
             return False
         channel = self._report["channel_index"]
         if (self._report["mode"] == "roi_fixed"
@@ -837,6 +835,26 @@ class NormalizationController(QObject):
                 "Normalization settings changed. Recalculate the preview before applying."
             )
 
+    def _preview_input_changed(self) -> None:
+        if self._report is None:
+            return
+        try:
+            current = normalization_fingerprint(self.project_state, self.panel.normalization_options())
+        except ValueError:
+            current = None
+        if current == self._fingerprint:
+            return
+        self.remove_preview()
+        self._report = self._fingerprint = None
+        state = self.project_state
+        state.normalization_preview = None
+        cached = state.active_session.normalized_volume
+        applied = (state.normalization_configuration or {}).get("provenance")
+        if cached is not None and (not state.normalization_is_current or cached[0] != applied):
+            state.active_session.normalized_volume = None
+        self.panel.set_normalization_results("Calculate a preview for the selected input.")
+        self._status("Normalization preview input changed. Recalculate the preview before applying.")
+
     def _refresh_channel_alias(self, channels):
         if self._report is None:
             return
@@ -852,10 +870,8 @@ class NormalizationController(QObject):
         self._status("Channel renamed. Recalculate to update the normalization preview.")
 
     def _z_correction_changed(self, *args) -> None:
-        report = self._report or (
-            (self.project_state.normalization_configuration or {}).get("provenance")
-        )
-        if report and report.get("input_source") == "z_corrected":
+        report = (self.project_state.normalization_configuration or {}).get("provenance")
+        if self.project_state.normalization_is_current and report and report.get("input_source") == "z_corrected":
             index = report["channel_index"]
             recorded = (report.get("z_correction_provenance") or {}).get("options")
             options = self.project_state.z_correction_options.get(index)
@@ -863,6 +879,8 @@ class NormalizationController(QObject):
                     or correction_route(dict(options or {}, segmentation=True), "segmentation")
                     != correction_route(dict(recorded or {}, segmentation=True), "segmentation")):
                 self.invalidate()
+                return
+        self._preview_input_changed()
 
     def reset(self) -> None:
         self.remove_preview()
@@ -891,9 +909,11 @@ class NormalizationController(QObject):
             options = state.active_session.normalization_settings
         elif report:
             options.update(_options_from_report(report))
+            options.pop("input_source_override", None)
         else:
             options.update(channel_index=state.active_channel_index, mode="cellpose_default",
-                           lower=1.0, upper=99.0, norm3D=True, input_source="working_original")
+                           lower=1.0, upper=99.0, norm3D=True, input_source="working_original",
+                           input_source_override=None)
         with QSignalBlocker(self.panel):
             self.panel.restore_normalization_settings(options)
         self.panel.set_normalization_results("No preview calculated for this session.")
@@ -908,9 +928,7 @@ class NormalizationController(QObject):
         self._report = None
         self._fingerprint = None
         # A replacement acquisition starts without a pending corrected source.
-        self.panel.normalization_input_combo.setCurrentIndex(
-            self.panel.normalization_input_combo.findData("working_original")
-        )
+        self.panel.reset_normalization_input()
         self.panel.reset_normalization_controls()
         self.panel.set_normalization_results("No results calculated.")
 
@@ -925,6 +943,7 @@ class NormalizationController(QObject):
         self.panel.normalization_apply_requested.disconnect(self.apply)
         self.panel.normalization_reset_requested.disconnect(self.reset)
         self.panel.normalization_settings_changed.disconnect(self.invalidate)
+        self.panel.normalization_effective_input_changed.disconnect(self._preview_input_changed)
         self.panel.normalization_roi_draw_requested.disconnect(self.draw_roi)
         self.panel.normalization_roi_edit_requested.disconnect(self.edit_roi)
         self.panel.normalization_roi_clear_requested.disconnect(self.clear_roi)

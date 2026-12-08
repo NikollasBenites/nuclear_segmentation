@@ -718,10 +718,11 @@ class ProjectState(QObject):
 
     def published_z_volumes(self):
         """Return applied fluorescence on the working grid, including restored corrections."""
-        return {channel.index: self._applied_z_volume(channel) for channel in self.channels
+        return {channel.index: self.published_z_volume(channel) for channel in self.channels
                 if channel.index in self.z_correction_applied}
 
-    def _applied_z_volume(self, channel):
+    def published_z_volume(self, channel):
+        """Reuse applied pixels or reconstruct them from the saved gain profile."""
         index = channel.index
         if index not in self._measurement_volumes:
             source = self.working_dataset.data_czyx[index]
@@ -738,7 +739,7 @@ class ProjectState(QObject):
 
     def corrected_measurement_volumes(self):
         """Reuse applied scientific pixels. Older checkpoints can carry just the plane gains."""
-        return {channel.name: self._applied_z_volume(channel) for channel in self.channels
+        return {channel.name: self.published_z_volume(channel) for channel in self.channels
                 if channel.index in self.z_correction_applied and self.z_correction_options[channel.index]["measurement"]}
 
     def apply_z_corrections(self, channel_indexes) -> None:
@@ -1022,8 +1023,11 @@ class ProjectState(QObject):
 
     def set_segmentation_result(self, result: dict[str, Any]) -> None:
         masks = np.asarray(result.get("masks"))
-        if masks.ndim != 3 or not masks.size or int(masks.max()) == 0:
-            raise ValueError("Segmentation results require a nonempty ZYX label mask.")
+        if masks.ndim != 3 or not masks.size or masks.dtype.kind not in "ui" or masks.min() < 0:
+            raise ValueError("Segmentation results require a ZYX array of nonnegative integer labels.")
+        empty = not masks.any()
+        if (result.get("object_count", 1) == 0) != empty or (empty and result.get("maximum_label_id", 0) != 0):
+            raise ValueError("The raw labels do not match the segmentation record.")
         masks.setflags(write=False)
         stored = dict(result)
         stored["masks"] = masks

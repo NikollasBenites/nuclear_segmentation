@@ -55,7 +55,8 @@ class InterfaceProfiles(QObject):
 
     @property
     def presentation(self):
-        return Presentation(self.mode, self.window.project_state.active_session.scientific_role)
+        return Presentation(self.mode, self.window.project_state.active_session.scientific_role,
+                            advanced=self.profile == "Advanced")
 
     @property
     def scope(self):
@@ -79,11 +80,20 @@ class InterfaceProfiles(QObject):
         if profile not in ("Basic", "Advanced") or profile == self.profile:
             return
         self.disclosures[self.profile] = {key: section.expanded for key, section in self._advanced_sections.items()}
-        self.apply_disclosures(profile)
         self.profile = profile
+        self.apply_disclosures(profile)
         self.settings.setValue("interface/profile", profile)
         self.sync()
-        self.window._refresh_progress()
+        navigation = self.window.navigation
+        subpage = navigation.current_subpage
+        presentation = self.presentation
+        navigation.apply_presentation(
+            presentation, multi=presentation.association and self.window.project_state.multi.modality,
+        )
+        if navigation.current_subpage != subpage:
+            self.window.set_workflow(navigation.current_workflow, transfer_inspection=False)
+        else:
+            self.window._refresh_progress()
 
     def bind_disclosures(self):
         keys = {"cellpose_advanced", "automatic", "z_correction_advanced", "provenance",
@@ -113,6 +123,9 @@ class InterfaceProfiles(QObject):
                 saved = profile == "Advanced" and key in {"automatic", "z_correction_advanced",
                                                            "provenance", "quantification_exclusions"}
             section.set_expanded(saved, emit=False)
+        context = self.window.context_panel
+        context.segmentation_page.set_advanced_visible(profile == "Advanced")
+        context.preprocessing_page.set_normalization_advanced(profile == "Advanced")
 
     def refresh_disclosures(self, *_):
         panel = self.window.context_panel.segmentation_page

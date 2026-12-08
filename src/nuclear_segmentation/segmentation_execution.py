@@ -13,10 +13,11 @@ from .cellpose_models import read_model_catalog
 from .geometry_edit import effective_masks, previous_reviewed_ids, retained_geometry
 from .runtime import execute_stage
 from .scientific_input import capture_scientific_input, prepare_captured_scientific_input
+from .segmentation_panel import EMPTY_RESULT_MESSAGE
 
 
 def execute_cellpose_stage(scientific_input, progress=print):
-    """Inject lazy dependencies and execute the unchanged legacy segment stage."""
+    """Inject lazy dependencies and run the shared Cellpose segmentation stage."""
     progress("Initializing PyTorch and Cellpose backend…")
     try:
         import cellpose
@@ -38,6 +39,7 @@ def execute_cellpose_stage(scientific_input, progress=print):
         io=io,
         models=models,
         np=np,
+        ALLOW_EMPTY_CELLPOSE_RESULT=True,
         perf_counter=perf_counter,
         print=lambda *args, **kwargs: progress(" ".join(str(item) for item in args)),
     )
@@ -76,10 +78,14 @@ def execute_cellpose_stage(scientific_input, progress=print):
     return result
 
 
+class _SegmentationInterrupted(Exception):
+    pass
+
+
 class SegmentationWorker(QObject):
-    progress = Signal(str)
+    progress = Signal(object, str)
     succeeded = Signal(object, object)
-    failed = Signal(str)
+    failed = Signal(object, str)
     finished = Signal()
 
     def __init__(self, job, runner=execute_cellpose_stage):
@@ -87,13 +93,22 @@ class SegmentationWorker(QObject):
         self.job = job
         self.runner = runner
 
+    def _check_interruption(self):
+        if QThread.currentThread().isInterruptionRequested():
+            raise _SegmentationInterrupted
+
+    def _progress(self, message):
+        self._check_interruption()
+        self.progress.emit(self.job, message)
+
     @Slot()
     def run(self):
         try:
-            self.progress.emit("Validating and preparing the in-memory scientific input…")
+            self._progress("Validating and preparing the in-memory scientific input…")
             scientific_input = prepare_captured_scientific_input(self.job)
+            self._check_interruption()
             result = dict(
-                self.runner(scientific_input, self.progress.emit),
+                self.runner(scientific_input, self._progress),
                 scientific_config=self.job.config(),
                 session_id=self.job.owner.session_id,
                 scientific_role=self.job.scientific_role,
@@ -102,8 +117,11 @@ class SegmentationWorker(QObject):
                 geometry_revision=self.job.owner.geometry_revision + 1,
                 normalization_provenance=self.job.normalization_report,
             )
+            self._check_interruption()
+        except _SegmentationInterrupted:
+            pass
         except Exception:
-            self.failed.emit(traceback.format_exc())
+            self.failed.emit(self.job, traceback.format_exc())
         else:
             self.succeeded.emit(self.job, result)
         finally:
@@ -127,6 +145,7 @@ class SegmentationController(QObject):
         self._thread = None
         self._worker = None
         self._job = None
+        self._stop_requested = False
         self._result_layer = None
         self._edited_layer = None
         self._before_layer = None
@@ -140,6 +159,7 @@ class SegmentationController(QObject):
         self._availability_timer.start()
         self._conflict_enabled = ()
         panel.run_requested.connect(self.run)
+        panel.stop_requested.connect(self.stop)
         panel.configuration_changed.connect(self._configuration_changed)
         project_state.segmentation_result_changed.connect(self._sync_result_layer)
         project_state.sessions_changed.connect(self._refresh_result_layer_name)
@@ -155,7 +175,8 @@ class SegmentationController(QObject):
 
     def run(self) -> bool:
         if self.busy:
-            self._status("Cellpose segmentation is already running.")
+            if not self._stop_requested:
+                self._status("Cellpose segmentation is already running.")
             return False
         self._update_availability()
         if any(operation.busy for operation in self.conflict_operations):
@@ -176,7 +197,7 @@ class SegmentationController(QObject):
         thread.started.connect(worker.run)
         worker.progress.connect(self._progress)
         worker.succeeded.connect(self._succeeded)
-        worker.failed.connect(self._failed)
+        worker.failed.connect(self._worker_failed)
         worker.finished.connect(thread.quit)
         worker.finished.connect(worker.deleteLater)
         thread.finished.connect(self._finished)
@@ -200,9 +221,21 @@ class SegmentationController(QObject):
         thread.start()
         return True
 
-    def _progress(self, message: str) -> None:
-        self.panel.set_execution_status(message)
-        self.status_changed.emit(str(message))
+    def stop(self) -> bool:
+        if not self.busy or self._job is None or self._stop_requested:
+            return False
+        # Gate already queued results before asking the worker to stop at a boundary.
+        self._stop_requested = True
+        self._thread.requestInterruption()
+        self.panel.set_execution_stopping()
+        self._status("Stop requested. Waiting for Cellpose to reach a safe stopping point…")
+        return True
+
+    @Slot(object, str)
+    def _progress(self, job, message: str) -> None:
+        if (job is self._job and not self._stop_requested
+                and job.owner == self.project_state.session_revision()):
+            self._status(message)
 
     def _configuration_changed(self) -> None:
         result = self.project_state.segmentation_result
@@ -214,12 +247,7 @@ class SegmentationController(QObject):
         except (TypeError, ValueError):
             pending = True
         if not pending:
-            self.panel.set_execution_status(
-                f"Completed — {result['object_count']:,} objects; "
-                f"mask shape {tuple(result['mask_shape'])}; "
-                f"device {result['device']}.",
-                append=False,
-            )
+            self.panel.set_execution_status(self.panel.completed_execution_summary(result), append=False)
             return
         message = (
             "Segmentation parameters modified. Existing masks remain available. "
@@ -230,7 +258,11 @@ class SegmentationController(QObject):
 
     @Slot(object, object)
     def _succeeded(self, job, result) -> None:
-        if job is not self._job or job.owner != self.project_state.session_revision():
+        if job is not self._job or self._stop_requested:
+            return
+        self._job = None
+        self.panel.stop_button.setEnabled(False)
+        if job.owner != self.project_state.session_revision():
             self._status("Segmentation discarded because the project or scientific inputs changed.")
             return
         try:
@@ -245,12 +277,27 @@ class SegmentationController(QObject):
                     f"Segmentation mask shape {result.get('mask_shape')} does not "
                     f"match {expected}."
                 )
-            message = f"Segmentation complete: {result['object_count']:,} objects on {result['device']}."
+            count = result["object_count"]
+            if type(count) is not int or count < 0:
+                raise ValueError("The segmentation object count is invalid.")
+            message = (f"Segmentation complete: {count:,} objects on {result['device']}."
+                       if count else EMPTY_RESULT_MESSAGE)
             self.project_state.set_segmentation_result(result)
         except (KeyError, TypeError, ValueError) as error:
             self._failed(f"Invalid segmentation result: {error}")
             return
         self._status(message)
+
+    @Slot(object, str)
+    def _worker_failed(self, job, traceback_text: str) -> None:
+        if job is not self._job or self._stop_requested:
+            return
+        self._job = None
+        self.panel.stop_button.setEnabled(False)
+        if job.owner != self.project_state.session_revision():
+            self._status("Segmentation discarded because the project or scientific inputs changed.")
+            return
+        self._failed(traceback_text)
 
     def _failed(self, traceback_text: str) -> None:
         message = str(traceback_text).strip()
@@ -259,12 +306,16 @@ class SegmentationController(QObject):
         self.panel.execution_log.appendPlainText(message)
         self.status_changed.emit(f"Segmentation failed: {final_line}")
 
+    @Slot()
     def _finished(self) -> None:
+        stopped = (self._stop_requested and self._job is not None
+                   and self._job.owner == self.project_state.session_revision())
         self._timer.stop()
         self._update_elapsed()
         self._thread = None
         self._worker = None
         self._job = None
+        self._stop_requested = False
         self._started = None
         for widget, enabled in zip(
             self.conflict_widgets, self._conflict_enabled, strict=True
@@ -272,6 +323,8 @@ class SegmentationController(QObject):
             widget.setEnabled(enabled)
         self._conflict_enabled = ()
         self.panel.set_execution_running(False)
+        if stopped:
+            self._status("Segmentation stopped.")
 
     def _update_elapsed(self) -> None:
         if self._started is not None:
@@ -407,6 +460,7 @@ class SegmentationController(QObject):
         self._availability_timer.stop()
         self.clear_project()
         self.panel.run_requested.disconnect(self.run)
+        self.panel.stop_requested.disconnect(self.stop)
         self.panel.configuration_changed.disconnect(self._configuration_changed)
         self.project_state.sessions_changed.disconnect(self._refresh_result_layer_name)
         self.project_state.segmentation_result_changed.disconnect(

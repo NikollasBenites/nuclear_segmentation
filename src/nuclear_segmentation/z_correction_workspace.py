@@ -293,7 +293,7 @@ class ZCorrectionController(QObject):
                 z_correction_applied=False,
             )
             self.preview_layers[int(channel_index)] = layer
-        self.preview_channel_index = int(inspected_index)
+        self.preview_channel_index = inspected_index
         self.preview_layer = self.preview_layers.get(self.preview_channel_index)
 
     def _calculation_failed(self, message: str) -> None:
@@ -399,15 +399,28 @@ class ZCorrectionController(QObject):
     def discard_previews(self, channel_indexes):
         if self.busy:
             return
-        indexes = [int(index) for index in channel_indexes
-                   if index in self.project_state.z_correction_pending
-                   or index not in self.project_state.z_correction_applied]
-        self.project_state.discard_z_correction_previews(indexes)
+        state = self.project_state
+        indexes = {int(index) for index in channel_indexes}
+        if not indexes:
+            return
+        applied = indexes & state.z_correction_applied
+        replaced = applied & state.z_correction_pending.keys()
+        state.discard_z_correction_previews(indexes)
+        self.panel.restore_channel_controls({index: state.z_correction_options[index] for index in applied})
+        restored = {}
+        for index in replaced:
+            try:
+                restored[index] = state.published_z_volume(self._channel(index))
+            except ValueError:
+                # Some historical reports lack pixels and usable gains.
+                self.remove_preview(index)
+        if restored:
+            self._set_previews(restored, self.preview_channel_index)
         for index in indexes:
-            self.remove_preview(index)
-            if index in self.project_state.z_correction_applied:
+            if index in applied:
                 self.invalidate_channel(index)
             else:
+                self.remove_preview(index)
                 self.panel.set_channel_state(index, "No correction")
         self._refresh_results()
         self._status("Selected previews discarded. Applied Z corrections remain in use.")
@@ -516,7 +529,9 @@ class ZCorrectionController(QObject):
         if report is None or report.get("legacy_recorded"):
             self._status("Calculate this channel before opening Z profiles.")
             return False
-        if report["diagnostic_include_zeros"] != bool(include_zeros):
+        applied = (index in self.project_state.z_correction_applied
+                   and index not in self.project_state.z_correction_pending)
+        if not applied and report["diagnostic_include_zeros"] != bool(include_zeros):
             self._status(
                 "The diagnostic zero-pixel option changed. Recalculate before plotting."
             )

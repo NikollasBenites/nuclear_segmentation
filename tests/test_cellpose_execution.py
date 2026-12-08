@@ -89,9 +89,13 @@ class _Device:
         return self.type
 
 
-@pytest.mark.parametrize("cytoplasmic", [False, True])
+@pytest.mark.parametrize("cytoplasmic,outcome", [
+    (False, "objects"), (True, "objects"), (False, "empty"), (True, "empty"),
+    (False, "invalid shape"), (False, "invalid labels"),
+    (False, "inference error"), (False, "model load error"),
+])
 def test_authoritative_stage_maps_parameters_without_preprocessing_again(
-    tmp_path, monkeypatch, cytoplasmic
+    tmp_path, monkeypatch, cytoplasmic, outcome
 ):
     state, source = _state(tmp_path)
     if cytoplasmic:
@@ -116,15 +120,24 @@ def test_authoritative_stage_maps_parameters_without_preprocessing_again(
 
     class FakeModel:
         def __init__(self, device, pretrained_model):
+            if outcome == "model load error":
+                raise RuntimeError("model load error")
             self.pretrained_model = pretrained_model
             calls["device"] = str(device)
             calls["model"] = pretrained_model
 
         def eval(self, image, **kwargs):
+            if outcome == "inference error":
+                raise RuntimeError("inference error")
             calls["image"] = image
             calls["kwargs"] = kwargs
             masks = np.zeros(image.shape, dtype=np.uint16)
-            masks[:, 1:3, 2:4] = 1
+            if outcome == "objects":
+                masks[:, 1:3, 2:4] = 1
+            elif outcome == "invalid shape":
+                masks = masks[:-1]
+            elif outcome == "invalid labels":
+                masks = masks.astype(np.float32)
             return masks, [None, None, np.ones(image.shape)], None
 
     torch = SimpleNamespace(
@@ -140,6 +153,14 @@ def test_authoritative_stage_maps_parameters_without_preprocessing_again(
     )
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "cellpose", cellpose)
+    if outcome in {"model load error", "inference error"}:
+        with pytest.raises(RuntimeError, match=outcome):
+            execute_cellpose_stage(scientific, lambda message: None)
+        return
+    if outcome in {"invalid shape", "invalid labels"}:
+        with pytest.raises(ValueError, match="Mask shape|nonnegative integer labels"):
+            execute_cellpose_stage(scientific, lambda message: None)
+        return
     before = source.copy()
     result = execute_cellpose_stage(scientific, lambda message: None)
 
@@ -165,7 +186,8 @@ def test_authoritative_stage_maps_parameters_without_preprocessing_again(
     assert not np.shares_memory(calls["image"], source)
     np.testing.assert_array_equal(source, before)
     assert result["mask_shape"] == source.shape[1:]
-    assert result["object_count"] == 1
+    assert result["object_count"] == result["maximum_label_id"] == int(outcome == "objects")
+    assert not result["masks"].flags.writeable
     assert result["cellpose_normalize"] is True
     assert np.shares_memory(
         result["model_input_volume"], scientific.namespace["model_input_volume"]

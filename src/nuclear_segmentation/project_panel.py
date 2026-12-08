@@ -26,6 +26,7 @@ from qtpy.QtWidgets import (
 
 from .channel_panel import ChannelConfigurationPanel
 from .collapsible_section import CollapsibleSection
+from .ui_layout import fit_wrapped_label
 
 
 class ProjectPanel(QWidget):
@@ -74,7 +75,8 @@ class ProjectPanel(QWidget):
         self.rename_session_button.clicked.connect(self._rename_session)
         self.rename_session_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         session_form.addRow(self.rename_session_button)
-        self.manage_sessions = QPushButton("Manage Segmentation Sessions…")
+        self.manage_sessions = QPushButton("Manage Sessions…")
+        self.manage_sessions.setAccessibleName("Manage Segmentation Sessions")
         session_form.addRow(self.manage_sessions)
         self.manage_associations = QPushButton("Manage Associations…")
         session_form.addRow(self.manage_associations)
@@ -97,14 +99,12 @@ class ProjectPanel(QWidget):
             ("planes", "Z planes"),
         ):
             value = QLabel("Not loaded")
+            value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             value.setWordWrap(True)
             value.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             value.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse
                 | Qt.TextInteractionFlag.TextSelectableByKeyboard
-            )
-            value.setSizePolicy(
-                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
             )
             value.setMinimumWidth(0)
             self.provenance_values[key] = value
@@ -138,8 +138,16 @@ class ProjectPanel(QWidget):
             field.textEdited.connect(self._mark_spacing_edited)
             calibration_form.addRow(f"{axis} spacing (µm)", field)
         self.calibration_source = QLabel("Not loaded")
+        self.calibration_source.setMinimumWidth(0)
+        self.calibration_source.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.calibration_source.setWordWrap(True)
-        calibration_form.addRow("Source", self.calibration_source)
+        self.calibration_source.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        source_row = QGridLayout()
+        source_row.setColumnStretch(1, 1)
+        source_row.addWidget(QLabel("Source"), 0, 0, Qt.AlignmentFlag.AlignTop)
+        source_row.addWidget(self.calibration_source, 0, 1)
+        calibration_form.addRow(source_row)
+        fit_wrapped_label(self.calibration_source)
         self.apply_calibration_button = QPushButton("Apply Manual Calibration")
         self.apply_calibration_button.clicked.connect(self._request_calibration)
         calibration_form.addRow(self.apply_calibration_button)

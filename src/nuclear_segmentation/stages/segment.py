@@ -311,7 +311,13 @@ if masks.shape != segmentation_volume.shape:
     )
 
 
-if int(masks.max()) == 0:
+allow_empty = globals().get("ALLOW_EMPTY_CELLPOSE_RESULT", False) and RUN_MODE == "segment"
+if allow_empty and (not masks.size or masks.dtype.kind not in "ui" or masks.min() < 0):
+
+    raise ValueError("Cellpose must return a ZYX array of nonnegative integer labels.")
+
+
+if not allow_empty and int(masks.max()) == 0:
 
     raise RuntimeError(
         "Cellpose produced zero masks."

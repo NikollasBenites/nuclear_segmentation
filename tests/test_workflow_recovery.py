@@ -435,10 +435,12 @@ def test_preprocessing_and_export_destinations(project):
     panel.model_name.setText("test-model")
     state.normalization_configuration = {"mode": "percentile", "cellpose_normalize": True}
     state.normalization_is_current = False
+    window.interface.set_profile("Basic")
     panel.refresh()
     window._refresh_progress()
     assert notice.current().action == "normalize"
     notice.go.click()
+    assert window.interface.profile == "Advanced"
     assert window.navigation.current_subpage == "normalization"
 
     state.normalization_configuration = None
