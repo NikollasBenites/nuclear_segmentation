@@ -5,7 +5,7 @@ from qtpy.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QW
 
 from .display_names import session_label
 from .collapsible_section import CollapsibleSection
-from .mask_selection import pick_world_label
+from .mask_selection import pick_population, plain_viewer_click
 from .matching_appearance import lock_labels
 from .matching_inspection import focus_population
 from .matching_pair import MATCHING_LAYER
@@ -50,6 +50,7 @@ class NuclearExplorer(QWidget):
         self.state = window.project_state
         self.dashboard_population = None
         self.dashboard_exact = None
+        self.inspected = None
         self.layers = {}
         self.shown = {}
         self.layer_key = self.pair = None
@@ -90,6 +91,7 @@ class NuclearExplorer(QWidget):
         appearance_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         appearance.set_content_layout(appearance_form)
         layout.addRow(appearance)
+        appearance_form.addRow(note("Viewer colors identify reference and target roles."))
         self.visibility, self.opacity, self.colors = {}, {}, {}
         for side, color in zip(SIDES, ("cyan", "magenta"), strict=True):
             visible = self.visibility[side] = QCheckBox(f"Show {side} masks")
@@ -154,7 +156,7 @@ class NuclearExplorer(QWidget):
                     self.layers[side] = layer
                     layer.events.visible.connect(self._layer_appearance)
                     layer.events.opacity.connect(self._layer_appearance)
-                self.viewer.mouse_drag_callbacks.append(self._pick)
+                self.viewer.mouse_drag_callbacks.append(self._click)
         if self.pair is not pair:
             self.pair = pair
             prefs = self.defaults | (pair.display if pair else {})
@@ -177,10 +179,13 @@ class NuclearExplorer(QWidget):
         if self.pair and any(self.pair.display.get(k) != v for k, v in preferences.items()):
             self.pair.display.update(preferences)
             self.window._mark_project_dirty()
+        self._present_inspection()
 
     def release(self):
-        if self._pick in self.viewer.mouse_drag_callbacks:
-            self.viewer.mouse_drag_callbacks.remove(self._pick)
+        self.inspected = None
+        self._present_inspection()
+        if self._click in self.viewer.mouse_drag_callbacks:
+            self.viewer.mouse_drag_callbacks.remove(self._click)
         for layer in self.layers.values():
             layer.events.visible.disconnect(self._layer_appearance)
             layer.events.opacity.disconnect(self._layer_appearance)
@@ -197,6 +202,10 @@ class NuclearExplorer(QWidget):
         self.links = []
         self.edges = []
         self.by_side = {side: set() for side in SIDES}
+        self.detail.clear()
+        self.jump.setEnabled(False)
+        self.edit.setEnabled(False)
+        self.focus.setEnabled(False)
         for widget in (self.objects, self.candidates):
             with QSignalBlocker(widget):
                 widget.clear()
@@ -247,8 +256,14 @@ class NuclearExplorer(QWidget):
         if current and self.dashboard_exact is not None:
             self.by_side = self.dashboard_exact
             rows = [r for r in objects[self.side] if r["label_id"] in self.by_side[self.side]]
+        if self.inspected is not None and (not current or self.inspected[0] is not pair.result
+                                        or self.inspected[2] not in self.by_side[self.inspected[1]]):
+            self.inspected = None
         selection = pair.display.get(self.side + "_id") if pair else None
-        choices(self.objects, ((f"#{r['label_id']} · {r['classification']}", r["label_id"]) for r in rows), selection)
+        if self.inspected is not None and self.inspected[1] == self.side:
+            selection = self.inspected[2]
+        self.classifications = {r["label_id"]: r["classification"] for r in rows}
+        choices(self.objects, ((f"#{label} · {name}", label) for label, name in self.classifications.items()), selection)
         if (pair and self.dashboard_population is None and self.dashboard_exact is None
                 and self.side + "_id" in pair.display and selection is None):
             with QSignalBlocker(self.objects):
@@ -279,6 +294,8 @@ class NuclearExplorer(QWidget):
                 layer.visible = bool(inspecting_pairs) or self.visibility[role].isChecked()
                 opacity = self.opacity[role].value()
                 layer.opacity = (opacity or .45) if inspecting_pairs else opacity
+        if self.inspected and (self.side, label) != self.inspected[1:]:
+            self.inspected = (self.pair.result, self.side, label) if label is not None else None
         self._details()
         self.focus.setEnabled(label is not None)
         self.edit.setEnabled(label is not None)
@@ -289,15 +306,44 @@ class NuclearExplorer(QWidget):
         edge = self.edges[index] if index >= 0 else None
         lines = []
         label = self.objects.currentData()
-        if self.pair and label is not None and self.side == "reference":
-            auto = self.pair.result["automatic"][label]
-            lines.append(f"Automatic {auto['classification']} · {', '.join(auto['reasons']) or 'accepted overlap'}")
+        if self.pair and label is not None:
+            owner = self.state.sessions[self.pair.sessions[SIDES.index(self.side)]]
+            lines.append(f"{session_label(self.state, owner)} · {self.side.title()} #{label} · {self.classifications[label]}")
+            opposite = "target" if self.side == "reference" else "reference"
+            if self.edges:
+                lines.append("Candidates · " + ", ".join(f"#{edge[opposite + '_id']}" for edge in self.edges))
+            if self.side == "reference":
+                auto = self.pair.result["automatic"][label]
+                lines.append(", ".join(auto["reasons"]) or "Accepted overlap")
         if edge:
             reasons = ", ".join(edge["reasons"]) or "passes candidate criteria"
-            lines.append(f"{edge['candidate_status']} · {reasons} · {edge['intersection_voxels']} shared voxels · "
-                         f"Dice {edge['dice']:.3f} · distance {edge['distance_um']:.3g} µm")
-        self.detail.setText("\n".join(lines) or ("No objects in this display selection." if label is None else "No visible intersecting candidates."))
+            lines.append(f"Reference #{edge['reference_id']} → Target #{edge['target_id']} · "
+                         f"{edge['candidate_status']} · {reasons} · {edge['intersection_voxels']:,} shared voxels · "
+                         f"reference {edge['reference_fraction']:.1%} · target {edge['target_fraction']:.1%} · "
+                         f"IoU {edge['iou']:.3f} · Dice {edge['dice']:.3f} · distance {edge['distance_um']:.3g} µm")
+        elif label is not None:
+            lines.append("No visible intersecting candidates.")
+        self.detail.setText("\n".join(lines) or "No objects in this display selection.")
         self.jump.setEnabled(edge is not None)
+        self._present_inspection()
+
+    def _present_inspection(self):
+        dashboard = getattr(self.window.nuclear_panel, "dashboard", None)
+        if dashboard is None:
+            return
+        if self.inspected is not None:
+            result, side, label = self.inspected
+            layer = self.layers.get(side)
+            if (layer is not None and layer.visible and layer.opacity
+                    and result is self.pair.result and label in (self.shown.get(side) or ())):
+                dashboard.inspected_mask.setText(self.detail.text())
+                dashboard.inspected_mask.show()
+                self.window.mask_selection.present_external(self, layer, label)
+                return
+        self.inspected = None
+        dashboard.inspected_mask.clear()
+        dashboard.inspected_mask.hide()
+        self.window.mask_selection.present_external(self)
 
     def _focus(self):
         if self.side in self.layers and self.objects.currentData() is not None:
@@ -313,15 +359,42 @@ class NuclearExplorer(QWidget):
             self.objects.setCurrentIndex(self.objects.findData(label))
             self._focus()
 
+    def _click(self, viewer, event):
+        result = self.pair.result if self.pair else None
+        if (yield from plain_viewer_click(event)) and self.pair and self.pair.result is result:
+            self._pick(viewer, event)
+
     def _pick(self, viewer, event):
-        layer = self.layers.get(self.side)
-        if event.button != 1 or event.modifiers or layer is None or not layer.visible or not layer.opacity:
+        if event.button != 1 or event.modifiers or not self.state.nuclear_pairs.current(self.pair):
             return
-        label = pick_world_label(layer, event.position, tuple(event.dims_displayed), event.view_direction,
-                                 visible_ids=self.shown.get(self.side))
-        i = self.objects.findData(int(label)) if label else -1
-        if i >= 0:
-            self.objects.setCurrentIndex(i)
+        picked = pick_population(self.layers, self.side, viewer, event, self.shown,
+                                 prefer_active=self.dashboard_population is not None)
+        if picked:
+            self.select_object(*picked)
+        else:
+            self.inspected = None
+            self._present_inspection()
+
+    def select_object(self, side, label, *, evidence=False, candidate=None):
+        if not self.state.nuclear_pairs.current(self.pair) or label not in self.pair.result[side]:
+            return
+        if evidence and label not in self.by_side[side]:
+            panel = self.window.nuclear_panel
+            pair = self.pair
+            panel.clear_ratio_inspection()
+            panel.dashboard.restore_population()
+            self.bind(pair, *self.state.nuclear_pairs.inspect(pair.sessions))
+            with QSignalBlocker(self.classes), QSignalBlocker(self.review), QSignalBlocker(self.minimum):
+                self.classes.setCurrentIndex(0)
+                self.review.setCurrentIndex(0)
+                self.minimum.setValue(0)
+        with QSignalBlocker(self.direction):
+            self.direction.setCurrentIndex(SIDES.index(side))
+        self.inspected = self.pair.result, side, label
+        self.refresh()
+        pos = self.candidates.findData(candidate)
+        if evidence and pos >= 0:
+            self.candidates.setCurrentIndex(pos)
 
     def _edit(self):
         if not self.state.nuclear_pairs.current(self.pair):

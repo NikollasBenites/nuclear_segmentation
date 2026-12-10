@@ -145,6 +145,9 @@ class ResultsWorkspace(QTabWidget):
         self.nuclear_table = QTableView()
         self.nuclear_model = MeasurementModel(self.nuclear_table)
         self.nuclear_table.setModel(self.nuclear_model)
+        self.nuclear_table.setSortingEnabled(True)
+        self.nuclear_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.nuclear_table.selectionModel().currentRowChanged.connect(self.inspect_nuclear_row)
         self._nuclear_table_key = None
         self.nuclear_measurements = QTabWidget()
         self.nuclear_measurements.addTab(self.nuclear_table, "Association evidence")
@@ -309,7 +312,7 @@ class ResultsWorkspace(QTabWidget):
         self.dashboard.expand.clicked.connect(self.orthogonal._toggle_height)
         graph_controls.insertWidget(1, self.dashboard.reasons)
         self.dashboard.reasons.hide()
-        page("dashboard", TITLE, self.dashboard_page, "quantification pair_selection")
+        page("dashboard", TITLE, self.dashboard_page, "quantification pair_selection association_review")
         self.nuclear_dashboard_page = QWidget()
         layout = QVBoxLayout(self.nuclear_dashboard_page)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -383,6 +386,22 @@ class ResultsWorkspace(QTabWidget):
         if text != self.sampling.toPlainText():
             self.sampling.setPlainText(text)
 
+    def inspect_nuclear_row(self, index, _previous):
+        registry = self.window.project_state.nuclear_pairs
+        pair = registry.active
+        model = self.nuclear_model
+        if (not index.isValid() or model.frame is None or not self._nuclear_table_key or not registry.current(pair)
+                or self._nuclear_table_key[:2] != (pair.association_id, id(pair.result))):
+            return
+        row = model.frame.iloc[index.row() if model.order is None else model.order[index.row()]]
+        side, label = row["Population"], int(row["Label"])
+        panel = self.window.nuclear_panel
+        explorer = panel.explorer
+        if explorer.pair is not pair:
+            explorer.bind(pair, *registry.inspect(pair.sessions))
+        target = row["Automatic target"]
+        explorer.select_object(side, label, evidence=True, candidate=int(target) if target.isdecimal() else None)
+
     def refresh_nuclear_table(self):
         registry = self.window.project_state.nuclear_pairs
         pair = registry.active
@@ -454,9 +473,11 @@ class ResultsWorkspace(QTabWidget):
             i = self.indexOf(widget)
             visible = stage in self.applicable[key] and presentation.result_allowed(key)
             if multi:
-                visible = (stage, key) in {("quantification", "multi_dashboard"), ("quality_control", "graphs"), ("matching", "graphs"), ("association_review", "graphs")} or (key == "multi_evidence" and stage != "pair_selection")
+                visible = (stage, key) in {("quantification", "multi_dashboard"), ("association_review", "multi_dashboard"), ("quality_control", "graphs"), ("matching", "graphs"), ("association_review", "graphs")} or (key == "multi_evidence" and stage != "pair_selection")
             elif presentation.association and self.window.project_state.nuclear_pairs.modality:
-                visible = key == "nuclear_pairs" or (key == "graphs" and stage in {"matching", "association_review"}) or (stage, key) in {("quantification", "nuclear_dashboard"), ("quantification", "nuclear_ratio"), ("quality_control", "graphs")}
+                visible = key == "nuclear_pairs" or (key == "graphs" and stage in {"matching", "association_review"}) or (stage, key) in {("quantification", "nuclear_dashboard"), ("association_review", "nuclear_dashboard"), ("quantification", "nuclear_ratio"), ("quality_control", "graphs")}
+            elif key == "dashboard" and stage == "association_review":
+                visible = presentation.association
             elif key in ("nuclear_pairs", "nuclear_dashboard", "nuclear_ratio", "multi_dashboard", "multi_evidence"):
                 visible = False
             self.setTabVisible(i, visible)

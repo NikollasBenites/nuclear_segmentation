@@ -62,7 +62,7 @@ class AssociationDisplayControls(QObject):
     changed = Signal()
     defaults_requested = Signal()
 
-    def __init__(self, layout):
+    def __init__(self, layout, appearance_layout):
         super().__init__()
         self.classes = {}
         self._cache = None
@@ -90,8 +90,8 @@ class AssociationDisplayControls(QObject):
         self.dim_label.setBuddy(self.dim)
         dim_row.addWidget(self.dim, 1)
         dim_row.addWidget(self.dim_label)
-        layout.addWidget(note("Background-mask opacity"))
-        layout.addLayout(dim_row)
+        appearance_layout.addWidget(note("Background-mask opacity"))
+        appearance_layout.addLayout(dim_row)
         self.dim_timer = QTimer(self)
         self.dim_timer.setSingleShot(True)
         self.dim_timer.setInterval(16)

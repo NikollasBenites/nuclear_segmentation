@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 from qtpy.QtCore import QObject, Signal
+from qtpy.QtWidgets import QApplication
 
 from .label_geometry import selected_bounds
 from .matching_pair import MATCHING_LAYER
@@ -61,6 +62,45 @@ def pick_world_label(layer, position, axes, direction, *, visible_ids=None):
     return None
 
 
+def plain_viewer_click(event):
+    """Wait for an unmodified click without consuming camera drag gestures."""
+    if event.button != 1 or event.modifiers:
+        return False
+    start = np.asarray(event.pos).copy()
+    yield
+    while event.type == "mouse_move":
+        if np.abs(event.pos - start).sum() >= QApplication.startDragDistance():
+            return False
+        yield
+    return (event.type == "mouse_release" and not event.modifiers
+            and np.abs(event.pos - start).sum() < QApplication.startDragDistance())
+
+
+def pick_visible_label(layer, event, ids=None):
+    if layer is None or not layer.visible or layer.opacity <= 0:
+        return None
+    if layer.show_selected_label:
+        visible = {layer.selected_label}
+        ids = visible if ids is None else visible.intersection(ids)
+    label = pick_world_label(layer, event.position, event.dims_displayed, event.view_direction,
+                             visible_ids=ids)
+    if label and MaskSelectionController._label_visible(layer, label):
+        return int(label)
+
+
+def pick_population(layers, preferred, viewer, event, shown, *, prefer_active=False):
+    """Try the chosen role first, then the remaining layers in viewer stack order."""
+    if prefer_active:
+        active = viewer.layers.selection.active
+        preferred = next((key for key, item in layers.items() if item is active), preferred)
+    order = (preferred, *(key for layer in reversed(viewer.layers)
+                          for key, item in layers.items() if item is layer and key != preferred))
+    for key in order:
+        label = pick_visible_label(layers.get(key), event, shown.get(key))
+        if label is not None:
+            return key, label
+
+
 class MaskSelectionController(QObject):
     """Own object selection separately from active-layer and editing state."""
 
@@ -79,6 +119,11 @@ class MaskSelectionController(QObject):
         self._selected_by_layer = {}
         self._updating_overlay = False
         self._disposed = False
+        self.external_selection = None
+        self.inspection_layers = None
+        self.inspection_layer = None
+        self.inspection_ids = None
+        viewer.mouse_drag_callbacks.append(self._inspect_click)
         viewer.layers.selection.events.active.connect(self._on_active_layer_changed)
         viewer.layers.events.removed.connect(self._layer_removed)
         viewer.dims.events.ndisplay.connect(self._on_ndisplay_changed)
@@ -94,14 +139,18 @@ class MaskSelectionController(QObject):
 
     @property
     def selected_layer(self):
-        layer = self.viewer.layers.selection.active
+        layer = self.inspection_layer or self.viewer.layers.selection.active
         if not self._is_labels(layer) or not layer.visible:
             return None
         return layer
 
     @property
     def selected_mask_id(self) -> int | None:
-        return self.label_for_layer(self.selected_layer)
+        layer = self.selected_layer
+        label = self.label_for_layer(layer)
+        if ((self.inspection_layer is None and self.inspection_layers is None)
+                or self._label_visible(layer, label)):
+            return label
 
     @property
     def review_enabled(self):
@@ -117,12 +166,69 @@ class MaskSelectionController(QObject):
         self._emit_selection()
 
     def _on_active_layer_changed(self, event=None) -> None:
-        if self._disposed or self._updating_overlay:
+        if self._disposed or self._updating_overlay or self.external_selection is not None:
+            return
+        if self.inspection_layer is not None and self._review_layer is self.inspection_layer:
             return
         self._deactivate_review_layer()
         if self._tool == "review":
-            self._activate_review_layer(self.viewer.layers.selection.active)
+            self._activate_review_layer(self.inspection_layer or self.viewer.layers.selection.active)
         self._emit_selection()
+
+    def present_external(self, owner, layer=None, label=None, *, highlight=True):
+        if layer is None:
+            if self.external_selection and self.external_selection[0] is owner:
+                self.external_selection = None
+                self._remove_highlight()
+                self._on_active_layer_changed()
+            return
+        selection = owner, layer, label
+        if self.external_selection == selection and (not highlight or self._highlight_layer is not None):
+            return
+        self._deactivate_review_layer()
+        self.external_selection = selection
+        if highlight:
+            self._update_highlight(layer, label)
+        self.selection_changed.emit(layer, label)
+
+    def set_inspection_population(self, layer=None, ids=None):
+        previous = self.inspection_layer
+        if previous is not None and previous is not layer:
+            self.clear_selection(previous)
+        self.inspection_layer, self.inspection_ids = layer, ids
+        if layer is not None:
+            selected = self.label_for_layer(layer)
+            if selected is not None and (ids is not None and selected not in ids):
+                self.clear_selection(layer)
+        self._on_active_layer_changed()
+
+    def _inspect_click(self, viewer, event):
+        if (self.inspection_layer is None and self.inspection_layers is None
+                or self._tool not in ("review", "pan_zoom")):
+            return
+        source = self.inspection_layer
+        scope = self.inspection_ids
+        if not (yield from plain_viewer_click(event)) or source is not self.inspection_layer or scope is not self.inspection_ids:
+            return
+        layer = self.inspection_layer
+        if self._tool not in ("review", "pan_zoom") or (layer is None and self.inspection_layers is None):
+            return
+        if layer is not None:
+            # A card filter is independent of the active napari layer.
+            value = pick_visible_label(layer, event, self.inspection_ids)
+        else:
+            layers = {layer: layer for layer in self.inspection_layers()}
+            result = pick_population(layers, self.selected_layer, viewer, event, {})
+            if result is None:
+                self.clear_selection()
+                return
+            layer, value = result
+            if viewer.layers.selection.active is not layer:
+                viewer.layers.selection.active = layer
+        if layer is not self._review_layer:
+            self._deactivate_review_layer()
+            self._activate_review_layer(layer)
+        self._select_visible_mask(layer, value)
 
     def _activate_review_layer(self, layer) -> None:
         if not self._is_labels(layer) or layer not in self.viewer.layers:
@@ -156,11 +262,13 @@ class MaskSelectionController(QObject):
 
     def _on_review_visibility_changed(self, event=None) -> None:
         self._on_review_appearance_changed()
-        self._emit_selection()
+        if self._review_layer is not self.inspection_layer:
+            self._emit_selection()
 
     @staticmethod
     def _label_visible(layer, value):
-        if layer is None or not layer.visible or layer.opacity <= 0 or value is None:
+        if (layer is None or not layer.visible or layer.opacity <= 0 or value is None
+                or (layer.show_selected_label and layer.selected_label != value)):
             return False
         color = layer.get_color(value)
         return color is not None and color[3] > 0
@@ -174,6 +282,8 @@ class MaskSelectionController(QObject):
         else:
             self._remove_highlight()
         self.review_appearance_changed.emit()
+        if layer is self.inspection_layer or self.inspection_layers is not None:
+            self._emit_selection()
 
     def _on_review_name_changed(self, event=None) -> None:
         self._emit_selection()
@@ -191,6 +301,7 @@ class MaskSelectionController(QObject):
         if (
             self._disposed
             or getattr(event, "button", 1) != 1
+            or (self.inspection_layer is not None or self.inspection_layers is not None)
             or self._tool != "review"
             or layer is not self._review_layer
             or not layer.visible
@@ -263,9 +374,12 @@ class MaskSelectionController(QObject):
             or layer is not self._review_layer
         ):
             return None
+        return self._select_visible_mask(layer, value)
+
+    def _select_visible_mask(self, layer, value):
         background = int(layer.colormap.background_value)
         selected = background if value is None else int(value)
-        if selected == background:
+        if selected == background or (layer is self.inspection_layer and not self._label_visible(layer, selected)):
             self.clear_selection(layer)
             return None
         reuse = self.label_for_layer(layer) == selected and self._highlight_source is layer.data
@@ -321,6 +435,8 @@ class MaskSelectionController(QObject):
 
     def _layer_removed(self, event):
         self._selected_by_layer.pop(event.value, None)
+        if self.external_selection is not None and self.external_selection[1] is event.value:
+            self.present_external(self.external_selection[0])
         if event.value is self._highlight_layer:
             self._highlight_layer = None
             self._highlight_source = None
@@ -371,13 +487,18 @@ class MaskSelectionController(QObject):
         self._emit_selection()
 
     def _emit_selection(self) -> None:
-        layer = self.selected_layer
-        self.selection_changed.emit(layer, self.label_for_layer(layer))
+        if self.external_selection is not None:
+            _, layer, label = self.external_selection
+            self.selection_changed.emit(layer, label)
+        else:
+            layer = self.selected_layer
+            self.selection_changed.emit(layer, self.selected_mask_id)
 
     def dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        self.viewer.mouse_drag_callbacks.remove(self._inspect_click)
         self._deactivate_review_layer()
         self.viewer.layers.selection.events.active.disconnect(
             self._on_active_layer_changed

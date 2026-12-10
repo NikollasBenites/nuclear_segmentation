@@ -129,6 +129,8 @@ def session_report(window):
         ("Scientific ROI", "Reviewed and accepted" if state.scientific_roi_reviewed else "Review required"),
         ("Effective sampling volume", number(q.get("roi_effective_volume_mm3"), " mm³")),
         ("Measured nuclear density", number(q.get("retained_nuclei_per_mm3") if valid else None, " nuclei/mm³")),
+        ("Measured density per 100 µm cube",
+         number(q.get("retained_nuclei_per_100um_cube") if valid else None, " nuclei/(100 µm)³")),
     )
     detail = (
         ("Full ROI stack volume", number(q.get("roi_stack_volume_um3"), " µm³")),
@@ -243,6 +245,9 @@ class QuantificationDashboard(QWidget):
         scroll.setWidget(body)
         self.owner = note()
         layout.addWidget(self.owner)
+        self.inspected_mask = note()
+        self.inspected_mask.hide()
+        layout.addWidget(self.inspected_mask)
         self.recovery_controls = RecoveryControls(window)
         layout.addWidget(self.recovery_controls)
         self.status = StatusIndicator()
@@ -289,6 +294,7 @@ class QuantificationDashboard(QWidget):
             section(group_layout, title)
             if key == "classification":
                 self.outcomes = OutcomeTable()
+                self.outcomes.setToolTip("For overlapping masks, select the nuclear or cytoplasmic layer in Layers before clicking.")
                 group_layout.addWidget(self.outcomes)
             else:
                 grid = self.pair_grids[key] = MetricGrid()
@@ -477,7 +483,6 @@ class QuantificationDashboard(QWidget):
                 record = state.segmentation_result
                 def show_total(_):
                     if record is state.segmentation_result and state.segmentation_is_current:
-                        window.segmentation.ensure_comparison("edited")
                         window.mask_display.show_population("Total masks", "total", record)
                 display_metrics.append((title, value, show_total))
             elif current is not None and current.get("properties") is not None and key:

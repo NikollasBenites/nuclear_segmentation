@@ -15,7 +15,7 @@ class MaskPopulation:
     revision: object
     colormap: object
     layer: object
-    layers: tuple
+    layers: dict
     selected_layers: tuple
     active_layer: object
 
@@ -35,9 +35,10 @@ class SessionMaskDisplay(QObject):
         "roi": "nucytoseg_scientific_roi",
     }
 
-    def __init__(self, viewer, state, selection, parent=None):
+    def __init__(self, viewer, state, selection, parent=None, *, ensure_comparison=None):
         super().__init__(parent)
         self.viewer = viewer
+        self.ensure_comparison = ensure_comparison
         self.state = state
         self.selection = selection
         self.layers = {}
@@ -63,6 +64,9 @@ class SessionMaskDisplay(QObject):
         layer.events.visible.connect(self._appearance_changed)
         layer.events.opacity.connect(self._appearance_changed)
         self._restore_layer(role, layer)
+        if self._population is not None and role != "roi":
+            self._population.layers[layer] = self._layer_display(layer)
+            self._enforce_population()
 
     def _removed(self, event):
         for role, layer in tuple(self.layers.items()):
@@ -78,13 +82,17 @@ class SessionMaskDisplay(QObject):
 
     def _appearance_changed(self, event):
         layer = event.source
-        if self._syncing or self._population is not None or not self.state.owns_mask_layer(layer):
+        if self._syncing or not self.state.owns_mask_layer(layer):
+            return
+        role = next(key for key, value in self.layers.items() if value is layer)
+        if self._population is not None and role != "roi":
+            if event.type == "visible":
+                self._enforce_population()
             return
         if self.suspended and event.type == "visible":
             if self._keep_hidden and layer.visible:
                 layer.visible = False
             return
-        role = next(key for key, value in self.layers.items() if value is layer)
         settings = self.preferences.setdefault(role, {})
         settings[event.type] = getattr(layer, event.type)
         if event.type == "visible" and role != "roi":
@@ -163,6 +171,7 @@ class SessionMaskDisplay(QObject):
                     and population.revision == self.state.session_revision()
                     and self.state.owns_mask_layer(population.layer)
                     and population.layer in self.viewer.layers):
+                self._enforce_population()
                 return
             self.clear_population(restore=False)
         mode = self._mode()
@@ -223,10 +232,33 @@ class SessionMaskDisplay(QObject):
     def population_title(self):
         return self._population.title if self._population else ""
 
+    def check_population(self, *_):
+        if self._population is not None:
+            self.sync()
+
     def _current_population(self, key, record):
         if key == "total":
             return self.state.segmentation_is_current and record is self.state.segmentation_result
         return self.state.filtering_is_current and record is self.state.filtering_result
+
+    @staticmethod
+    def _layer_display(layer):
+        return layer.visible, layer.opacity, layer.show_selected_label, layer.selected_label
+
+    def _enforce_population(self):
+        self._syncing = True
+        try:
+            for role, layer in self.layers.items():
+                if role != "roi":
+                    visible = layer is self._population.layer
+                    if layer.visible != visible:
+                        layer.visible = visible
+        finally:
+            self._syncing = False
+
+    def inspection_layers(self):
+        return (layer for role, layer in self.layers.items()
+                if role in ("raw", "filtered", "edited", "before") and self.state.owns_mask_layer(layer))
 
     def show_population(self, title, key, record):
         """Render an inspection population over an existing calibrated labels layer."""
@@ -235,9 +267,12 @@ class SessionMaskDisplay(QObject):
         if self._population and self._population.title == title:
             self.clear_population()
             return
-        self.clear_population()
         segmentation = self.state.segmentation_result
         geometry = "edited" if segmentation.get("edited_masks") is not None else "raw"
+        selected_layers = tuple(self.viewer.layers.selection)
+        active_layer = self.viewer.layers.selection.active
+        if geometry == "edited" and key != "retained" and self.ensure_comparison:
+            self.ensure_comparison("edited")
         layer = self.layers.get("filtered" if key == "retained" else geometry)
         if layer is None or not self.state.owns_mask_layer(layer):
             return
@@ -252,27 +287,32 @@ class SessionMaskDisplay(QObject):
             ids = frame.index.difference(record["retained_ids"])
         else:
             ids = frame.index[frame[key].astype(bool)]
+        ids = None if ids is None else frozenset(map(int, ids))
+        previous = self._population
+        if previous is not None:
+            previous.layer.colormap = previous.colormap
         original = layer.colormap
         self._population = MaskPopulation(
             record, title, key, self.state.session_revision(), original, layer,
-            tuple((item, item.visible, item.opacity, item.show_selected_label, item.selected_label)
-                  for item in self.layers.values()),
-            tuple(self.viewer.layers.selection), self.viewer.layers.selection.active,
+            previous.layers if previous else {
+                item: self._layer_display(item) for role, item in self.layers.items() if role != "roi"
+            },
+            previous.selected_layers if previous else selected_layers,
+            previous.active_layer if previous else active_layer,
         )
         self._syncing = True
         try:
             layer.show_selected_label = False
             if ids is not None:
-                labels = np.asarray(ids, dtype=layer.data.dtype)
+                labels = np.asarray(tuple(ids), dtype=layer.data.dtype)
                 colors = original.map(labels) if len(labels) else ()
                 color_dict = {int(label): tuple(color) for label, color in zip(labels, colors, strict=True)}
                 layer.colormap = DirectLabelColormap(color_dict={**color_dict, None: "transparent", 0: "transparent"})
-            for role, item in self.layers.items():
-                if role != "roi":
-                    item.visible = item is layer
-            self.viewer.layers.selection.active = layer
         finally:
             self._syncing = False
+        self._enforce_population()
+        self.selection.set_inspection_population(layer, ids)
+        self.viewer.layers.selection.active = layer
         count = segmentation.get("edited_object_count", segmentation["object_count"]) if ids is None else len(ids)
         self.status.emit(f"Display filter · {title} · {count:,} objects")
         self.population_changed.emit(title)
@@ -281,13 +321,14 @@ class SessionMaskDisplay(QObject):
         if self._population is None:
             return
         population = self._population
+        self.selection.set_inspection_population()
         self._population = None
         self._syncing = True
         try:
             if population.layer in self.viewer.layers:
                 population.layer.colormap = population.colormap
             if restore and population.revision == self.state.session_revision():
-                for layer, visible, opacity, selected_only, selected in population.layers:
+                for layer, (visible, opacity, selected_only, selected) in population.layers.items():
                     if layer in self.viewer.layers and self.state.owns_mask_layer(layer):
                         layer.selected_label = selected
                         layer.show_selected_label = selected_only
@@ -333,7 +374,9 @@ class SessionMaskDisplay(QObject):
         self.changed.emit()
 
     def selection_cleared(self, layer):
-        if self._population is None and not self.suspended and self._mode() in ("edited", "filtered") and layer is self.layers.get(self._mode()):
+        if self._population is not None:
+            return
+        if not self.suspended and self._mode() in ("edited", "filtered") and layer is self.layers.get(self._mode()):
             self.preferences.pop("selected_id", None)
             self.preferences.pop("selected_layer", None)
         if self._mode() == "selected" and self.layers.get(self.preferences["selected_layer"]) is layer:

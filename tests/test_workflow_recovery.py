@@ -239,7 +239,7 @@ def test_rendered_recovery_and_shared_explorer(qapp, tmp_path, theme, automatic)
         assert not panel.sections["review"].isHidden()
         assert panel.explorer is explorer and explorer.layers == layers
         assert explorer.objects.currentData() == 500 and explorer.layers["target"].opacity == .32
-        assert window.embedding.viewer.mouse_drag_callbacks.count(explorer._pick) == 1
+        assert window.embedding.viewer.mouse_drag_callbacks.count(explorer._click) == 1
         state.nuclear_pairs.decide(7, "Confirm")
         window.set_workflow("matching")
         assert panel.sections["review"].isHidden() and window.graph_window.isVisible()

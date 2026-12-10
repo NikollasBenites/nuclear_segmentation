@@ -22,6 +22,9 @@ class AssociationPanel(CollapsibleSection):
         self.state = window.project_state
         self.result = None
         self.active = False
+        self.keep_dashboard = False
+        self.expansion_chosen = False
+        self.pick_ids = {}
         self.renderer = MaskAppearance(window.embedding.viewer, self.state)
         self.index = None
         self.focus_role = "nuclear"
@@ -54,8 +57,8 @@ class AssociationPanel(CollapsibleSection):
             form.addWidget(control)
             control.clicked.connect(callback)
             return control
-        self.classes = combo("Automatic classification", ["All", "MATCH", "AMBIGUOUS", "NO_MATCH"])
-        self.filter = combo("Review status", ["All", *STATES, "Requires Review"])
+        self.classes = combo("Automatic classification (nucleus list)", ["All", "MATCH", "AMBIGUOUS", "NO_MATCH"])
+        self.filter = combo("Review status (nucleus list)", ["All", *STATES, "Requires Review"])
         self.nuclei = combo("Nuclear object")
         self.previous, self.next = navigation_row(form, "nucleus")
         self.previous.clicked.connect(lambda: self.nuclei.setCurrentIndex(max(0, self.nuclei.currentIndex() - 1)))
@@ -114,7 +117,7 @@ class AssociationPanel(CollapsibleSection):
 
     def refresh(self, *args):
         current = self.state.matching_pair.current_result if self.active else None
-        if current is not self.result or not self.nuclei.count():
+        if current is not self.result:
             self.result = current
             self.index = AssociationIndex(current) if current else None
             self.edit_geometry.setEnabled(current is not None)
@@ -171,8 +174,8 @@ class AssociationPanel(CollapsibleSection):
             index = self.nuclei.findText(selected)
             if unavailable or parent_only is not None:
                 self.nuclei.setCurrentIndex(-1)
-            elif index >= 0 or selected:
-                self.nuclei.setCurrentIndex(index)
+            else:
+                self.nuclei.setCurrentIndex(max(0, index) if self.nuclei.count() else -1)
         pair = self.review.key(None)[:2]
         self.absent_count = sum(1 for key in self.review.records if key[:2] == pair
                                 and self.result and key[2] not in self.result.statistics.nuclear_voxels)
@@ -210,7 +213,7 @@ class AssociationPanel(CollapsibleSection):
         self.focus_role = "cytoplasmic"
         self._render(focus=self.focus_role if self.follow.isChecked() else None)
 
-    def show_object(self, *args):
+    def show_object(self, *args, follow=True):
         self.focus_role = "nuclear"
         index = self.nuclei.currentIndex()
         if index >= 0:
@@ -224,7 +227,10 @@ class AssociationPanel(CollapsibleSection):
             absent = (f" · {self.absent_count} historical decisions on absent nuclei require review"
                       if getattr(self, "absent_count", 0) else "")
             if not self.nuclei.currentText():
-                self.message.setText(("No nuclei in this view." + absent) if self.result else "Run automatic matching for a measured pair.")
+                self.message.setText(
+                    ("Select a nucleus for manual review." if self.nuclei.count() else "No nuclei in this view.") + absent
+                    if self.result else "Run automatic matching for a measured pair."
+                )
                 self._decision_actions()
                 self._render()
                 return
@@ -245,7 +251,7 @@ class AssociationPanel(CollapsibleSection):
                     if record["cytoplasmic_id"] is not None:
                         self.targets.setCurrentText(str(record["cytoplasmic_id"]))
         self._decision_actions()
-        self._render(focus="nuclear" if self.follow.isChecked() else None)
+        self._render(focus="nuclear" if follow and self.follow.isChecked() else None)
 
     def editing_target(self, role=None):
         """Resolve the reviewed IDs against the session that owns the new transaction."""
@@ -297,10 +303,39 @@ class AssociationPanel(CollapsibleSection):
             self.message.setText(str(error))
 
     def _expanded_changed(self, _, expanded):
-        if expanded:
-            self._render(focus="nuclear" if self.follow.isChecked() else None)
+        self.expansion_chosen = True
+        if expanded or self.keep_dashboard:
+            self._render(focus="nuclear" if expanded and self.follow.isChecked() else None)
         else:
             self.restore()
+
+    def select_object(self, role, label):
+        if not self.result:
+            return
+        if role == "nuclear":
+            # A viewer filter and the manual review list can have different membership.
+            if self.nuclei.findText(str(label)) < 0:
+                with QSignalBlocker(self.classes), QSignalBlocker(self.filter):
+                    self.classes.setCurrentIndex(0)
+                    self.filter.setCurrentIndex(0)
+                self.populate()
+            with QSignalBlocker(self.nuclei):
+                self.nuclei.setCurrentText(str(label))
+            self.show_object(follow=False)
+            self._remember_nucleus()
+        else:
+            candidates = {n for n, _ in self.index.overlaps[label]}
+            previous = self.nuclei.currentText()
+            if not previous or int(previous) not in candidates:
+                row = next((i for i in range(self.nuclei.count()) if int(self.nuclei.itemText(i)) in candidates), -1)
+                with QSignalBlocker(self.nuclei):
+                    self.nuclei.setCurrentIndex(row)
+                self.show_object(follow=False)
+            with QSignalBlocker(self.targets):
+                self.targets.setCurrentText(str(label))
+            self.focus_role = role
+            self._decision_actions()
+            self._render()
 
     def restore(self, *args):
         self.window.navigation.set_legend("association_review", None)
@@ -311,6 +346,8 @@ class AssociationPanel(CollapsibleSection):
         self.renderer.clear()
         viewer = self.window.embedding.viewer
         for layer in self.layers:
+            layer.events.visible.disconnect(self.window.matching_display._appearance_changed)
+            layer.events.opacity.disconnect(self.window.matching_display._appearance_changed)
             if layer in viewer.layers:
                 viewer.layers.remove(layer)
         self.layers.clear()
@@ -347,7 +384,7 @@ class AssociationPanel(CollapsibleSection):
             self.display_controls.summarize(None, None, None, None, {}, 0., False)
             self.restore()
             return
-        if not self.expanded or self.window.geometry_panel.busy:
+        if (not self.expanded and not self.keep_dashboard) or self.window.geometry_panel.busy:
             self.restore()
             return
         viewer = self.window.embedding.viewer
@@ -362,8 +399,11 @@ class AssociationPanel(CollapsibleSection):
             for role in MATCHING_ROLES:
                 self.visibility[role].setEnabled(True)
                 self.opacity[role].setEnabled(True)
-                self.layers.append(add_population(viewer, pair, role, f"Review · {role} masks",
-                                                  self.visibility[role].isChecked(), self.opacity[role].value() / 100))
+                layer = add_population(viewer, pair, role, f"Review · {role} masks",
+                                       self.visibility[role].isChecked(), self.opacity[role].value() / 100)
+                self.layers.append(layer)
+                layer.events.visible.connect(self.window.matching_display._appearance_changed)
+                layer.events.opacity.connect(self.window.matching_display._appearance_changed)
         try:
             target = int(self.targets.currentText())
         except ValueError:
@@ -380,7 +420,8 @@ class AssociationPanel(CollapsibleSection):
             marks["cytoplasmic", target] = "selected"
         isolated = None
         if self.isolation.isChecked():
-            isolated = {role: {label for pop, label in marks if pop == role} for role in MATCHING_ROLES}
+            isolated = {"nuclear": {nucleus} - {None}, "cytoplasmic": {target} - {None}}
+            marks = {key: style for key, style in marks.items() if key[1] in isolated[key[0]]}
         layers = dict(zip(MATCHING_ROLES, self.layers, strict=True))
         message = f"Nucleus {nucleus} · {self.index.nuclei[nucleus].auto_class}" if nucleus else ""
         if target is not None and (self.focus_role == "cytoplasmic" or nucleus is None):
@@ -392,8 +433,10 @@ class AssociationPanel(CollapsibleSection):
         object_text = f"ID {editing_id}" if owned and editing_id is not None else "no inspected editing target"
         self.editing_summary.setText(f"Geometry editor · {session.display_name} ({owner_role}) · {object_text}")
         self.window.navigation.set_legend("association_review", message)
-        population = self.display_controls.populations(self.index, self.review)
-        selected, dim, accepted = self.display_controls.effects(population, isolated)
+        display = self.window.matching_display
+        population, scope = display.display_population(self.index)
+        selected, dim, accepted = self.display_controls.effects(population, isolated, scope=scope)
+        self.pick_ids = {} if dim else selected
         selected_id = target if self.focus_role == "cytoplasmic" else nucleus
         focus_id = (self.focus_role, selected_id) if selected_id is not None else None
         self.display_controls.summarize(self.index, population, focus_id, isolated, selected, dim,
@@ -401,6 +444,8 @@ class AssociationPanel(CollapsibleSection):
         self.renderer.render(layers, self.styles, self.index, True, marks, isolated,
                              selected=selected, background_alpha=dim, accepted=accepted,
                              highlight_opacities=self.window.matching_display.panel.highlight_opacities())
+        display.present_viewer_selection(self.index, layers, self.pick_ids)
+        display.population_changed.emit()
         label = target if focus == "cytoplasmic" else nucleus
         if focus and label is not None:
             focus_population(viewer, self.state, layers[focus], label)

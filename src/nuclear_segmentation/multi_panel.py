@@ -100,6 +100,12 @@ class MultiPanel(QWidget):
         self.dashboard.setWidgetResizable(True)
         self.context = note()
         layout.addWidget(self.context)
+        self.inspected_mask = note()
+        self.inspected_mask.hide()
+        layout.addWidget(self.inspected_mask)
+        manual = action("Manual Review", "review")
+        manual.clicked.connect(lambda: window.set_workflow("association_review"))
+        layout.addWidget(manual)
         self.recovery_controls = RecoveryControls(window)
         layout.addWidget(self.recovery_controls)
         self.cards = MetricGrid()
@@ -419,7 +425,7 @@ class MultiPanel(QWidget):
                                  + (f" ({n / total:.1%})" if total else "")
                                  + (f" · {conditions}" if conditions else ""))
         self.view.setToolTip("Changing interpretation clears display conditions. Reviewed outcomes require explicit decisions.")
-        if stage == "quantification":
+        if stage in ("quantification", "association_review"):
             self.show_dashboard()
         if stage == "quality_control" or (inspecting and self.window.results.currentWidget() is self.window.results.graph_page):
             self.draw()

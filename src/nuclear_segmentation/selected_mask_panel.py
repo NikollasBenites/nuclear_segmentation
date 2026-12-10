@@ -35,8 +35,14 @@ class SelectedMaskPanel(QFrame):
         self.mask_layer_label.setWordWrap(True)
         layout.addWidget(self.mask_id_label)
         layout.addWidget(self.mask_layer_label)
+        self.source = QLabel()
+        self.source.setWordWrap(True)
+        self.source.hide()
+        layout.addWidget(self.source)
 
-    def set_selection(self, layer, mask_id: int | None) -> None:
+    def set_selection(self, layer, mask_id: int | None, source="") -> None:
+        self.source.setText(source)
+        self.source.setVisible(bool(source and mask_id is not None))
         if layer is None or mask_id is None:
             self.mask_id_label.setText("Mask ID: —")
             self.mask_layer_label.setText("No mask selected")

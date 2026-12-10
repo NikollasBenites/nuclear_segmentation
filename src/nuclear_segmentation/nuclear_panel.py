@@ -139,7 +139,7 @@ class NuclearPanel(QWidget):
     def activate(self, stage):
         if self.stage != stage:
             self.clear_ratio_inspection()
-        if stage != "quantification":
+        if stage not in ("quantification", "association_review"):
             self.dashboard.reset_filter()
         if stage not in {"matching", "association_review", "quality_control"}:
             self.qc.bind(None, "")
@@ -202,6 +202,11 @@ class NuclearPanel(QWidget):
             names = [session_label(self.state, self.state.sessions[key]) for key in registry.job.pair.sessions]
             status = "Calculating · " + " → ".join(names)
         self.status.setText(registry.error or status)
+        names = [session_label(self.state, self.state.sessions[k], channel=True)
+                 if k in self.state.sessions else "Select session" for k in registry.selected]
+        context = "Nuclear–Nuclear · " + " → ".join(names) + " · " + status
+        if self.stage in ("quantification", "association_review"):
+            self.dashboard.bind(pair, names, status, current)
         if self.stage in ("matching", "association_review"):
             self.explorer.bind(pair, grid, checks)
             self.explorer.set_review_stage(self.stage == "association_review")
@@ -209,11 +214,6 @@ class NuclearPanel(QWidget):
         elif (self.explorer.dashboard_exact is None
               and (self.stage != "quantification" or self.dashboard.selection is None or not current)):
             self.explorer.release()
-        names = [session_label(self.state, self.state.sessions[k], channel=True)
-                 if k in self.state.sessions else "Select session" for k in registry.selected]
-        context = "Nuclear–Nuclear · " + " → ".join(names) + " · " + status
-        if self.stage == "quantification":
-            self.dashboard.bind(pair, names, status, current)
         if self.stage in {"quality_control", "matching", "association_review"}:
             self.qc.bind(pair if current else None, context)
         self.export.setEnabled(current and not self.window.image_export.busy)

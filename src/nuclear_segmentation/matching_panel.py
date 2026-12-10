@@ -5,12 +5,11 @@ from .display_names import session_label, session_details
 from math import isfinite
 from weakref import ref
 
-import numpy as np
 from qtpy.QtGui import QColor
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, QObject, QSignalBlocker, Qt, Signal
 from qtpy.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QMessageBox, QProgressBar, QSpinBox,
-    QStackedWidget, QTableView, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QMenu, QMessageBox, QProgressBar, QSpinBox,
+    QStackedWidget, QTableView, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from .association_display import AssociationDisplayControls, DEFAULT_DIM, DisplayCriteria, REASON_LABELS, display_population
@@ -22,7 +21,7 @@ from .matching_inspection import MatchingInspection, add_population, focus_popul
 from .matching_navigation import ExplorerPreferences, InspectionLocation, result_key, row_for, sources
 from .matching_execution import MatchingExecution
 from .collapsible_section import CollapsibleSection
-from .mask_selection import pick_world_label
+from .mask_selection import pick_population, plain_viewer_click
 from .matching_pair import MATCHING_LAYER, MATCHING_ROLES
 from .visual_components import MetricGrid, ProportionBar, StatusIndicator, action
 
@@ -121,9 +120,19 @@ class MatchingPanel(QWidget):
         self.show_inputs = action("Show Pair Masks", "labels")
         self.show_inputs.setToolTip("Show the retained nuclear and cytoplasmic masks for the selected pair.")
         visualization.addWidget(self.show_inputs)
-        self.display_controls = AssociationDisplayControls(visualization)
+        settings = QToolButton()
+        settings.setText("Settings")
+        settings.setAccessibleName("Association display settings")
+        settings.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(settings)
+        settings.setMenu(menu)
+        contents = QWidget()
+        appearance = QVBoxLayout(contents)
+        menu_action = QWidgetAction(menu)
+        menu_action.setDefaultWidget(contents)
+        menu.addAction(menu_action)
         for role in MATCHING_ROLES:
-            self.styles[role] = appearance_control(visualization, role)
+            self.styles[role] = appearance_control(appearance, role)
             visible = self.visibility[role] = QCheckBox(f"{role.title()} masks")
             visible.setAccessibleName(f"Show {role} masks")
             visualization.addWidget(visible)
@@ -133,11 +142,13 @@ class MatchingPanel(QWidget):
             opacity.setSuffix("%")
             opacity.setAccessibleName(label.text())
             label.setBuddy(opacity)
-            visualization.addWidget(label)
-            visualization.addWidget(opacity)
+            appearance.addWidget(label)
+            appearance.addWidget(opacity)
         self.class_colors = QCheckBox("Class colors")
         self.class_colors.setToolTip("Color nuclei by their automatic classifications.")
-        visualization.addWidget(self.class_colors)
+        appearance.addWidget(self.class_colors)
+        visualization.addWidget(settings)
+        self.display_controls = AssociationDisplayControls(visualization, appearance)
         highlights = CollapsibleSection("highlights", "Highlight Appearance", expanded=False)
         highlight_layout = QVBoxLayout()
         self.highlight_controls = {}
@@ -155,7 +166,7 @@ class MatchingPanel(QWidget):
         reset.clicked.connect(self.reset_highlight_appearance)
         highlight_layout.addWidget(reset)
         highlights.set_content_layout(highlight_layout)
-        visualization.addWidget(highlights)
+        appearance.addWidget(highlights)
         self.pick_target = QComboBox()
         self.pick_target.setAccessibleName("Mask selection target")
         self.pick_target.addItems(["Nuclear", "Cytoplasmic"])
@@ -418,6 +429,7 @@ class MatchingDisplay(QObject):
         self._unavailable = ""
         self._previous_layer = None
         self._active = False
+        self.viewer_selection = None
         self._requested = False
         self._showing = False
         self._syncing = False
@@ -476,17 +488,20 @@ class MatchingDisplay(QObject):
             ui._filter()
         self.render()
 
-    def set_active(self, active):
+    def set_active(self, active, *, preserve_scope=False):
         if self._active == active:
             return
         if not active:
-            self.clear_dashboard_scope()
             self._save_location()
+            if not preserve_scope:
+                self.clear_dashboard_scope()
         self._active = active
         if active:
             self.refresh()
         else:
             self._stop_showing()
+            if not preserve_scope and self.viewer_selection is not None:
+                self.present_viewer_selection(None, {}, {})
             self.panel.table_model.show_result(None)
             self.panel.explorer.set_result(None, "Matching inactive.")
             self.panel.candidate_explorer.set_result(None, self._pair.review)
@@ -555,31 +570,73 @@ class MatchingDisplay(QObject):
                 focus_population(self.viewer, self.state, self.layers["nuclear"], label)
 
     def _pick(self, viewer, event):
-        if not self._active or event.button != 1 or event.modifiers:
+        review = self.parent().association_panel
+        if not (self._active or review.active and review.layers):
             return
-        role = self.panel.pick_target.currentText().lower()
-        layer = self.layers.get(role)
         result = self._pair.current_result
-        if not result or layer is None or not layer.visible or not layer.opacity:
+        if not (yield from plain_viewer_click(event)) or result is None or result is not self._pair.current_result:
             return
-        start = np.array(event.pos)
-        direction = event.view_direction
-        axes = tuple(event.dims_displayed)
-        ids = self._pick_ids.get(role)
-        value = pick_world_label(layer, event.position, axes, direction, visible_ids=ids)
-        if not value:
+        layers = self.layers if self._active else dict(zip(MATCHING_ROLES, review.layers))
+        shown = self._pick_ids if self._active else review.pick_ids
+        renderer = self.renderer if self._active else review.renderer
+        rendered = {role: renderer.edges[role][1] if self.panel.styles[role].currentIndex() == 1
+                    and role in renderer.edges else layer for role, layer in layers.items()}
+        preferred = self.panel.pick_target.currentText().lower()
+        if self.dashboard_scope is not None:
+            active = viewer.layers.selection.active
+            preferred = next((role for role in layers if active in (layers[role], rendered[role])), preferred)
+        picked = pick_population(rendered, preferred, viewer, event, shown)
+        self.viewer_selection = (result, *picked) if picked else None
+        if self._active:
+            if picked:
+                self.select_object(*picked)
+            elif self.dashboard_scope is not None:
+                explorer = self.panel.candidate_explorer if self.panel.explorer_mode.currentIndex() else self.panel.explorer
+                explorer.clear_inspection(False)
+            self.present_viewer_selection(self.panel.explorer.index, layers, shown)
+        elif review.active:
+            if picked:
+                review.select_object(*picked)
+            self.present_viewer_selection(review.index, layers, shown)
+
+    def present_viewer_selection(self, index, layers, shown):
+        window = self.parent()
+        if not hasattr(window, "results"):
             return
-        yield
-        while event.type == "mouse_move":
-            if np.abs(event.pos - start).sum() >= QApplication.startDragDistance():
+        summary = window.results.dashboard.inspected_mask
+        if self.viewer_selection is not None and index is not None:
+            result, role, label = self.viewer_selection
+            layer = layers.get(role)
+            visible_ids = shown.get(role)
+            if (result is index.result and layer is not None and layer.visible and layer.opacity
+                    and (visible_ids is None or label in visible_ids)):
+                owner = self._pair.session_id(role)
+                name = session_label(self.state, self.state.sessions[owner])
+                stats = result.statistics
+                if role == "nuclear":
+                    row = index.nuclei[label]
+                    status = self._pair.review.status(result, label)
+                    lines = [f"{name} · Nuclear #{label} · {row.auto_class} · {row.classification_reason} · "
+                             f"accepted target {row.accepted_cytoplasmic_id or '—'} · review {status}"]
+                    pairs = ((label, cyto) for cyto in index.by_nucleus[label])
+                else:
+                    count = index.objects[label].accepted_count
+                    lines = [f"{name} · Cytoplasmic #{label} · {count} accepted nuclei"]
+                    pairs = ((nucleus, label) for nucleus, _ in index.overlaps[label])
+                for nucleus, cyto in pairs:
+                    shared = stats.intersections[nucleus, cyto]
+                    n, c = stats.nuclear_voxels[nucleus], stats.cytoplasmic_voxels[cyto]
+                    lines.append(f"Nuclear #{nucleus} → Cytoplasmic #{cyto} · {index.nuclei[nucleus].auto_class} · "
+                                 f"reference {shared/n:.1%} · target {shared/c:.1%} · "
+                                 f"IoU {shared/(n+c-shared):.3f} · {shared:,} shared voxels")
+                summary.setText("\n".join(lines))
+                summary.show()
+                window.mask_selection.present_external(self, layer, label, highlight=False)
                 return
-            yield
-        if (event.type == "mouse_release" and not event.modifiers and self._active
-                and self.layers.get(role) is layer and self._pair.current_result is result
-                and layer.visible and layer.opacity
-                and (self._pick_ids.get(role) is None or value in self._pick_ids[role])
-                and np.abs(event.pos - start).sum() < QApplication.startDragDistance()):
-            self.select_object(role, int(value))
+        self.viewer_selection = None
+        summary.clear()
+        summary.hide()
+        window.mask_selection.present_external(self)
 
     def select_object(self, role, label):
         if self._syncing or not self._active:
@@ -709,15 +766,7 @@ class MatchingDisplay(QObject):
         message = message or self._unavailable
         self._isolated_ids = isolated
         controls = self.panel.display_controls
-        population = controls.populations(index, self._pair.review)
-        if scope is not None and index is not None and scope.result is index.result:
-            if scope.criteria is None or scope.reviewed:
-                if self._scope_cache is None:
-                    self._scope_cache = display_population(index, self._pair.review, controls.criteria,
-                                                           scope=scope.nuclei, reviewed=scope.reviewed)
-                population = self._scope_cache
-        else:
-            scope = None
+        population, scope = self.display_population(index)
         selected, dim, accepted = controls.effects(population, isolated, scope=scope)
         self._pick_ids = {} if dim else selected
         controls.summarize(index, population, focus, isolated, selected, dim,
@@ -746,20 +795,43 @@ class MatchingDisplay(QObject):
             else:
                 table.setCurrentIndex(QModelIndex())
                 table.clearSelection()
+        if (self.viewer_selection is not None and index is not None and focus is not None
+                and self.viewer_selection[0] is index.result):
+            previous_role, previous_label = self.viewer_selection[1:]
+            visible = self._pick_ids.get(previous_role)
+            if visible is None or previous_label in visible:
+                self.viewer_selection = (index.result, *focus)
         if len(self.layers) == 2:
             classified = self.panel.class_colors.isChecked() or controls.constrained or scope is not None
             self.renderer.render(self.layers, self.panel.styles, index, classified, marks, isolated,
                                  selected=selected, background_alpha=dim, accepted=accepted,
                                  highlight_opacities=self.panel.highlight_opacities())
+        self.present_viewer_selection(index, self.layers, self._pick_ids)
         self.population_changed.emit()
 
+    def display_population(self, index):
+        controls = self.panel.display_controls
+        scope = self.dashboard_scope
+        population = controls.populations(index, self._pair.review)
+        if scope is not None and index is not None and scope.result is index.result:
+            if scope.criteria is None or scope.reviewed:
+                if self._scope_cache is None:
+                    self._scope_cache = display_population(index, self._pair.review, controls.criteria,
+                                                           scope=scope.nuclei, reviewed=scope.reviewed)
+                population = self._scope_cache
+        else:
+            scope = None
+        return population, scope
+
     def _display_changed(self):
-        if self._active and not self._syncing:
-            scope = self.dashboard_scope
-            controls = self.panel.display_controls
-            if scope is not None and (controls.criteria != self._scope_criteria
-                                      or (scope.cytoplasmic is not None and not controls.cytoplasmic.currentData())):
-                self.clear_dashboard_scope(render=False)
+        if self._syncing:
+            return
+        scope = self.dashboard_scope
+        controls = self.panel.display_controls
+        if scope is not None and (controls.criteria != self._scope_criteria
+                                  or (scope.cytoplasmic is not None and not controls.cytoplasmic.currentData())):
+            self.clear_dashboard_scope(render=False)
+        if self._active:
             if self.dashboard_scope is None and self._dashboard_query != self.panel.display_controls.criteria:
                 self._dashboard_query = None
                 self._dashboard_previous = None
@@ -812,10 +884,12 @@ class MatchingDisplay(QObject):
             self.panel.explorer_mode.setCurrentIndex(1)
             ui.focus_population(controls.populations(self.panel.explorer.index, self._pair.review).nuclei)
         self._display_changed()
-        self.panel.inspection_table_requested.emit("objects")
+        if self.parent().toggle_results_action.isChecked():
+            self.panel.inspection_table_requested.emit("objects")
 
     def inspect_dashboard_scope(self, scope):
-        if not self._active or scope.result is not self._pair.current_result:
+        review = self.parent().association_panel
+        if not (self._active or review.active) or scope.result is not self._pair.current_result:
             return
         if self.dashboard_scope is not None and self.dashboard_scope.title == scope.title:
             self.clear_dashboard_scope()
@@ -848,7 +922,9 @@ class MatchingDisplay(QObject):
             self.panel.candidate_explorer.focus_population(scope.nuclei, exact=True)
         finally:
             self._syncing = False
-        if len(self.layers) == len(MATCHING_ROLES):
+        if review.active:
+            review._render()
+        elif len(self.layers) == len(MATCHING_ROLES):
             self.render()
         else:
             self.show()
@@ -882,6 +958,8 @@ class MatchingDisplay(QObject):
             self.select_object(*focus)
         elif render:
             self.render()
+        if render and self.parent().association_panel.active:
+            self.parent().association_panel._render()
 
     def _stop_showing(self):
         self._remove_layers()
@@ -997,6 +1075,8 @@ class MatchingDisplay(QObject):
         self.panel.compatibility.setText(message)
 
     def refresh(self, *args, request_visualization=False):
+        if self.viewer_selection and self.viewer_selection[0] is not self.state.matching_pair.current_result:
+            self.present_viewer_selection(None, {}, {})
         if self.dashboard_scope is not None and self.dashboard_scope.result is not self.state.matching_pair.current_result:
             self.clear_dashboard_scope(render=False)
         if self._pair is not self.state.matching_pair:
@@ -1210,7 +1290,10 @@ class MatchingDisplay(QObject):
             with QSignalBlocker(control):
                 control.setValue(round(event.source.opacity * 100))
 
-        self.render()
+        if self._active:
+            self.render()
+        else:
+            self.parent().association_panel._render()
 
     def _set_visible(self, role, visible):
         if role in self.layers:

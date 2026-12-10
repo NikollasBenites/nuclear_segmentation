@@ -294,7 +294,8 @@ class DesktopWindow(QMainWindow):
         )
         self.mask_selection.status_changed.connect(self.statusBar().showMessage)
         review_panel = self.context_panel.mask_review_page
-        self.mask_display = SessionMaskDisplay(self.embedding.viewer, self.project_state, self.mask_selection, self)
+        self.mask_display = SessionMaskDisplay(self.embedding.viewer, self.project_state, self.mask_selection, self,
+                                               ensure_comparison=self.segmentation.ensure_comparison)
         self.matching_display = MatchingDisplay(
             self.embedding.viewer, self.project_state, self.context_panel.matching_page, self.mask_display, self,
         )
@@ -305,6 +306,7 @@ class DesktopWindow(QMainWindow):
         self.mask_selection.selection_changed.connect(self.mask_display.selection_changed)
         self.mask_selection.selection_cleared.connect(self.mask_display.selection_cleared)
         self.filtering.display_updated.connect(self._sync_mask_display)
+        self.project_state.filtering_result_changed.connect(self.mask_display.check_population)
         self.project_state.segmentation_result_changed.connect(self._sync_mask_display)
         review_panel.population_requested.connect(self.mask_display.show_population)
         self.mask_display.population_changed.connect(review_panel.present_population)
@@ -2096,7 +2098,11 @@ class DesktopWindow(QMainWindow):
         self.z_status.setText(text)
 
     def _mask_selection_changed(self, layer, mask_id) -> None:
-        self.selected_mask_panel.set_selection(layer, mask_id)
+        metadata = getattr(layer, "metadata", {})
+        owner = (metadata.get("session_id") or metadata.get("source_session_id")
+                 or getattr(metadata.get("source_revision"), "session_id", None))
+        session = self.project_state.sessions.get(owner)
+        self.selected_mask_panel.set_selection(layer, mask_id, f"Session · {session.display_name}" if session else "")
         if layer is None or layer not in (
             self.segmentation.result_layer, self.filtering.filtered_layer,
             self.mask_display.layers.get("edited"), self.geometry_panel.layer,
@@ -2105,7 +2111,7 @@ class DesktopWindow(QMainWindow):
         self.context_panel.mask_review_page.set_selection(layer, mask_id)
 
     def _release_comparisons(self):
-        if not self.mask_display.suspended and not self.project_state.restoring_project:
+        if not self.mask_display.suspended and not self.mask_display.population_title and not self.project_state.restoring_project:
             self.segmentation.release_hidden_comparisons()
 
     def _sync_mask_display(self, *args):
@@ -2162,6 +2168,13 @@ class DesktopWindow(QMainWindow):
             self.statusBar().showMessage("Save or discard the geometry preview before changing workflow.", 5000)
             return
         previous = self.navigation.current_workflow
+        association_review_handoff = (key == "association_review" and previous in ("matching", "quantification")
+                                      and self.interface.presentation.association)
+        dashboard = self.results.currentWidget()
+        keep_dashboard = (association_review_handoff and self.results.scope == self.interface.scope
+                          and dashboard in (self.results.dashboard_page, self.results.nuclear_dashboard_page,
+                                            self.multi_panel.dashboard)
+                          and (self.toggle_results_action.isChecked() or self.results.dashboard_window.isVisible()))
         if previous != key:
             self._restore_occupancy_display()
             self.mask_display.clear_population()
@@ -2198,6 +2211,7 @@ class DesktopWindow(QMainWindow):
         multi = presentation.association and self.project_state.multi.modality
         self.navigation.apply_presentation(presentation, multi=multi)
         self.navigation.set_workflow(key)
+        self.mask_selection.inspection_layers = self.mask_display.inspection_layers if key == "mask_review" else None
         specialised = nuclear or multi
         nuclear_page = specialised and key != "export"
         self.association_modality.setVisible(presentation.association and key != "export")
@@ -2209,8 +2223,10 @@ class DesktopWindow(QMainWindow):
             self.multi_panel.activate(None)
         matching_inspection = not specialised and (key == "matching" or (key == "quantification" and presentation.association))
         if not matching_inspection:
-            self.matching_display.set_active(False)
+            self.matching_display.set_active(False, preserve_scope=association_review_handoff and not specialised)
         review.active = not specialised and key == "association_review"
+        if previous != key or not review.active:
+            review.keep_dashboard = review.active and keep_dashboard
         if not review.active:
             review.restore()
         if target:
@@ -2222,7 +2238,15 @@ class DesktopWindow(QMainWindow):
         self.interface.last_stage[self.interface.scope] = key
         review.refresh()
         if review.active and previous != key:
-            review.set_expanded(True)
+            if not review.expansion_chosen:
+                review.set_expanded(True, emit=False)
+                review._render()
+            selected = self.matching_display.viewer_selection
+            if (review.expanded or review.keep_dashboard) and selected and selected[0] is review.result:
+                review.select_object(*selected[1:])
+        elif not review.active and not matching_inspection:
+            self.matching_display.clear_dashboard_scope(render=False)
+            self.matching_display.present_viewer_selection(None, {}, {})
         if key != "proofreading":
             self.geometry_panel.clear_handoff()
             self.geometry_panel.guided.clear_context()
@@ -2246,11 +2270,13 @@ class DesktopWindow(QMainWindow):
         self.context_panel.matching_page.show_inputs.setVisible(key == "matching")
         label = self.context_panel.workflow_label
         self.context_title.setText(self.context_panel.workflow_title)
-        if self.results.dashboard_window.isVisible() and (key != "quantification" or self.results.scope != scope):
+        if self.results.dashboard_window.isVisible() and (
+                key not in ("quantification", "association_review") or self.results.scope != scope):
             self.results.dashboard_window.close()
         first_visit = (self.interface.scope, key) not in self.results.last_tab
         counting = key == "mask_review" and self.navigation.current_subpage == "roi_counting"
-        self.results.set_stage(key, "Orthogonal Views" if counting else "")
+        preferred = self.results.tabText(self.results.indexOf(dashboard)) if keep_dashboard else ""
+        self.results.set_stage(key, "Orthogonal Views" if counting else preferred)
         if self.graph_window.isVisible() and not self.results.isTabVisible(self.results.indexOf(self.results.graph_page)):
             self.graph_window.close()
         if counting and self.project_state.dataset_ready:
