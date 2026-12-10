@@ -126,7 +126,8 @@ def _upgrade_v1(record):
     return record
 
 
-def _read_settings(values):
+def settings_from_thresholds(values):
+    """Decode the ordered fractions written by thresholds()."""
     if len(values) != 3:
         raise ValueError("Expected three saved automatic matching thresholds.")
     return MatchingSettings(*values)
@@ -147,9 +148,9 @@ def validate(state, record):
         review = AssociationReview(pair)
         validate_history(review, record["history"], state)
         pending = record["pending"]
-        pending = None if pending is None else _read_settings(pending)
+        pending = None if pending is None else settings_from_thresholds(pending)
         saved = record["automatic"]
-        executed = _read_settings(saved["settings"]) if saved is not None else None
+        executed = settings_from_thresholds(saved["settings"]) if saved is not None else None
         result = None
         captured = pair.capture() if saved is not None else None
         if saved is not None and captured is not None:
@@ -189,7 +190,7 @@ def install(state, validated):
     if historical is not None or interrupted:
         pair.last_attempt_pair = pair.selected_pair_ids
     if historical is not None:
-        pair.executed_settings = MatchingSettings(*historical["settings"])
+        pair.executed_settings = settings_from_thresholds(historical["settings"])
     pair.historical_result = historical if result is None else None
     for event in events:
         pair.review.append(event)

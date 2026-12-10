@@ -7,14 +7,17 @@ import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from qtpy.QtCore import Qt
+from qtpy.QtWidgets import QLabel
 
 from nuclear_segmentation import multi_plots
+from nuclear_segmentation.automatic_matching import MatchingSettings
 from nuclear_segmentation.geometry_edit import GeometryEdit
 from nuclear_segmentation.multi_export import write_package
 from nuclear_segmentation.multi_quantification import integrate
 from nuclear_segmentation.multi_setup import ITEM_ID
 from test_cellpose_execution import _fake_result
 from test_integrated_matching import run_job
+from test_matching_explorer import inspection_pair
 from test_matching_pair import publish, select_pair, qapp
 from test_native_project import project, save, open_saved, _wait
 from test_nuclear_pairs import populations, calculate
@@ -105,6 +108,46 @@ def test_incompatible_buffers_revisions_and_empty_population(populations):
     calculate(state.nuclear_pairs)
     result = integrate(state, state.multi.select(a, [b]))
     assert not result.master and result.summary("automatic")["retained"] == 0
+
+
+def test_recover_archived_cytoplasmic_component(project, tmp_path):
+    window, app, _, _, warnings = project
+    state = window.project_state
+    reference, target = inspection_pair(window)
+    owners = reference.session_id, target.session_id
+    context = select_pair(state, reference, target)
+    executed = MatchingSettings(.7, .2, .1)
+    configured = MatchingSettings(.8, .3, .15)
+    context.set_settings(executed)
+    run_job(context)
+    state.multi.select(reference.session_id, [target.session_id])
+    context.set_settings(configured)
+    state.select_session(target.session_id)
+    window.filtering.apply_filters()
+    window.show_association_stage(2, "pair_selection")
+
+    folder = tmp_path / "archived-component"
+    save(window, app, folder)
+    assert window.close_project(confirm=False)
+    open_saved(window, app, folder)
+    assert not warnings
+    archived, status = state.multi.component(*owners)
+    assert status == "Outdated" and archived.result is None
+    assert archived.historical["settings"] == [.7, .2, .1]
+
+    window.show_association_stage(2, "pair_selection")
+    notice = window.recovery_notice
+    assert notice.current().action == "components"
+    notice.go.click()
+    panel = window.multi_panel
+    assert panel.stage == "matching"
+    assert any("Executed thresholds · match min 0.7, second max 0.2, minimum total overlap fraction 0.1\n"
+               "Configured thresholds · match min 0.8, second max 0.3, minimum total overlap fraction 0.15"
+               in label.text() for label in panel.components.findChildren(QLabel))
+    _wait(app, lambda: panel.queue is None)
+    recovered, status = state.multi.component(*owners)
+    assert status == "Current" and recovered.result.settings == configured
+    assert "Configured thresholds" not in panel.component_message(*owners)
 
 
 def test_integrated_desktop_queue_review_dashboard_and_restore(project, tmp_path, monkeypatch):

@@ -7,6 +7,7 @@ from functools import partial
 from qtpy.QtCore import QRunnable, QSignalBlocker, QThreadPool, QTimer, Signal
 from qtpy.QtWidgets import QFormLayout, QScrollArea, QTabWidget, QVBoxLayout, QWidget
 
+from .association_checkpoint import settings_from_thresholds
 from .collapsible_section import CollapsibleSection
 from .multi_components import ComponentRows
 from .multi_graph_panel import IntegratedGraph
@@ -230,7 +231,7 @@ class MultiPanel(QWidget):
         elif pair and getattr(pair.result, "settings", None):
             executed = asdict(pair.result.settings)
         elif pair and getattr(pair, "historical", None):
-            executed = pair.historical.get("settings", {})
+            executed = asdict(settings_from_thresholds(pair.historical["settings"]))
 
         def describe(values):
             return ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in values.items()
