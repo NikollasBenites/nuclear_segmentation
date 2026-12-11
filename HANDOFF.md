@@ -3,14 +3,60 @@
 Resume the audit on `feature/nucytoseg-qt6-shell`. Mask population isolation,
 dashboard picking, and measured density per 100 µm cube landed in `cbf1425`.
 Saved-project recovery for outdated Multi-marker components landed in `d23ac72`.
-The next macOS check is the Retained and Excluded mask display and picking retest,
-followed by **EDIT-01** on a project copy. Native checks for association inspection,
+Compact Session Analysis measurements and row-to-mask selection landed in
+`6a2784d`, based on audit revision `dde99ea`. On a copy of the audit project,
+retest the Retained and Excluded cards, replay the measurement checks below,
+then continue with **EDIT-01**. Native checks for association inspection,
 density, and saved-project recovery are also open.
 
 ## Audit references
 
 - The [contributor guide](AGENTS.md) covers the repository and test conventions.
 - The [audit report](docs/audit-followup.md#native-replay) contains the detailed native replay.
+
+## Compact Measurements
+
+The Measurements tab in Session Analysis shows all measured IDs, calibrated volume,
+sphericity, published retained/excluded status, and the source channel's mean and
+median. Additional pairs follow applied intensity filters in channel-index order.
+Both statistics use the recorded within-mask voxel values before background
+subtraction. A dash marks a missing measurement in a saved project.
+
+Clicking a sorted row selects the label in its source session and geometry revision.
+The viewer highlights the mask and centers on one of its voxels. Excluded objects use complete
+committed geometry. During proofreading, the editor checks its current preview and
+reports an out-of-scope ID without changing the editing scope.
+
+**Linux verification.** The synthetic Dapi replay shows retained #720 selected
+from the second row after sorting by volume, alongside excluded #770.
+[View the Linux/X11 screenshot](docs/session-measurements.png).
+
+Seven focused tests cover applied filter changes, source-channel switching, overlapping
+IDs, edited geometry, filtered proofreading, stale and empty results, a reopened
+checkpoint missing a median, the complete exported object CSV, and unchanged
+quantification and matching results. The rendered test checks highlight pixels in
+2D and 3D. Run it on an OpenGL-capable display with
+`python -m pytest -q tests/test_session_measurements.py`. Verification used
+Python 3.12.14, PyQt6 6.11.0 and napari 0.10.0 on Linux/X11 with software OpenGL.
+All 87 distinct checks passed, including the seven new tests, 14 results-workspace
+and dashboard checks, and 66 related selection, proofreading, persistence,
+quantification and export regressions. The existing splitter-height restore test also passed on X11. Qt offscreen reproduced
+its height mismatch on the audit baseline.
+
+**Pending on macOS and Windows**
+
+1. Open **Session Analysis → Results / Preview → Measurements** in the Dapi audit session.
+   With intensity filtering off, check the Dapi pair. Enable only gfp and sox, disable
+   one, then turn filtering off. Confirm the columns at each step and switch to a
+   cytoplasmic session to check its source pair.
+2. Sort by volume and start on a plane without the target. Click Dapi #720 if present
+   and verify **Selected Mask**, the highlighted label and its optical section.
+   Repeat with an excluded row and in 3D. Sort again, change the visible channels,
+   then switch to a session that reuses an ID and verify the selection owner.
+3. In active **Proofreading**, click a retained row and check **Selected Object ID**.
+   Click an excluded row in filtered scope and confirm the selection stays on the
+   retained object. Switch to **Edit All Masks** and select the excluded object.
+   Record the session, IDs, revision, OS and display scaling for each workstation.
 
 ## Decisions that govern verification
 
