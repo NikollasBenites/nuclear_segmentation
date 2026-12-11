@@ -1,4 +1,6 @@
 """Persistent views of controller-owned results in the horizontal inspection area."""
+import numpy as np
+import pandas as pd
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, Qt
 from qtpy.QtGui import QFontMetrics
 from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QListView, QStackedWidget,
@@ -6,7 +8,9 @@ from qtpy.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLa
                             QStylePainter, QTableView, QTabWidget, QToolButton,
                             QVBoxLayout, QWidget)
 
+from .core import safe_key
 from .design_system import application_font
+from .matching_inspection import center_on_voxel, focus_voxel
 from .multi_tables import IntegratedTableModel
 from .orthogonal_workspace import OrthogonalWorkspace
 from .quantification_dashboard import TITLE, QuantificationDashboard
@@ -55,6 +59,124 @@ class MeasurementModel(QAbstractTableModel):
         self.beginResetModel()
         self.order = self.frame.index.get_indexer(labels)
         self.endResetModel()
+
+
+class SessionMeasurementModel(MeasurementModel):
+    """Project published measurements for session inspection without modifying the record."""
+
+    intensity_start = 4  # Includes the object ID index column.
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.record = self.owner = None
+        self.compact = False
+        self.intensities = ()
+        # Reject a click carrying an index created before a sort or a session switch.
+        self.generation = 0
+        self.modelAboutToBeReset.connect(self._advance_generation)
+
+    def _advance_generation(self):
+        self.generation += 1
+
+    def index(self, row, column, parent=QModelIndex()):
+        if self.hasIndex(row, column, parent):
+            return self.createIndex(row, column, self.generation)
+        return QModelIndex()
+
+    def label_at(self, index):
+        if (index.isValid() and index.model() is self and index.internalId() == self.generation
+                and 0 <= index.row() < self.rowCount()):
+            pos = index.row() if self.order is None else self.order[index.row()]
+            return int(self.frame.index[pos])
+
+    @staticmethod
+    def intensity_columns(state, record):
+        definitions = {item["index"]: item["name"] for item in record.get("intensity_definitions", ())}
+        channels = {ch.index: ch.name for ch in state.channels}
+        session = state.active_session
+        source = session.executed_source_channel(channels)
+        if source is None:
+            source = session.source_channel_index
+        settings = record.get("settings") or {}
+        filters = settings.get("intensity_filters", {})
+        indices = [source]
+        if settings.get("intensity_filtering_enabled", bool(filters)):
+            indices.extend(i for i in sorted(definitions) if i != source and definitions[i] in filters)
+        for i in indices:
+            measured = definitions.get(i)
+            name = measured or channels.get(i, "Source channel")
+            for statistic in ("Mean", "Median"):
+                key = f"{statistic.lower()}_intensity_{safe_key(measured)}" if measured else None
+                yield f"{name} {statistic} intensity", key
+
+    def bind(self, state, *, compact):
+        owner = state.session_revision()
+        record = state.filtering_result if state.filtering_is_current else None
+        if record is not None and compact and (
+            not state.segmentation_is_current or record.get("session_id") != owner.session_id
+            or record.get("geometry_revision") != owner.geometry_revision
+        ):
+            record = None
+        properties = record.get("properties") if record is not None else None
+        intensities = tuple(self.intensity_columns(state, record)) if compact and properties is not None else ()
+        layout_changed = self.compact != compact or self.intensities != intensities
+        if self.record is record and self.owner == owner and not layout_changed:
+            return
+        table = self.parent()
+        label = self.selected_label() if owner == self.owner else None
+        header = table.horizontalHeader()
+        column = header.sortIndicatorSection()
+        sort_title = self.frame.columns[column - 1] if 0 < column < self.columnCount() else None
+        direction = header.sortIndicatorOrder()
+        self.record, self.owner = record, owner
+        self.compact, self.intensities = compact, intensities
+        frame = properties
+        if compact and properties is not None:
+            numeric = (("Volume (µm³)", "volume_um3"), ("Sphericity", "sphericity"), *intensities)
+            fields = {title: pd.to_numeric(properties.get(field), errors="coerce") for title, field in numeric}
+            frame = pd.DataFrame(fields, index=properties.index, copy=False)
+            retained = properties.index.isin(record["retained_ids"])
+            frame.insert(2, "Filter status", np.where(retained, "Retained", "Excluded"))
+        self.set_frame(frame)
+        if frame is not None:
+            column = frame.columns.get_loc(sort_title) + 1 if sort_title in frame.columns else 0
+            table.sortByColumn(column, direction)
+            if label is not None and label in frame.index:
+                self.select_label(label)
+            if layout_changed and compact:
+                table.resizeColumnsToContents()
+
+    def selected_label(self):
+        selection = self.parent().selectionModel()
+        rows = selection.selectedRows() if selection else ()
+        return self.label_at(rows[0]) if rows else None
+
+    def select_label(self, label):
+        ids = self.frame.index if self.order is None else self.frame.index.take(self.order)
+        self.parent().selectRow(ids.get_loc(label))
+
+    def sort(self, column, order):
+        label = self.selected_label()
+        super().sort(column, order)
+        if label is not None:
+            self.select_label(label)
+
+    def headerData(self, section, orientation, role):
+        if (self.compact and orientation == Qt.Orientation.Horizontal
+                and section >= self.intensity_start and role == Qt.ItemDataRole.ToolTipRole):
+            return ("Within-mask voxel intensities from the recorded measurement input, before "
+                    "background subtraction. The intensity filter can use a background-corrected mean.")
+        return super().headerData(section, orientation, role)
+
+    def data(self, index, role):
+        if (role == Qt.ItemDataRole.DisplayRole and index.isValid() and self.compact
+                and index.column() not in (0, 3)):
+            row = index.row() if self.order is None else self.order[index.row()]
+            value = self.frame.iat[row, index.column() - 1]
+            if pd.isna(value):
+                return "—"
+            return format(value, ".3f" if index.column() == 2 else ".2f")
+        return super().data(index, role)
 
 
 class ResultRows(QStackedWidget):
@@ -134,10 +256,15 @@ class ResultsWorkspace(QTabWidget):
 
         state, context = window.project_state, window.context_panel
         measurement = QTableView()
-        self.measurement_model = MeasurementModel(measurement)
+        self.measurement_model = SessionMeasurementModel(measurement)
         measurement.setModel(self.measurement_model)
+        measurement.horizontalHeader().setResizeContentsPrecision(20)
         measurement.setSortingEnabled(True)
         measurement.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        measurement.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        measurement.clicked.connect(self.inspect_measurement)
+        self._pending_measured_selection = None
+        window.filtering.display_updated.connect(self._restore_measured_selection)
         measurement.verticalHeader().hide()
         measurements = ResultRows(measurement, self._measurement_message)
         window.filtering.status_changed.connect(measurements.refresh)
@@ -348,6 +475,8 @@ class ResultsWorkspace(QTabWidget):
     def _measurement_message(self):
         if self.measurement_model.frame is not None:
             return "Measurements are current. The table contains zero objects."
+        if self.window.project_state.filtering_is_current:
+            return "Object measurements are unavailable for the current geometry. Recalculate measurements."
         return "No current measurements available. " + self.window.filtering.working_status
 
     def _matching_message(self, empty="Matching completed with zero retained nuclei."):
@@ -375,9 +504,7 @@ class ResultsWorkspace(QTabWidget):
         self.dashboard.refresh_reasons(self.stage == "quality_control" and presentation.association
                                        and not (state.nuclear_pairs.modality or state.multi.modality))
         self.refresh_nuclear_table()
-        frame = (state.filtering_result or {}).get("properties") if state.filtering_is_current else None
-        self.measurement_model.set_frame(frame)
-        self.pages["measurements"].refresh()
+        self.refresh_measurements(state, presentation)
         panel = self.window.context_panel.quantification_page
         text = panel.status.text()
         if state.quantification_is_current:
@@ -385,6 +512,74 @@ class ResultsWorkspace(QTabWidget):
                                       for label in (*panel.roi_values.values(), *panel.density_values.values()))])
         if text != self.sampling.toPlainText():
             self.sampling.setPlainText(text)
+
+    def refresh_measurements(self, state, presentation):
+        model = self.measurement_model
+        record = state.filtering_result
+        if model.record is not record:
+            self._pending_measured_selection = None
+            if (not presentation.association and state.filtering_is_current and record and model.record
+                    and model.owner == state.session_revision() and not self.window.geometry_panel.busy):
+                label = self.window.mask_selection.selected_mask_id
+                if (label is not None and label == model.selected_label()
+                        and (label in record["retained_ids"]) != (label in model.record["retained_ids"])):
+                    # The working layer is replaced after this result is published.
+                    self._pending_measured_selection = model.owner, state.active_session.measurement_revision, label
+        model.bind(state, compact=not presentation.association)
+        self.pages["measurements"].refresh()
+
+    def _restore_measured_selection(self):
+        pending, self._pending_measured_selection = self._pending_measured_selection, None
+        if pending is None:
+            return
+        model, state = self.measurement_model, self.window.project_state
+        rows = model.parent().selectionModel().selectedRows()
+        if rows and pending == (state.session_revision(), state.active_session.measurement_revision,
+                                model.label_at(rows[0])):
+            self.inspect_measurement(rows[0], navigate=False)
+
+    def inspect_measurement(self, index, *, navigate=True):
+        window = self.window
+        if window.interface.presentation.association:
+            return
+        state, model = window.project_state, self.measurement_model
+        label = model.label_at(index)
+        if (label is None or model.owner != state.session_revision() or not state.filtering_is_current
+                or not state.segmentation_is_current or model.record is not state.filtering_result):
+            window.statusBar().showMessage("These measurements are outdated. Recalculate to select a mask.", 4500)
+            return
+        editor = window.geometry_panel
+        try:
+            if editor.busy:
+                editor._require_finished_stroke()
+                if (editor.paused or editor.edit.dedicated or editor.edit.operation != "paint/erase"
+                        or not editor.edit.allows_label(label)):
+                    raise ValueError(f"Mask {label} is unavailable in the current editing scope.")
+                layer = editor.layer
+            else:
+                role, layer = window.mask_display.measured_layer(label, model.record)
+            point = focus_voxel(layer.data, label, model.record["properties"])
+            if point is None:
+                raise ValueError(f"Mask {label} is absent from the current mask geometry.")
+            if editor.busy:
+                editor.return_preview()
+            else:
+                window.mask_display.reveal_measured_layer(role, layer, label)
+                window.viewer_toolbar.activate_tool("review")
+            if window.mask_selection.select_mask(layer, label) != label:
+                raise ValueError(f"Mask {label} is unavailable in the current view.")
+            if navigate:
+                viewer = window.embedding.viewer
+                if viewer.dims.ndisplay == 3:
+                    viewer.dims.set_point(0, layer.data_to_world(point)[0])
+                center_on_voxel(viewer, layer, point)
+        except ValueError as error:
+            selected = window.mask_selection.selected_mask_id
+            if state.owns_mask_layer(window.mask_selection.selected_layer) and selected in model.frame.index:
+                model.select_label(selected)
+            else:
+                model.parent().setCurrentIndex(QModelIndex())
+            window.statusBar().showMessage(str(error), 4500)
 
     def inspect_nuclear_row(self, index, _previous):
         registry = self.window.project_state.nuclear_pairs
@@ -424,7 +619,6 @@ class ResultsWorkspace(QTabWidget):
             if frame is not None and set(frame.index) != pair.result[side].keys():
                 frame = frame.reindex(list(pair.result[side]))
             self.nuclear_measurement_models[side].set_frame(frame)
-        import pandas as pd
         from .nuclear_quantification import object_rows
         rows = []
         for side, objects in object_rows(pair).items():

@@ -351,10 +351,16 @@ class QuantificationDashboard(QWidget):
         results.setTabVisible(results.indexOf(results.pages["measurements"]), True)
         self.show_measurements()
         model = results.measurement_model
-        definitions = self.window.project_state.filtering_result.get("intensity_definitions", ())
-        if model.frame is not None and definitions and len(model.frame):
+        definitions = (model.record or {}).get("intensity_definitions", ())
+        if not model.rowCount():
+            return
+        if self.window.interface.presentation.association:
+            if not definitions or definitions[0]["column"] not in model.frame:
+                return
             column = model.frame.columns.get_loc(definitions[0]["column"]) + 1
-            model.parent().scrollTo(model.index(0, column))
+        else:
+            column = model.intensity_start
+        model.parent().scrollTo(model.index(0, column))
 
     def reveal_compartments(self):
         self.compartment.set_expanded(True)

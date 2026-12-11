@@ -404,7 +404,8 @@ class MaskSelectionController(QObject):
                 name="Selected mask highlight",
                 colormap={None: "transparent", 0: "transparent", 1: HIGHLIGHT_COLOR},
                 opacity=HIGHLIGHT_OPACITY,
-                blending="translucent",
+                # The highlight shares the selected surface, including its depth in 3D.
+                blending="translucent_no_depth",
                 affine=affine, units=layer.units,
                 metadata={INTERNAL_HIGHLIGHT_KEY: True},
             )

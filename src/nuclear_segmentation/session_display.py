@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from napari.utils.colormaps import DirectLabelColormap
 from qtpy.QtCore import QObject, Signal
 
+from .geometry_edit import effective_masks
+
 
 @dataclass
 class MaskPopulation:
@@ -259,6 +261,33 @@ class SessionMaskDisplay(QObject):
     def inspection_layers(self):
         return (layer for role, layer in self.layers.items()
                 if role in ("raw", "filtered", "edited", "before") and self.state.owns_mask_layer(layer))
+
+    def measured_layer(self, label, record):
+        """Resolve the exact published geometry before changing the display."""
+        if self.suspended or not self._current_population("retained", record):
+            raise ValueError("The current session masks are unavailable.")
+        segmentation = self.state.segmentation_result
+        if label in record["retained_ids"]:
+            role, expected = "filtered", record["filtered_masks"]
+        else:
+            expected = effective_masks(segmentation)
+            role = "edited" if segmentation.get("edited_masks") is not None else "raw"
+            if role == "edited" and self.ensure_comparison:
+                self.ensure_comparison(role)
+        layer = self.layers.get(role)
+        if not self.state.owns_mask_layer(layer) or layer.data is not expected:
+            raise ValueError("The displayed mask geometry has changed. Refresh the measurements.")
+        return role, layer
+
+    def reveal_measured_layer(self, role, layer, label):
+        ids = self.selection.inspection_ids
+        if self._population and (self._population.layer is not layer or (ids is not None and label not in ids)):
+            self.clear_population()
+        if not layer.visible or (layer.show_selected_label and layer.selected_label != label):
+            self.show(role)
+        if layer.opacity == 0:
+            layer.opacity = .45
+        self.viewer.layers.selection.active = layer
 
     def show_population(self, title, key, record):
         """Render an inspection population over an existing calibrated labels layer."""
